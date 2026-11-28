@@ -399,6 +399,20 @@ Describe '92 memory detail, the WSL VM and top programs' {
             $r.Cap | Should -BeOfType [double] -Because $name
             $r.Source | Should -BeExactly $c.Source -Because $name
         }
+        # WSL also reads ; as a comment (on a line of its own or after a value), and a number with no unit is bytes.
+        $inline = @(
+            @{ Text = "[wsl2]`r`nmemory=48GB ; note`r`n"; Cap = 48GB; Source = 'config' }
+            @{ Text = "[wsl2]`r`n; memory=8GB`r`n"; Cap = $ram / 2; Source = 'default' }
+            @{ Text = "[wsl2]`r`nmemory=8GB;`r`n"; Cap = 8GB; Source = 'config' }
+            @{ Text = "[wsl2]`r`nmemory=17179869184`r`n"; Cap = 16GB; Source = 'config' }
+            @{ Text = "[wsl2]`r`nmemory = 17179869184 # bytes`r`n"; Cap = 16GB; Source = 'config' }
+            @{ Text = "[wsl2]`r`nmemory=0`r`n"; Cap = $ram / 2; Source = 'default' }
+        )
+        foreach ($c in $inline) {
+            $r = ConvertFrom-WslConfig -Text $c.Text -TotalRam $ram
+            $r.Cap | Should -Be $c.Cap -Because ($c.Text -replace '\s+', ' ')
+            $r.Source | Should -BeExactly $c.Source -Because ($c.Text -replace '\s+', ' ')
+        }
     }
 
     It 'T92-03 Get-WslReading: the vmmemWSL working set against the cap; not running; a working set that can''t be read' {

@@ -201,20 +201,22 @@ function Get-MemoryDetail {
     @{ memCommit = [long]$commit.RawValue; memCommitLimit = [long]$limit.RawValue; memPageIn = $pageIn }
 }
 
-# The WSL VM's memory cap: memory= under [wsl2] (a number with KB, MB, GB or TB), else half of RAM.
+# The WSL VM's memory cap: memory= under [wsl2] (a number with KB, MB, GB or TB, or bytes with no unit), else half of
+# RAM. # and ; start a comment, on a line of its own or after a value.
 function ConvertFrom-WslConfig {
     param([string]$Text, [double]$TotalRam)
     $default = @{ Cap = [double]($TotalRam / 2); Source = 'default' }
     if (-not $Text) { return $default }
     $inWsl2 = $false
     foreach ($raw in ($Text -split "`r?`n")) {
-        $line = ($raw -replace '#.*$', '').Trim()
+        $line = ($raw -replace '[#;].*$', '').Trim()
         if ($line -match '^\[(.*)\]$') { $inWsl2 = ($Matches[1].Trim() -ieq 'wsl2'); continue }
         if (-not $inWsl2) { continue }
         if ($line -match '^memory\s*=\s*(.*)$') {
-            if ($Matches[1].Trim() -match '^(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB)$') {
+            if ($Matches[1].Trim() -match '^(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB)?$') {
                 $n = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture)
-                $unit = switch ($Matches[2].ToUpperInvariant()) { 'KB' { 1KB } 'MB' { 1MB } 'GB' { 1GB } 'TB' { 1TB } }
+                $suffix = if ($Matches.Contains(2)) { $Matches[2].ToUpperInvariant() } else { '' }   # no unit: bytes
+                $unit = switch ($suffix) { 'KB' { 1KB } 'MB' { 1MB } 'GB' { 1GB } 'TB' { 1TB } default { 1 } }
                 if ($n * $unit -gt 0) { return @{ Cap = [double]($n * $unit); Source = 'config' } }
             }
             return $default
