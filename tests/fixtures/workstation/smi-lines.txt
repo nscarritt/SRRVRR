@@ -48,3 +48,7 @@ Failed to initialize NVML: Driver/library version mismatch
 [driver-error-two-lines]
 Failed to initialize NVML: Driver/library version mismatch
 NVML library version: 581.15
+
+# A card that reports no temperature but the rest.
+[na-temp]
+NVIDIA GeForce RTX 4090, [N/A], 75.20, 450.00, 1410, 3105, 30, P8, Not Active, Not Active, Not Active, Not Active, Not Active

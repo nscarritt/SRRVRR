@@ -206,6 +206,61 @@ Describe 'T91 nvidia-smi detail' {
         $noEventField = @{ ExitCode = 2; Lines = @('', 'Field "clocks_event_reasons.sw_power_cap" is not a valid field to query.', '') }
         Select-SmiPrefix -Event $noEventField -Throttle @{ ExitCode = 0; Lines = (Get-SmiCase 'busy') } | Should -BeExactly 'clocks_throttle_reasons'
     }
+    It 'T91-08 an [N/A] temperature is $null and the other fields still read' {
+        $r = ConvertFrom-SmiDetail -Lines (Get-SmiCase 'na-temp') -GpuName $Gpu4090
+        $r | Should -Not -BeNullOrEmpty
+        $r.gpuTemp | Should -Be $null
+        $r.gpuPower | Should -Be 75
+        $r.gpuPowerLimit | Should -Be 450
+        $r.gpuClock | Should -Be 1410
+        $r.gpuClockMax | Should -Be 3105
+        $r.gpuFan | Should -Be 30
+        $r.gpuPState | Should -BeExactly 'P8'
+        (@($r.gpuLimits) -join ',') | Should -BeExactly ''
+    }
+    It 'T91-08 a Workstation on a non-NVIDIA card has no smi path: no reading, so no detail keys are ever written' {
+        # SRRVRR.ps1 leaves smiPath $null for a card whose vendor isn't nvidia, so the slow sampler never reads detail;
+        # with no lines (and no match for another card's name) there is no reading, and nothing for the state to hold.
+        ConvertFrom-SmiDetail -Lines @() -GpuName 'AMD Radeon RX 7900 XTX' | Should -Be $null
+        ConvertFrom-SmiDetail -Lines (Get-SmiCase 'two-cards-no-match') -GpuName 'AMD Radeon RX 7900 XTX' | Should -Be $null
+        $state = [hashtable]::Synchronized(@{ role = 'workstation'; gpuMemTotal = 8GB })
+        foreach ($k in 'gpuPState', 'gpuLimits', 'gpuPower', 'gpuFan') { $state.ContainsKey($k) | Should -BeFalse }
+    }
+    It 'T91-08 Set-GpuDetail writes a reading, and with no reading clears all eight detail keys (so no badge outlives it)' {
+        $state = [hashtable]::Synchronized(@{ role = 'workstation' })
+        Set-GpuDetail -State $state -Detail (ConvertFrom-SmiDetail -Lines (Get-SmiCase 'reason-all') -GpuName $Gpu4090)
+        (@($state.gpuLimits) -join ',') | Should -BeExactly 'power,thermal,slowed'
+        $state.gpuPower | Should -Be 450
+        foreach ($detail in @($null)) {
+            Set-GpuDetail -State $state -Detail (ConvertFrom-SmiDetail -Lines (Get-SmiCase 'reason-all') -GpuName $Gpu4090)
+            Set-GpuDetail -State $state -Detail $detail
+            foreach ($k in $DetailKeys) { $state.ContainsKey($k) | Should -BeTrue -Because $k; $state[$k] | Should -Be $null -Because $k }
+            $state.role | Should -BeExactly 'workstation'
+        }
+    }
+    It 'T91-09 Invoke-SmiProbe merges stdout and stderr into Lines and reads the exit code' {
+        $fake = Join-Path $TestDrive 'smi-ok.cmd'
+        [IO.File]::WriteAllText($fake, "@echo off`r`necho first line`r`necho Field is not a valid field to query. 1>&2`r`nexit /b 2`r`n")
+        $r = Invoke-SmiProbe -SmiPath $fake -Arguments @('--query-gpu=name', '--format=csv,noheader,nounits') -TimeoutMs 20000
+        $r.TimedOut | Should -BeFalse
+        $r.ExitCode | Should -Be 2
+        (@($r.Lines) -join '|') | Should -Match 'first line'
+        (@($r.Lines) -join '|') | Should -Match 'is not a valid field to query'
+        Select-SmiPrefix -Event $r -Throttle @{ ExitCode = 0; Lines = @('x') } | Should -BeExactly 'clocks_throttle_reasons'
+    }
+    It 'T91-09 Invoke-SmiProbe gives up on an nvidia-smi that hangs: TimedOut after the timeout, and the prefix is none' {
+        $fake = Join-Path $TestDrive 'smi-hang.cmd'
+        [IO.File]::WriteAllText($fake, "@echo off`r`nping -n 60 127.0.0.1 >nul`r`n")
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $r = Invoke-SmiProbe -SmiPath $fake -Arguments @('--format=csv') -TimeoutMs 1500
+        $clock.Stop()
+        $r.TimedOut | Should -BeTrue
+        $clock.Elapsed.TotalSeconds | Should -BeLessThan 15
+        Select-SmiPrefix -Event $r -Throttle $null | Should -BeExactly 'none'
+    }
+    It 'T91-09 Invoke-SmiProbe gives $null when the program cannot start' {
+        Invoke-SmiProbe -SmiPath (Join-Path $TestDrive 'no-such-smi.exe') -Arguments @('--format=csv') -TimeoutMs 2000 | Should -Be $null
+    }
 }
 
 Describe 'T91 the spill events' {

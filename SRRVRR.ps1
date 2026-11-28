@@ -454,17 +454,20 @@ if ($gpuVendor -eq 'nvidia') {
 # fields clocks_event_reasons, older ones clocks_throttle_reasons: ask once, here, and tell the slow sampler which.
 $smiPrefix = 'none'
 if ($rolePlan.Workstation -and $smiPath) {
+    # Bounded to about 10 s in all: a wedged driver must not hold startup up.
+    $probeClock = [Diagnostics.Stopwatch]::StartNew()
     $probe = {
         param([string]$prefix)
-        $ErrorActionPreference = 'Continue'   # nvidia-smi's own error text (stderr) is the answer here, not a failure
-        try {
-            $out = @(& $smiPath @(Get-SmiArguments -Prefix $prefix) 2>&1 | ForEach-Object { "$_" })
-            @{ Lines = [string[]]$out; ExitCode = [int]$LASTEXITCODE }
-        } catch { $null }
+        Invoke-SmiProbe -SmiPath $smiPath -Arguments @(Get-SmiArguments -Prefix $prefix) -TimeoutMs ([int][Math]::Max(1, 10000 - $probeClock.ElapsedMilliseconds))
     }
     $eventQuery = & $probe 'clocks_event_reasons'
-    $throttleQuery = if ($eventQuery -and $eventQuery.ExitCode -ne 0) { & $probe 'clocks_throttle_reasons' } else { $null }
-    $smiPrefix = Select-SmiPrefix -Event $eventQuery -Throttle $throttleQuery
+    $throttleQuery = if ($eventQuery -and -not $eventQuery.TimedOut -and $eventQuery.ExitCode -ne 0) { & $probe 'clocks_throttle_reasons' } else { $null }
+    if (($eventQuery -and $eventQuery.TimedOut) -or ($throttleQuery -and $throttleQuery.TimedOut)) {
+        Write-Status 'nvidia-smi did not answer within 10 seconds, so no GPU detail fields.'
+        $smiPrefix = 'none'
+    } else {
+        $smiPrefix = Select-SmiPrefix -Event $eventQuery -Throttle $throttleQuery
+    }
     Write-Status "nvidia-smi detail fields: $smiPrefix"
 }
 
@@ -494,7 +497,7 @@ if ($rolePlan.Workstation) {
     $state.gpuMemTotal = $gpuMemTotal   # the picked GPU's dedicated size in bytes (0 without a GPU); the page scales the Video memory tile with it
     if ($gpu) {
         $gpuGb = $gpuMemTotal / 1GB
-        $msg = 'Video memory: {0} {1} {2:0.#} GB, watching for spill (95% full and 1 GB shared)' -f $gpu.Name, [char]0x00B7, $gpuGb
+        $msg = [string]::Format([Globalization.CultureInfo]::InvariantCulture, 'Video memory: {0} {1} {2:0.#} GB, watching for spill (95% full and 1 GB shared)', $gpu.Name, [char]0x00B7, $gpuGb)
         Write-Status $msg
     }
 }
@@ -828,9 +831,8 @@ public static class SrrvrrSensorLoader {
             try {
                 $lines = @(& $smiPath @(Get-SmiArguments -Prefix $smiPrefix) 2>$null)
                 $detail = ConvertFrom-SmiDetail -Lines ([string[]]$lines) -GpuName $gpuName
-                if ($detail) { foreach ($k in $detail.Keys) { $state[$k] = $detail[$k] } }
-                else { foreach ($k in 'gpuTemp', 'gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan', 'gpuPState', 'gpuLimits') { $state[$k] = $null } }
-            } catch { $state.gpuTemp = $null }
+                Set-GpuDetail -State $state -Detail $detail
+            } catch { Set-GpuDetail -State $state -Detail $null }
         } elseif ($smiPath) {
             try {
                 $lines = @(& $smiPath --query-gpu=name,temperature.gpu --format=csv,noheader,nounits 2>$null)
