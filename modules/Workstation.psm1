@@ -241,6 +241,8 @@ function Get-WslReading {
 # Programs (processes grouped by name), the top $Count by video memory and by RAM, at most $MaxRows rows. A program's
 # CPU adds up only the processes (by id) that are in both readings, and is $null with none.
 function Get-TopPrograms {
+    # ElapsedSeconds is part of the plan's shared interface and the tests pass it; the CPU maths doesn't read it
+    # (CounterSample.Calculate uses the two samples' own timestamps, which is exact).
     param($Previous, $Current, [double]$ElapsedSeconds, [int]$Cores, [string]$GpuLuid, [int]$Count = 5, [int]$MaxRows = 8)
     if (-not $Current -or -not $Current.Contains('Process')) { return }
     $proc = $Current['Process']
@@ -296,26 +298,41 @@ function Get-TopPrograms {
 }
 
 # The slow sampler's memory, keeping what it needs from one pass to the next. Ai stays $null until story #93.
+# ErrorLog is an optional queue ([Collections.Concurrent.ConcurrentQueue[string]]) for the full text of an error, which
+# the page must not see: /stats gets a fixed label (see Invoke-WorkstationTick), and SRRVRR.ps1 writes the queue to the log.
 function New-WorkstationContext {
     param([object[]]$ComfyEntries = @(), [string]$GpuLuid, [int]$Cores, [double]$TotalRam, [int]$PageSize = 4096,
-          [hashtable]$Readers, [int]$WslConfigEveryMs = 60000)
+          [hashtable]$Readers, [int]$WslConfigEveryMs = 60000, [object]$ErrorLog = $null)
     @{ ComfyEntries = $ComfyEntries; GpuLuid = $GpuLuid; Cores = $Cores; TotalRam = $TotalRam; PageSize = $PageSize
-       Readers = $Readers; WslConfigEveryMs = $WslConfigEveryMs
-       Previous = $null; PreviousMs = $null; WslCap = $null; WslCapReadMs = $null; Ai = $null }
+       Readers = $Readers; WslConfigEveryMs = $WslConfigEveryMs; ErrorLog = $ErrorLog
+       Previous = $null; PreviousMs = $null; WslCap = $null; WslCapReadMs = $null; Ai = $null
+       OwnError = $null; LastDetail = $null }
 }
 
-# One slow-sampler pass: each part in its own try/catch, so one failing leaves the others running.
+# One slow-sampler pass: each part in its own try/catch, so one failing leaves the others running. A part that fails
+# clears only its own fields (memory: memCommit, memCommitLimit, memPageIn; top programs: top). workstationError holds
+# short fixed labels, never the exception text (it can carry a user's path); the full text goes to Context.ErrorLog once
+# per distinct error. The pass clears workstationError only if it holds what this pass set last, so an error set
+# elsewhere (the module failing to load) stays until its owner clears it.
 function Invoke-WorkstationTick {
     param([hashtable]$State, [hashtable]$Context, [long]$NowMs)
     $readers = $Context.Readers
-    $errors = New-Object 'System.Collections.Generic.List[string]'
+    $labels = New-Object 'System.Collections.Generic.List[string]'
+    $details = New-Object 'System.Collections.Generic.List[string]'
     $snap = $null
+    $readFailed = $false
 
-    try {   # memory: the counter reading, commit and paging
-        $snap = & $readers.Counters
+    try { $snap = & $readers.Counters } catch { $readFailed = $true; $details.Add("counters: $($_.Exception.Message)") }
+
+    try {   # memory: commit and paging
+        if ($readFailed) { throw 'the counter read failed' }
         $d = Get-MemoryDetail -Previous $Context.Previous -Current $snap -PageSize $Context.PageSize
         $State.memCommit = $d.memCommit; $State.memCommitLimit = $d.memCommitLimit; $State.memPageIn = $d.memPageIn
-    } catch { $snap = $null; $errors.Add("memory: $($_.Exception.Message)") }
+    } catch {
+        $State.memCommit = $null; $State.memCommitLimit = $null; $State.memPageIn = $null
+        $labels.Add('memory counters unavailable')
+        if (-not $readFailed) { $details.Add("memory: $($_.Exception.Message)") }
+    }
 
     try {   # wsl: the VM now, and .wslconfig when it is due
         $due = $null -eq $Context.WslCapReadMs -or $NowMs -lt $Context.WslCapReadMs -or ($NowMs - $Context.WslCapReadMs) -ge $Context.WslConfigEveryMs
@@ -324,17 +341,32 @@ function Invoke-WorkstationTick {
             $Context.WslCap = ConvertFrom-WslConfig -Text (& $readers.WslConfig) -TotalRam $Context.TotalRam
         }
         $State.wsl = Get-WslReading -Process (& $readers.WslProcess) -Cap $Context.WslCap
-    } catch { $errors.Add("wsl: $($_.Exception.Message)") }
+    } catch { $labels.Add('WSL settings unreadable'); $details.Add("wsl: $($_.Exception.Message)") }
 
     try {   # top programs: from the same reading
-        if ($snap) {
-            $elapsed = if ($null -ne $Context.PreviousMs) { ($NowMs - $Context.PreviousMs) / 1000.0 } else { 0.0 }
-            $State.top = @(Get-TopPrograms -Previous $Context.Previous -Current $snap -ElapsedSeconds $elapsed -Cores $Context.Cores -GpuLuid $Context.GpuLuid)
-        } else { $State.top = @() }
-    } catch { $errors.Add("top programs: $($_.Exception.Message)") }
+        if ($readFailed) { throw 'the counter read failed' }
+        $elapsed = if ($null -ne $Context.PreviousMs) { ($NowMs - $Context.PreviousMs) / 1000.0 } else { 0.0 }
+        $State.top = @(Get-TopPrograms -Previous $Context.Previous -Current $snap -ElapsedSeconds $elapsed -Cores $Context.Cores -GpuLuid $Context.GpuLuid)
+    } catch {
+        $State.top = @()
+        $labels.Add('process list unavailable')
+        if (-not $readFailed) { $details.Add("top programs: $($_.Exception.Message)") }
+    }
 
-    if ($snap) { $Context.Previous = $snap; $Context.PreviousMs = $NowMs }
-    $State.workstationError = if ($errors.Count) { $errors -join '; ' } else { $null }
+    # Each part's next comparison is with this reading, whichever other part failed.
+    if (-not $readFailed -and $snap) { $Context.Previous = $snap; $Context.PreviousMs = $NowMs }
+
+    if ($labels.Count) {
+        $label = $labels -join '; '
+        $State.workstationError = $label
+        $Context.OwnError = $label
+        $detail = $details -join '; '
+        if ($detail -ne $Context.LastDetail -and $Context.ErrorLog) { try { $Context.ErrorLog.Enqueue($detail) } catch { $null = $_ } }
+        $Context.LastDetail = $detail
+    } else {
+        if ($null -ne $Context.OwnError -and $State['workstationError'] -ceq $Context.OwnError) { $State.workstationError = $null }
+        $Context.OwnError = $null; $Context.LastDetail = $null
+    }
 }
 #endregion 92
 

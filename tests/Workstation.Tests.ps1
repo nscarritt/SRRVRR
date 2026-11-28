@@ -536,14 +536,92 @@ Describe '92 memory detail, the WSL VM and top programs' {
         }
         $state.memPageIn | Should -Not -BeNullOrEmpty
         @($calls.ConfigAt) | Should -Be @(0, 60000)
-        # The Counters reader fails: the memory part reports it, and the WSL VM is still read on that pass.
+        # The Counters reader fails: memory and top programs report it (a fixed label), and the WSL VM is still read.
         $calls.Throw = $true; $calls.Now = 70000; $calls.Mem = [long]7GB
         Invoke-WorkstationTick -State $state -Context $ctx -NowMs 70000
-        $state.workstationError | Should -Match '^memory: '
+        $state.workstationError | Should -Match 'memory counters unavailable'
+        $state.workstationError | Should -Not -Match 'counter read failed' -Because 'the exception text stays out of the state'
         $state.wsl.mem | Should -Be 7GB
+        $null -eq $state.memCommit | Should -BeTrue -Because 'no stale commit'
+        $null -eq $state.memCommitLimit | Should -BeTrue
+        $null -eq $state.memPageIn | Should -BeTrue
+        @($state.top).Count | Should -Be 0 -Because 'no process reading either'
         # A clean pass clears it.
         $calls.Throw = $false; $calls.Now = 75000; $calls.Snap = Get-WsSnapshot 1 70
         Invoke-WorkstationTick -State $state -Context $ctx -NowMs 75000
+        $state['workstationError'] | Should -BeNullOrEmpty
+        $state.memCommit | Should -Not -BeNullOrEmpty
+        @($state.top).Count | Should -BeGreaterThan 0
+    }
+
+    It 'T92-07b the parts are independent: a memory failure leaves top, a process failure leaves memory, each still keeps its previous reading' {
+        $calls = @{ Snap = $null }
+        $readers = @{
+            Counters   = { $calls.Snap }.GetNewClosure()
+            WslProcess = { $null }
+            WslConfig  = { $null }
+        }
+        $ctx = New-WorkstationContext -GpuLuid $Luid -Cores 24 -TotalRam ([double]64GB) -Readers $readers
+        $state = @{}
+        $calls.Snap = Get-WsSnapshot 0
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 0
+        # The Memory counters are missing: only the memory fields go, top is still built, and the reading is kept for the next pass.
+        $calls.Snap = Get-WsSnapshot 1 -Without 'Memory'
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 5000
+        $null -eq $state.memCommit | Should -BeTrue
+        $null -eq $state.memCommitLimit | Should -BeTrue
+        $null -eq $state.memPageIn | Should -BeTrue
+        @($state.top).Count | Should -BeGreaterThan 0
+        (Get-Row $state.top 'editor').cpu | Should -Be 8.3 -Because 'compared with the previous pass'
+        $state.workstationError | Should -BeExactly 'memory counters unavailable'
+        # Back to normal; then the process list breaks: only top goes, memory stays current.
+        $calls.Snap = Get-WsSnapshot 1 10
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 10000
+        $state.memCommit | Should -Be 33412345856
+        @($state.top).Count | Should -BeGreaterThan 0
+        $state['workstationError'] | Should -BeNullOrEmpty
+        $bad = Get-WsSnapshot 1 15
+        $bad['Process']['ID Process']['editor'].RawValue = 'not a number'
+        $calls.Snap = $bad
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 15000
+        @($state.top).Count | Should -Be 0
+        $state.memCommit | Should -Be 33412345856
+        $state.memCommitLimit | Should -Be 103079219200
+        $state.workstationError | Should -BeExactly 'process list unavailable'
+        $ctx.Previous | Should -BeExactly $bad -Because 'the reading is kept for the next pass even though the process list failed'
+    }
+
+    It 'T92-07c errors: fixed labels in the state, the full text once in the log queue, and only its own error is cleared' {
+        $secret = 'Access to the path ''C:\Users\someone\.wslconfig'' is denied.'
+        $calls = @{ Config = $true; Snap = (Get-WsSnapshot 1) }
+        $readers = @{
+            Counters   = { $calls.Snap }.GetNewClosure()
+            WslProcess = { $null }
+            WslConfig  = { if ($calls.Config) { throw $secret }; $null }.GetNewClosure()
+        }
+        $log = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+        $ctx = New-WorkstationContext -GpuLuid $Luid -Cores 24 -TotalRam ([double]64GB) -Readers $readers -WslConfigEveryMs 1000 -ErrorLog $log
+        $state = @{}
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 0
+        $state.workstationError | Should -BeExactly 'WSL settings unreadable'
+        ConvertTo-Json -InputObject $state -Depth 6 -Compress | Should -Not -Match 'someone|Users|denied' -Because '/stats serves the whole state'
+        $log.Count | Should -Be 1
+        $line = $null; [void]$log.TryDequeue([ref]$line)
+        $line | Should -Match 'someone' -Because 'the log has the full message'
+        # The same error again is not queued again.
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 5000
+        $log.Count | Should -Be 0
+        # Someone else's error replaces ours: a clean pass leaves it alone.
+        $calls.Config = $false
+        $state.workstationError = "Couldn't load modules\Workstation.psm1: boom"
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 10000
+        $state.workstationError | Should -Be "Couldn't load modules\Workstation.psm1: boom"
+        # ... and an error this pass set is cleared when it ends.
+        $calls.Config = $true
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 15000
+        $state.workstationError | Should -BeExactly 'WSL settings unreadable'
+        $calls.Config = $false
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 20000
         $state['workstationError'] | Should -BeNullOrEmpty
     }
 }

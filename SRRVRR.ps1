@@ -728,7 +728,10 @@ $slowChecks = {
     $driveLevels = @{}
     # The Workstation's nvidia-smi detail (ConvertFrom-SmiDetail); the Server never loads it.
     if ($smiPrefix -and $smiPrefix -ne 'none') {
-        try { Import-Module -Name $workstationModulePath -Force -ErrorAction Stop } catch { $state.workstationError = "Couldn't load modules\Workstation.psm1: $($_.Exception.Message)"; $smiPrefix = 'none' }
+        try { Import-Module -Name $workstationModulePath -Force -ErrorAction Stop } catch {
+            $state.workstationError = 'Workstation module unavailable'; $smiPrefix = 'none'
+            if ($workstation -and $workstation.ErrorLog) { $workstation.ErrorLog.Enqueue("Couldn't load modules\Workstation.psm1: $($_.Exception.Message)") }
+        }
     }
 
     # CPU and memory temperatures come from LibreHardwareMonitor's sensor library (set up by
@@ -851,8 +854,11 @@ public static class SrrvrrSensorLoader {
                 WslConfig  = { $f = Join-Path $env:USERPROFILE '.wslconfig'; if (Test-Path -LiteralPath $f) { [IO.File]::ReadAllText($f) } else { $null } }
             }
             $wsCtx = New-WorkstationContext -ComfyEntries @($workstation.ComfyEntries) -GpuLuid $workstation.GpuLuid -Cores $workstation.Cores `
-                -TotalRam ([double]$workstation.TotalRam) -Readers $wsReaders
-        } catch { $state.workstationError = "Couldn't set up the workstation readings: $($_.Exception.Message)" }
+                -TotalRam ([double]$workstation.TotalRam) -Readers $wsReaders -ErrorLog $workstation.ErrorLog
+        } catch {
+            $state.workstationError = 'workstation readings unavailable'
+            if ($workstation.ErrorLog) { $workstation.ErrorLog.Enqueue("Couldn't set up the workstation readings: $($_.Exception.Message)") }
+        }
     }
     $activity = @{}   # process name -> what it's doing (players, streams); published as $state.activity
     $valheimAnswered = $false
@@ -882,7 +888,10 @@ public static class SrrvrrSensorLoader {
         # Memory detail, the WSL VM and the top programs, every 5 seconds (Workstation only).
         if ($wsCtx) {
             try { Invoke-WorkstationTick -State $state -Context $wsCtx -NowMs $wsClock.ElapsedMilliseconds }
-            catch { $state.workstationError = "workstation: $($_.Exception.Message)" }
+            catch {
+                $state.workstationError = 'workstation readings unavailable'
+                if ($workstation.ErrorLog) { $workstation.ErrorLog.Enqueue("workstation: $($_.Exception.Message)") }
+            }
         }
         # CPU and memory temperatures, every 5 seconds.
         if ($sensors) {
@@ -1058,7 +1067,8 @@ $valheimQueryPort = if ($services | Where-Object { $_.name -eq 'Valheim' }) { $s
 # What the slow sampler needs to build the Workstation's readings (null on a Server: no reader, no counter read).
 $workstation = if ($rolePlan.Workstation) {
     @{ ModulePath = (Join-Path $PSScriptRoot 'modules\Workstation.psm1'); GpuLuid = $gpuLuid; Cores = [int]$env:NUMBER_OF_PROCESSORS
-       TotalRam = [double]$totalRam; ComfyEntries = @() }
+       TotalRam = [double]$totalRam; ComfyEntries = @()
+       ErrorLog = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]' }   # full error text for the log; /stats gets short labels
 } else { $null }
 $slowRunspace = [runspacefactory]::CreateRunspace()
 $slowRunspace.Open()
@@ -1214,6 +1224,11 @@ function Get-DetectionReading {
     $reading
 }
 function Invoke-Watch {
+    # The Workstation sampler's full error text (it can hold a path, so /stats only gets a label): into the log, throttled.
+    if ($workstation -and $workstation.ErrorLog) {
+        $full = $null
+        while ($workstation.ErrorLog.TryDequeue([ref]$full)) { Write-SrrError 'slow-sampler' "workstation: $full" }
+    }
     # A sampler message is logged when it appears or changes, not every second it stays the same (a missing sensor
     # library would otherwise fill the log); errors that come and go are still held to once a minute.
     foreach ($k in 'error', 'drivesError', 'tempError', 'workstationError') {
