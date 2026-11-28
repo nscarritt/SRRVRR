@@ -153,18 +153,29 @@ function topRowsHtml(top) {
     '<thead><tr><th>Program</th><th>Video memory</th><th>Memory</th><th>CPU</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
     '<div class="sub">Programs share some video memory, so the rows can add up to more than the card holds.</div>';
 }
+// The HTML last put in each card: the page polls every second, and rebuilding the table resets its scroll and hover.
+const topCardHtml = new WeakMap();
 function renderTopCard(el, s) {
   const top = s && s.top;
-  el.innerHTML = top && top.length ? topRowsHtml(top) : '';
+  const html = top && top.length ? topRowsHtml(top) : '';
+  if (topCardHtml.get(el) !== html) { el.innerHTML = html; topCardHtml.set(el, html); }
   el.hidden = !(top && top.length);
 }
-function renderMemDetail(s) {
+// The line under the Memory tile: commit and paging, and, when the WSL VM is the reason it is amber and no AI server
+// card shows it, the WSL VM too (visible text, even when there is no commit reading). The title keeps the cap's source.
+function memLine(s) {
   const d = memDetailText(s), w = wslText(s.wsl);
-  $('memD').textContent = d.text;
-  $('memD').hidden = !d.text;
-  $('memD').className = 'sub' + (d.warn || w.warn ? ' warn' : '');
-  // With no AI server card to show it, the WSL VM goes in the hover text.
-  $('memD').title = (s.ai && s.ai.length) || !w.text ? '' : w.text + (w.title ? ' (' + w.title + ')' : '');
+  const noAi = !(s.ai && s.ai.length);
+  const dot = ' ' + String.fromCharCode(183) + ' ';
+  const text = w.warn && noAi ? (d.text ? d.text + dot + w.text : w.text) : d.text;
+  return {text, warn: d.warn || w.warn, title: noAi && w.text ? w.text + (w.title ? ' (' + w.title + ')' : '') : ''};
+}
+function renderMemDetail(s) {
+  const m = memLine(s);
+  $('memD').textContent = m.text;
+  $('memD').hidden = !m.text;
+  $('memD').className = 'sub' + (m.warn ? ' warn' : '');
+  $('memD').title = m.title;
 }
 function render(s) {
   $('host').textContent = hostTitle(s);

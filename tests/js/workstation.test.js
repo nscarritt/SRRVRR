@@ -290,6 +290,52 @@ test('T90-11 render hides the Processes card on the server when every process is
     assert.ok(set.every(k => k === 'innerHTML' || k === 'hidden'), 'set only innerHTML and hidden: ' + set.join(', '));
   });
 
+  test('T92-10b renderTopCard leaves the table alone when the rows are unchanged (a rebuild resets scroll and hover)', () => {
+    const top = [{ name: 'gameapp', count: 1, vram: 6 * GiB, mem: 1.8 * GiB, cpu: 25 }];
+    const writes = [];
+    const el = new Proxy(fakeElement(), { set: (t, k, v) => { if (k === 'innerHTML') writes.push(v); t[k] = v; return true; } });
+    page.renderTopCard(el, { top });
+    page.renderTopCard(el, { top: [Object.assign({}, top[0])] });   // the next poll: the same rows, a new object
+    assert.strictEqual(writes.length, 1, 'innerHTML written once for two identical polls');
+    assert.strictEqual(el.hidden, false);
+    page.renderTopCard(el, { top: [Object.assign({}, top[0], { cpu: 30 })] });
+    assert.strictEqual(writes.length, 2, 'a changed row rebuilds');
+    page.renderTopCard(el, {});
+    assert.strictEqual(writes.length, 3, 'emptying rebuilds');
+    assert.strictEqual(el.hidden, true);
+    page.renderTopCard(el, { top });
+    assert.strictEqual(writes.length, 4, 'and showing again');
+    assert.strictEqual(el.innerHTML, page.topRowsHtml(top));
+  });
+
+  test('T92-11b memLine: the WSL VM is on the line when it is the reason and no AI card shows it, even with no commit reading', () => {
+    isFunction('memLine');
+    const hot = { running: true, mem: 9 * GiB, cap: 10 * GiB, capSource: 'config' };
+    const ok = { running: true, mem: 2 * GiB, cap: 10 * GiB, capSource: 'config' };
+    const commit = { memCommit: 31 * GiB, memCommitLimit: 96 * GiB, memPageIn: 0 };
+    // Amber because of the WSL VM, with commit: both on the line, and the cap's source on hover.
+    let m = page.memLine(Object.assign({ wsl: hot }, commit));
+    assert.strictEqual(m.warn, true);
+    assert.strictEqual(m.text, 'Committed 31 of 96 GB' + dot + 'paging 0 MB/s' + dot + 'WSL VM 9 of 10 GB');
+    assert.match(m.title, /from \.wslconfig/);
+    // No commit reading (the Memory counters failed): the line is the WSL text alone, not hidden.
+    m = page.memLine({ wsl: hot, memCommit: null, memCommitLimit: null, memPageIn: null });
+    assert.strictEqual(m.text, 'WSL VM 9 of 10 GB');
+    assert.strictEqual(m.warn, true);
+    // An AI card shows the WSL VM itself: the line stays the commit text, still amber.
+    m = page.memLine(Object.assign({ wsl: hot, ai: [{ name: 'ComfyUI' }] }, commit));
+    assert.strictEqual(m.text, 'Committed 31 of 96 GB' + dot + 'paging 0 MB/s');
+    assert.strictEqual(m.warn, true);
+    assert.strictEqual(m.title, '');
+    // WSL fine: the commit text alone (as before), with the VM on hover; nothing at all with no readings.
+    m = page.memLine(Object.assign({ wsl: ok }, commit));
+    assert.strictEqual(m.text, 'Committed 31 of 96 GB' + dot + 'paging 0 MB/s');
+    assert.strictEqual(m.warn, false);
+    assert.match(m.title, /WSL VM 2 of 10 GB/);
+    m = page.memLine({ wsl: ok, memCommit: null });
+    assert.strictEqual(m.text, '');
+  });
+
   test('T92-11 wslText: the WSL VM of its cap, amber at 90%, not running, running with no number, and a default cap', () => {
     isFunction('wslText');
     const w = page.wslText({ running: true, mem: 31.2 * GiB, cap: 48 * GiB, capSource: 'config' });
