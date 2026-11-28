@@ -1,5 +1,5 @@
 {
-  "source": "SRRVRR v0.8.0 /stats key paths (main at 3c11a06, values removed), from an unelevated test build with Valheim and Plex not running; temperature keys (cpuTemp, cpuTemps, memTemp, memTemps) appear only when the sensor library is installed, gpuTemp only with nvidia-smi, the activity and services[] sub-keys depend on whether Valheim and Plex answer, and diskIO's per-drive keys are left out",
+  "source": "SRRVRR v0.8.0 /stats key paths (the v0.8.0 tag; main at 3c11a06 has the same paths, its only code change since is the #81 percent cap, values removed), from an unelevated test build with Valheim and Plex not running; temperature keys (cpuTemp, cpuTemps, memTemp, memTemps) appear only when the sensor library is installed, gpuTemp only with nvidia-smi, the activity and services[] sub-keys depend on whether Valheim and Plex answer, and diskIO's per-drive keys are left out",
   "paths": [
     "activity",
     "activity.Plex",

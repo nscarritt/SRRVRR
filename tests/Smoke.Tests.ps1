@@ -359,15 +359,32 @@ Describe 'T90-07 to T90-09 roles on a test build' -Tag 'Smoke' {
     }
     It 'T90-08 with no Role, /stats has v0.8.0''s key paths plus hostName and role only; hostName SRRVRR, role server' {
         $old = @((Get-Content -Raw (Join-Path $PSScriptRoot 'fixtures\stats\v0.8.0-shape.json') | ConvertFrom-Json).paths)
-        # Keys that come and go with the machine, not the version (the fixture's source says which).
-        $varies = '^(diskIO\.|activity\.|services\[\]\.|memSticks\[\]\.|(cpu|mem)Temps?$|gpuTemp$)'
+        # The fixture is /stats as v0.8.0 produced it: its key paths are identical to main at 3c11a06 (the only code change
+        # between the tag and that commit is the #81 percent cap, which adds no key). v0.6.0's fixture adds the keys of
+        # a process that answers, which a machine running Valheim or Plex produces and the fixture's machine did not.
+        $answering = @((Get-Content -Raw (Join-Path $PSScriptRoot 'fixtures\stats\v0.6.0-shape.json') | ConvertFrom-Json).paths)
+        # Keys that come and go with the machine, not the version: the drives' per-disk readings and the temperatures.
+        $varies = '^(diskIO\.|(cpu|mem)Temps?$|gpuTemp$)'
+        # Sub-keys of these are compared whenever this machine produces any (an empty memSticks, say, has none).
+        $subtrees = @('activity.', 'services[].', 'memSticks[].')
         $port = Get-FreePort
         $p = Start-Build (New-RoleBuild $port) $port
         try {
             $doc = Get-SettledStats $port
             $new = @(Get-JsonPaths $doc | Sort-Object -Unique)
-            @($old | Where-Object { $_ -notmatch $varies -and $new -notcontains $_ }) | Should -BeNullOrEmpty -Because 'every v0.8.0 key path stays'
-            @($new | Where-Object { $_ -notmatch $varies -and $old -notcontains $_ }) | Should -Be @('hostName', 'role') -Because 'only hostName and role are new on the Server'
+            $inSubtree = { param($path) [bool]($subtrees | Where-Object { $path.StartsWith($_, [StringComparison]::Ordinal) }) }
+            @($old | Where-Object { $_ -notmatch $varies -and -not (& $inSubtree $_) -and $new -notcontains $_ }) | Should -BeNullOrEmpty -Because 'every v0.8.0 key path stays'
+            @($new | Where-Object { $_ -notmatch $varies -and -not (& $inSubtree $_) -and $old -notcontains $_ }) | Should -Be @('hostName', 'role') -Because 'only hostName and role are new on the Server'
+            foreach ($prefix in $subtrees) {
+                $newSub = @($new | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
+                if (-not $newSub) { continue }
+                # v0.8.0's keys stay; except an activity .error, which a server that answers doesn't have.
+                $gone = @($old | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) -and $new -notcontains $_ -and -not ($prefix -eq 'activity.' -and $_ -like '*.error') })
+                $gone | Should -BeNullOrEmpty -Because "every v0.8.0 $prefix key stays"
+                # Nothing new, except a process's answering keys (the memory sticks have no such variant).
+                $extra = @($newSub | Where-Object { $old -notcontains $_ -and ($prefix -eq 'memSticks[].' -or $answering -notcontains $_) })
+                $extra | Should -BeNullOrEmpty -Because "no $prefix key is new on the Server"
+            }
             foreach ($k in 'activity', 'services', 'memSticks') { $new | Should -Contain $k }
             $doc.hostName | Should -BeExactly 'SRRVRR'
             $doc.role | Should -BeExactly 'server'
