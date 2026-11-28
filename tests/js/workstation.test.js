@@ -60,6 +60,61 @@ test('T90-12 hostTitle is the host name from /stats, or SRRVRR when there is non
   assert.strictEqual(page.hostTitle({ hostName: 'DEV-PC' }), 'DEV-PC');
   assert.strictEqual(page.hostTitle({}), 'SRRVRR');
 });
+
+// render() on a page where only #host, #procCard and document.title are real; every other element is a harmless
+// stand-in. The graphs and the Storage card are stubbed out: they are tested elsewhere and aren't under test here.
+function renderPage() {
+  const els = { host: { textContent: '' }, procCard: { hidden: true } };    // the Processes card starts hidden in index.html
+  const doc = { title: 'SRRVRR' };
+  const document = new Proxy(anything(), {
+    get: (t, k) => (k === 'getElementById' ? id => els[id] || anything() : k === 'title' ? doc.title : t[k]),
+    set: (t, k, v) => { if (k === 'title') doc.title = v; return true; },
+  });
+  const sb = {
+    module: { exports: {} }, document, window: anything(), navigator: anything(), localStorage: anything(),
+    Audio: anything(), AudioContext: anything(), fetch: () => new Promise(() => {}), setInterval: () => 0,
+    setTimeout: () => 0, clearInterval: () => {}, requestAnimationFrame: () => 0, console,
+  };
+  vm.runInNewContext(source, sb);
+  sb.drawGraphs = () => {};
+  sb.renderDrives = () => {};
+  return { render: sb.render, els, doc };
+}
+const stats = extra => Object.assign({ cpu: 5, cores: 8, memUsed: 2 * 1073741824, memTotal: 16 * 1073741824, rx: 0, tx: 0, hasGpu: false, services: [] }, extra);
+const SERVICES = [{ name: 'Plex', online: true, cpu: 1, mem: 2, gpu: 0, tx: 0, rx: 0 }];
+
+test('T90-12 render puts the host name in #host and the tab title, or SRRVRR when /stats has none', () => {
+  let p = renderPage();
+  assert.strictEqual(typeof p.render, 'function', 'render is a top-level function in app.js');
+  p.render(stats({ role: 'workstation', hostName: 'DEV-PC' }));
+  assert.strictEqual(p.els.host.textContent, 'DEV-PC');
+  assert.strictEqual(p.doc.title, 'DEV-PC');
+  p = renderPage();
+  p.render(stats({ role: 'server' }));
+  assert.strictEqual(p.els.host.textContent, 'SRRVRR');
+  assert.strictEqual(p.doc.title, 'SRRVRR');
+});
+
+test('T90-11 render keeps the Processes card hidden on a Workstation, even when it has services', () => {
+  const p = renderPage();
+  assert.strictEqual(p.els.procCard.hidden, true, 'hidden before the first /stats');
+  p.render(stats({ role: 'workstation', hostName: 'DEV-PC', services: SERVICES }));
+  assert.strictEqual(p.els.procCard.hidden, true);
+});
+
+test('T90-11 render shows the Processes card for the server role, and for an older /stats with no role', () => {
+  for (const role of ['server', undefined]) {
+    const p = renderPage();
+    p.render(stats({ role, services: SERVICES }));
+    assert.strictEqual(p.els.procCard.hidden, false, 'role ' + role);
+  }
+});
+
+test('T90-11 render hides the Processes card on the server when every process is turned off', () => {
+  const p = renderPage();
+  p.render(stats({ role: 'server', services: [] }));
+  assert.strictEqual(p.els.procCard.hidden, true);
+});
 }
 // #endregion 90
 

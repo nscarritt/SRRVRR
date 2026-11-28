@@ -106,12 +106,17 @@ Describe 'T90-13 the page''s markup for the roles' {
         @{ id = 'topCard'; tag = 'section'; class = 'card wide' }
         @{ id = 'gpuBadge'; tag = 'span'; class = $null }
         @{ id = 'memD'; tag = 'div'; class = 'sub' }
+        @{ id = 'procCard'; tag = 'section'; class = 'card wide' }
     ) {
         $open = Get-OpenTag $id
         $open | Should -Not -BeNullOrEmpty -Because "index.html has an element with id $id"
         $open | Should -Match "^<$tag\b"
         $open | Should -Match '\shidden(?=[\s/>=])' -Because "$id starts hidden"
         if ($class) { $open | Should -Match ('\bclass="' + [regex]::Escape($class) + '"') }
+    }
+    It 'T90-13 style.css makes [hidden] win over any display rule, so a hidden card or badge never shows' {
+        $css = [IO.File]::ReadAllText((Join-Path $Web 'style.css'))
+        $css | Should -Match '(?m)^\[hidden\]\s*\{\s*display\s*:\s*none\s*!important\s*;?\s*\}'
     }
     It 'T90-13 vramCard is the tile between the GPU and Network tiles' {
         $gpu = Get-CardIndex 'gpuV'; $vram = Get-CardIndex 'vramCard'; $net = Get-CardIndex 'netV'
