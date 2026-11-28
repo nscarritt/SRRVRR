@@ -198,6 +198,14 @@ test('T90-11 render hides the Processes card on the server when every process is
     assert.ok(row.includes('Video memory no longer spilling'), row);
   });
 
+  test('T91-15 the shared line is amber (--warn) only while spilling, the secondary colour (--muted) otherwise', () => {
+    assert.strictEqual(page.sharedLineVar(true), '--warn');
+    assert.strictEqual(page.sharedLineVar(false), '--muted');
+    assert.strictEqual(page.sharedLineVar(undefined), '--muted');
+    assert.strictEqual(page.vramTile({ gpuMem: 23.6 * GiB, gpuMemTotal: 24 * GiB, gpuShared: 2.1 * GiB, gpuSpill: true }).spill, true);
+    assert.strictEqual(page.vramTile({ gpuMem: 17.8 * GiB, gpuMemTotal: 24 * GiB, gpuShared: 0.1 * GiB, gpuSpill: false }).spill, false);
+  });
+
   test('T91-15 fillFromHistory fills vram and vramShared (and leaves them empty from a Server)', () => {
     assert.ok(vm.runInContext("LINES.includes('vram') && LINES.includes('vramShared')", sandbox), 'LINES has vram and vramShared');
     const lines = { cpu: [1], mem: [2], gpu: [3], rx: [4], tx: [5] };

@@ -2,6 +2,7 @@
 const N = 900, LINES = ['cpu', 'mem', 'gpu', 'rx', 'tx', 'vram', 'vramShared'];
 let hist = {cpu: [], mem: [], gpu: [], rx: [], tx: [], vram: [], vramShared: []};
 let vramMax = 0;                    // the card's dedicated memory in GiB, kept from the last reading that had it
+let vramSpill = false;                 // whether the last reading was spilling; the shared line is amber only then
 let lastTs = 0, range = 60;
 const missing = v => v == null || Number.isNaN(v);
 function rangeFromStorage(storage) {
@@ -165,6 +166,7 @@ function render(s) {
   if (wk.vram) {
     const v = vramTile(s);
     if (s.gpuMemTotal > 0) vramMax = s.gpuMemTotal / 1073741824;
+    vramSpill = v.spill;
     $('vramV').textContent = v.value; $('vramS').textContent = v.sub || '\u00a0'; $('vramCard').title = v.title;
     $('vramBadge').textContent = v.spill ? 'Spilling into RAM' : ''; $('vramBadge').hidden = !v.spill;
   }
@@ -465,6 +467,8 @@ function showEvents(s) {
   // The first answer gives how many days the logs keep, so the list loads then, and again when a logged event arrives.
   if (!flaggedAsked || r.flagged) { flaggedAsked = true; loadFlagged(s.logRetentionDays); }
 }
+// The shared-memory line is amber only while spilling (spec section 3), the secondary colour otherwise.
+function sharedLineVar(spilling) { return spilling ? '--warn' : '--muted'; }
 function drawGraphs() {
   const v = n => visibleSlice(hist[n], range);
   draw('cpuC', [{data: v('cpu'), color: css('--cpu'), fill: true}], 100, '', range);
@@ -472,7 +476,7 @@ function drawGraphs() {
   draw('gpuC', [{data: v('gpu'), color: css('--gpu'), fill: true}], 100, '', range);
   const netMax = niceMax(Math.max(0, ...v('rx').concat(v('tx')).filter(x => !missing(x))));
   draw('netC', [{data: v('rx'), color: css('--rx'), fill: true}, {data: v('tx'), color: css('--tx'), dash: [4, 3]}], netMax, bits(netMax), range);
-  if (vramMax > 0) draw('vramC', [{data: v('vram'), color: css('--gpu'), fill: true}, {data: v('vramShared'), color: css('--warn'), dash: [4, 3]}], vramMax, '', range);
+  if (vramMax > 0) draw('vramC', [{data: v('vram'), color: css('--gpu'), fill: true}, {data: v('vramShared'), color: css(sharedLineVar(vramSpill)), dash: [4, 3]}], vramMax, '', range);
 }
 // --- The 60 s / 15 min buttons.
 function showRange() {
