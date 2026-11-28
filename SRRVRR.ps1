@@ -840,8 +840,9 @@ public static class SrrvrrSensorLoader {
                 $drives = @()
                 # Fixed drives of 1 GB or more (tiny system partitions aren't storage people use), plus the drive
                 # that holds the data folder, even removable, shown as Missing when it's gone (spec section 3).
-# The filter keeps WMI from asking mapped network drives that are disconnected: that stalled this pass for about 21 s, and the AI server and top programs readings with it.
-                foreach ($v in Select-DrivesToShow -Volumes @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2 OR DriveType=3') -DataPaths $dataDrives.Paths) {
+                # Get-DriveFilter keeps WMI from asking mapped network and CD drives: a disconnected one stalled this pass for about 21 s,
+                # and the AI server and top programs readings with it. A data folder's drive is always asked, whatever its type.
+                foreach ($v in Select-DrivesToShow -Volumes @(Get-CimInstance Win32_LogicalDisk -Filter (Get-DriveFilter -DataPaths $dataDrives.Paths)) -DataPaths $dataDrives.Paths) {
                     $disk = $null
                     $letter = $v.DeviceID.TrimEnd(':')
                     if ($diskOf.ContainsKey($letter)) { $disk = $health[$diskOf[$letter]] }

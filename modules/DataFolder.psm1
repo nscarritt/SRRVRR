@@ -185,6 +185,16 @@ function New-DataFolder {
     $f
 }
 
+# The WMI filter for the Storage card's drive query: removable (2) and fixed (3) drives, plus the drive of each data
+# folder whatever its type (a RAM disk is type 6). Mapped network, CD and other drives are left out on purpose: WMI
+# waits on each unreachable one, and that stalled the slow sampler for about 21 s.
+function Get-DriveFilter {
+    param([string[]]$DataPaths)
+    $letters = @($DataPaths | Where-Object { $_ -match '^[A-Za-z]:' } | ForEach-Object { $_.Substring(0, 2).ToUpperInvariant() } | Select-Object -Unique)
+    $clauses = @('DriveType=2', 'DriveType=3') + @($letters | ForEach-Object { "DeviceID='$_'" })
+    $clauses -join ' OR '
+}
+
 # The drives on the Storage card: fixed drives of 1 GB or more, as before, plus every drive that holds a data
 # folder (DataPaths: the configured one and the one in use, which differ while on the fallback), whatever its type
 # or size. A data drive that isn't there is kept as a placeholder with Missing = $true. Volumes: Win32_LogicalDisk-like.
@@ -213,5 +223,5 @@ function Get-DriveLevel {
     'ok'
 }
 
-Export-ModuleMember -Function Select-DrivesToShow, Get-DriveLevel, Resolve-SrrPath, Test-PathInShare, Get-ShareList, Test-Elevated, Get-SrrDriveType, Test-FolderWritable,
+Export-ModuleMember -Function Get-DriveFilter, Select-DrivesToShow, Get-DriveLevel, Resolve-SrrPath, Test-PathInShare, Get-ShareList, Test-Elevated, Get-SrrDriveType, Test-FolderWritable,
     Test-LockHeld, Resolve-DataPath, Get-DataFolderAclPlan, Set-DataFolderAcl, New-DataFolder
