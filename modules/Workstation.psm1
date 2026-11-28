@@ -58,6 +58,37 @@ function Select-SmiPrefix {
     'none'
 }
 
+# One bounded nvidia-smi run for the startup probe: stdout and stderr merged into Lines, plus the exit code. A driver
+# that never answers can't hold startup up: after TimeoutMs the process (and anything it started) is killed and the
+# result says TimedOut. A run that can't start at all gives $null.
+function Invoke-SmiProbe {
+    param([Parameter(Mandatory)][string]$SmiPath, [Parameter(Mandatory)][string[]]$Arguments, [int]$TimeoutMs = 10000)
+    $p = $null
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $SmiPath
+        $psi.Arguments = (@($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' ')
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit([Math]::Max(1, $TimeoutMs))) {
+            try { & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null } catch { $null = $_ }
+            try { $p.Kill() } catch { $null = $_ }
+            return @{ Lines = [string[]]@(); ExitCode = -1; TimedOut = $true }
+        }
+        $p.WaitForExit()   # lets the output readers finish
+        $lines = New-Object System.Collections.Generic.List[string]
+        foreach ($text in @($outTask.Result, $errTask.Result)) {
+            foreach ($l in ($text -split "`r?`n")) { if ($l.Trim()) { $lines.Add($l) } }
+        }
+        @{ Lines = [string[]]$lines.ToArray(); ExitCode = [int]$p.ExitCode; TimedOut = $false }
+    } catch { $null } finally { if ($p) { $p.Dispose() } }
+}
+
 # One nvidia-smi line's number, or $null for [N/A], empty, Not Supported or anything not a number.
 function ConvertTo-SmiNumber {
     param([string[]]$Fields, [int]$Index)
@@ -87,6 +118,14 @@ function ConvertFrom-SmiDetail {
     if (& $active 9) { $limits.Add('slowed') }
     @{ gpuTemp = (& $int 1); gpuPower = (& $int 2); gpuPowerLimit = (& $int 3); gpuClock = (& $int 4); gpuClockMax = (& $int 5)
        gpuFan = (& $int 6); gpuPState = $(if ($state) { $state } else { $null }); gpuLimits = [string[]]$limits.ToArray() }
+}
+
+# Writes a reading into the shared state, or clears all eight detail keys when there is no reading (no card line,
+# or nvidia-smi failed): a stale Hot or Power limit badge must not outlive the reading it came from.
+function Set-GpuDetail {
+    param([hashtable]$State, [AllowNull()][hashtable]$Detail)
+    if ($Detail) { foreach ($k in $Detail.Keys) { $State[$k] = $Detail[$k] }; return }
+    foreach ($k in 'gpuTemp', 'gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan', 'gpuPState', 'gpuLimits') { $State[$k] = $null }
 }
 
 # Events from two detection readings (SRRVRR.ps1 adds each with Add-SrrEvent). The spill: gpuSpill changing.
