@@ -427,7 +427,7 @@ Describe 'T91 a Workstation test build' -Tag 'Smoke' {
             $log = (Get-ChildItem (Join-Path $folder 'logs') -Filter 'srrvrr-*.log' | Get-Content) -join "`n"
             if ($s.gpuLabel) {
                 $s.gpuMemTotal | Should -BeGreaterThan 0 -Because 'it is the picked GPU''s dedicated size'
-                $log | Should -Match ('INFO startup: Video memory: ' + [regex]::Escape($s.gpuLabel) + '.*, watching for spill \(95% full and 1 GB shared\)')
+                $log | Should -Match ('INFO startup: Video memory: ' + [regex]::Escape($s.gpuLabel) + ' .{1,3} \d+(\.\d)? GB, watching for spill \(95% full and 1 GB shared\)')
             } else {
                 $s.gpuMemTotal | Should -Be 0 -Because 'no GPU was picked'
                 $log | Should -Not -Match 'watching for spill'
@@ -439,7 +439,7 @@ Describe 'T91 a Workstation test build' -Tag 'Smoke' {
                     while (@($s.PSObject.Properties.Name) -notcontains 'gpuPState' -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500; $s = Get-Stats $port }
                     $names = @($s.PSObject.Properties.Name)
                     foreach ($k in 'gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan', 'gpuPState', 'gpuLimits') { $names | Should -Contain $k }
-                    $s.gpuPState | Should -Match '^P\d+$'
+                    if ($null -ne $s.gpuPState) { $s.gpuPState | Should -Match '^P\d+$' }   # a card that reports [N/A] has a null P-state
                 }
             } else {
                 $log | Should -Not -Match 'nvidia-smi detail fields:'
