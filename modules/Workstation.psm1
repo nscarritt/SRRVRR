@@ -239,13 +239,21 @@ function Get-WslReading {
 }
 
 # Programs (processes grouped by name), the top $Count by video memory and by RAM, at most $MaxRows rows. A program's
-# CPU adds up only the instances that are in both readings with the same process id, and is $null with none.
+# CPU adds up only the processes (by id) that are in both readings, and is $null with none.
 function Get-TopPrograms {
     param($Previous, $Current, [double]$ElapsedSeconds, [int]$Cores, [string]$GpuLuid, [int]$Count = 5, [int]$MaxRows = 8)
     if (-not $Current -or -not $Current.Contains('Process')) { return }
     $proc = $Current['Process']
     if (-not $proc.Contains('ID Process') -or -not $proc.Contains('Working Set - Private')) { return }
     $oldProc = if ($Previous -and $Previous.Contains('Process')) { $Previous['Process'] } else { $null }
+    # The previous reading's % Processor Time sample, per process id. Windows renumbers instances (chrome#5 becomes
+    # chrome#4 when chrome#4 exits), so the instance name can't pair the readings; the id can.
+    $oldCpu = @{}
+    if ($oldProc -and $Cores -gt 0 -and $oldProc.Contains('ID Process') -and $oldProc.Contains('% Processor Time')) {
+        foreach ($k in @($oldProc['ID Process'].Keys)) {
+            if ($oldProc['% Processor Time'].Contains($k)) { $oldCpu[[int]$oldProc['ID Process'][$k].RawValue] = $oldProc['% Processor Time'][$k].Sample }
+        }
+    }
     # Video memory on the chosen card, per process id.
     $vramOf = @{}
     if ($Current.Contains('GPU Process Memory') -and $Current['GPU Process Memory'].Contains('Dedicated Usage')) {
@@ -269,14 +277,12 @@ function Get-TopPrograms {
         $p.count++
         if ($proc['Working Set - Private'].Contains($inst)) { $p.mem += [long]$proc['Working Set - Private'][$inst].RawValue }
         if ($vramOf.Contains($id)) { $p.vram += $vramOf[$id] }
-        # CPU: the same instance, the same process, in both readings.
-        if ($oldProc -and $Cores -gt 0 -and $proc.Contains('% Processor Time') -and $oldProc.Contains('% Processor Time') -and $oldProc.Contains('ID Process') -and
-            $oldProc['ID Process'].Contains($inst) -and $oldProc['% Processor Time'].Contains($inst) -and $proc['% Processor Time'].Contains($inst) -and
-            [int]$oldProc['ID Process'][$inst].RawValue -eq $id) {
+        # CPU: the same process (by id) in both readings, whatever instance number Windows gave it in each.
+        if ($oldCpu.Contains($id) -and $proc.Contains('% Processor Time') -and $proc['% Processor Time'].Contains($inst)) {
             try {
-                $v = [Diagnostics.CounterSample]::Calculate($oldProc['% Processor Time'][$inst].Sample, $proc['% Processor Time'][$inst].Sample) / $Cores
+                $v = [Diagnostics.CounterSample]::Calculate($oldCpu[$id], $proc['% Processor Time'][$inst].Sample) / $Cores
                 if ($v -ge 0 -and -not [double]::IsNaN($v)) { $p.cpu = [double]$p.cpu + $v }
-            } catch { $null = $_ }   # not comparable: no number from this instance
+            } catch { $null = $_ }   # not comparable: no number from this process
         }
     }
     $all = @($programs.Values)

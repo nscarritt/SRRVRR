@@ -459,8 +459,9 @@ Describe '92 memory detail, the WSL VM and top programs' {
         $first = @(Get-TopPrograms -Previous $null -Current $cur -ElapsedSeconds 5 -Cores 24 -GpuLuid $Luid -Count 50 -MaxRows 50)
         $first.Count | Should -Be 11
         @($first | Where-Object { $null -ne $_.cpu }).Count | Should -Be 0 -Because 'no previous reading'
-        # Review Focus 5: browser#2 exits and Windows renames browser#3 to browser#2. The instance name is the same but
-        # the process isn't, so its delta (2010% of a core) must never be used.
+        # Review Focus 5: browser#2 (pid 2102) exits and Windows renames browser#3 (pid 2103) to browser#2. Readings are
+        # paired by process id, so pid 2103 is still compared with its own previous reading (the old browser#3's 3000000000,
+        # never the old browser#2's 2000000000, which would read as 2010% of a core): 2 s + 0.5 s = 2.1% of 24 cores.
         $shifted = Read-WsFixture 'process.json'
         $now = $shifted.snapshots[1].instances
         foreach ($k in 'ID Process', 'Working Set - Private', '% Processor Time') { $now.'browser#2'.$k = $now.'browser#3'.$k }
@@ -469,8 +470,25 @@ Describe '92 memory detail, the WSL VM and top programs' {
         $rows = @(Get-TopPrograms -Previous $prev -Current $after -ElapsedSeconds 5 -Cores 24 -GpuLuid $Luid -Count 50 -MaxRows 50)
         $browser = Get-Row $rows 'browser'
         $browser.count | Should -Be 2
-        if ($null -ne $browser.cpu) { $browser.cpu | Should -Be 1.7 -Because 'only browser#1 (2 s) can be compared' }
+        $browser.cpu | Should -Be 2.1 -Because 'browser#1 (2 s) and the renamed browser#3 (0.5 s) are both compared by process id'
         (Get-Row $rows 'editor').cpu | Should -Be 8.3
+        # The lowest instance exits and every higher one moves down a number (browser#1 gone, #2 becomes #1, #3 becomes #2):
+        # nothing drops out of the sum. Pids 2102 (1 s) and 2103 (0.5 s) are in both readings: 1.5 s in 5 s on 24 cores.
+        $low = Read-WsFixture 'process.json'
+        $now = $low.snapshots[1].instances
+        foreach ($pair in @(@('browser#1', 'browser#2'), @('browser#2', 'browser#3'))) {
+            foreach ($k in 'ID Process', 'Working Set - Private', '% Processor Time') { $now.($pair[0]).$k = $now.($pair[1]).$k }
+        }
+        $now.PSObject.Properties.Remove('browser#3')
+        $rows = @(Get-TopPrograms -Previous $prev -Current (Get-WsSnapshot 1 -Docs @{ 'Process' = $low }) -ElapsedSeconds 5 -Cores 24 -GpuLuid $Luid -Count 50 -MaxRows 50)
+        $browser = Get-Row $rows 'browser'
+        $browser.count | Should -Be 2
+        $browser.cpu | Should -BeIn @(1.2, 1.3) -Because '1.25%: pids 2102 and 2103 renumbered, both still counted'
+        # A process with no previous reading (its pid wasn't there) has no number.
+        $new = Read-WsFixture 'process.json'
+        $new.snapshots[1].instances.'editor'.'ID Process' = 3399
+        $rows = @(Get-TopPrograms -Previous $prev -Current (Get-WsSnapshot 1 -Docs @{ 'Process' = $new }) -ElapsedSeconds 5 -Cores 24 -GpuLuid $Luid -Count 50 -MaxRows 50)
+        $null -eq (Get-Row $rows 'editor').cpu | Should -BeTrue -Because 'a pid with no previous reading'
     }
 
     It 'T92-06 fewer than 5 programs; no GPU Process Memory category; video memory of a pid with no process' {
