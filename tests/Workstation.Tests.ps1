@@ -606,7 +606,7 @@ Describe '92 memory detail, the WSL VM and top programs' {
     }
 
     It 'T92-07c errors: fixed labels in the state, the full text once in the log queue, and only its own error is cleared' {
-        $secret = 'Access to the path ''C:\Users\someone\.wslconfig'' is denied.'
+        $secret = 'Access to the path ''D:profilessomeone\.wslconfig'' is denied.'
         $calls = @{ Config = $true; Snap = (Get-WsSnapshot 1) }
         $readers = @{
             Counters   = { $calls.Snap }.GetNewClosure()
@@ -618,7 +618,7 @@ Describe '92 memory detail, the WSL VM and top programs' {
         $state = @{}
         Invoke-WorkstationTick -State $state -Context $ctx -NowMs 0
         $state.workstationError | Should -BeExactly 'WSL settings unreadable'
-        ConvertTo-Json -InputObject $state -Depth 6 -Compress | Should -Not -Match 'someone|Users|denied' -Because '/stats serves the whole state'
+        ConvertTo-Json -InputObject $state -Depth 6 -Compress | Should -Not -Match 'someone|profiles|denied' -Because '/stats serves the whole state'
         $log.Count | Should -Be 1
         $line = $null; [void]$log.TryDequeue([ref]$line)
         $line | Should -Match 'someone' -Because 'the log has the full message'
