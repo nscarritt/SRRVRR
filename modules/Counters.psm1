@@ -141,7 +141,8 @@ function Get-TracerLogEntry {
 }
 
 # The video memory spill rule (#91). One watch per fast sampler; a state flips only after its condition has held
-# for the hold time. A clock that goes back resets the hold; a total of 0 or less forces not spilling.
+# for the hold time. A clock that goes back, or a forward gap of more than MaxGapMs between readings (a sleep, a
+# stalled sampler), restarts the hold; a total of 0 or less forces not spilling.
 function New-SpillWatch {
     @{ Spilling = $false; SinceMs = $null; LastMs = $null }
 }
@@ -149,8 +150,8 @@ function New-SpillWatch {
 function Update-SpillWatch {
     param([hashtable]$Watch, [double]$Dedicated, [double]$Total, [double]$Shared, [long]$NowMs,
           [double]$StartPercent = 95, [double]$StartShared = 1GB, [int]$StartMs = 10000,
-          [double]$EndPercent = 90, [double]$EndShared = 512MB, [int]$EndMs = 30000)
-    if ($null -ne $Watch.LastMs -and $NowMs -lt $Watch.LastMs) { $Watch.SinceMs = $null }
+          [double]$EndPercent = 90, [double]$EndShared = 512MB, [int]$EndMs = 30000, [int]$MaxGapMs = 5000)
+    if ($null -ne $Watch.LastMs -and ($NowMs -lt $Watch.LastMs -or $NowMs - $Watch.LastMs -gt $MaxGapMs)) { $Watch.SinceMs = $null }
     $Watch.LastMs = $NowMs
     if ($Total -le 0) { $Watch.Spilling = $false; $Watch.SinceMs = $null; return [bool]$false }
     if ($Watch.Spilling) {

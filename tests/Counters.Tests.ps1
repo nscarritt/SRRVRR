@@ -455,5 +455,26 @@ Describe 'T91 the spill rule' {
         $out | Should -Not -Contain $false -Because 'at 44,000 ms by the clock, the end condition has not held 30 s since the jump'
         @(Invoke-Readings $w $Half 2GB (Get-Times 45000 60000))[-1] | Should -Be $false -Because 'the restarted end hold still completes'
     }
+    It 'T91-04 a forward gap over 5,000 ms mid start-hold restarts the hold: one good reading after the gap does not start a spill' {
+        $w = New-SpillWatch
+        @(Invoke-Readings $w $At95 2GB (Get-Times 0 3000)) | Should -Not -Contain $true
+        $w.SinceMs | Should -Be 0
+        @(Invoke-Readings $w $At95 2GB @(12000)) | Should -Be @($false) -Because 'the hold began at 0 ms, but the sampler was away from 3,000 to 12,000 ms'
+        $w.SinceMs | Should -Be 12000
+        @(Invoke-Readings $w $At95 2GB (Get-Times 13000 21000)) | Should -Not -Contain $true
+        @(Invoke-Readings $w $At95 2GB @(22000)) | Should -Be @($true) -Because 'the restarted hold lasted 10 s'
+    }
+    It 'T91-04 a forward gap over 5,000 ms mid end-hold restarts the end hold: one good reading after the gap does not end the spill' {
+        $w = New-SpillingWatch
+        @(Invoke-Readings $w $Half 2GB (Get-Times 0 3000)) | Should -Not -Contain $false
+        @(Invoke-Readings $w $Half 2GB @(40000)) | Should -Be @($true) -Because 'the end hold began at 0 ms, but the sampler was away from 3,000 to 40,000 ms'
+        $w.SinceMs | Should -Be 40000
+        @(Invoke-Readings $w $Half 2GB (Get-Times 41000 69000)) | Should -Not -Contain $false
+        @(Invoke-Readings $w $Half 2GB @(70000)) | Should -Be @($false) -Because 'the restarted end hold lasted 30 s'
+    }
+    It 'T91-04 a gap of exactly 5,000 ms is not a gap: the hold carries on' {
+        $w = New-SpillWatch
+        @(Invoke-Readings $w $At95 2GB @(0, 5000, 10000))[-1] | Should -Be $true
+    }
 }
 #endregion 91
