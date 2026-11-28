@@ -568,7 +568,7 @@ Describe '92 memory detail, the WSL VM and top programs' {
         @($state.top).Count | Should -BeGreaterThan 0
     }
 
-    It 'T92-07b the parts are independent: a memory failure leaves top, a process failure leaves memory, each still keeps its previous reading' {
+    It 'T92-07 the parts are independent: a memory failure leaves top, a process failure leaves memory, each still keeps its previous reading' {
         $calls = @{ Snap = $null }
         $readers = @{
             Counters   = { $calls.Snap }.GetNewClosure()
@@ -605,7 +605,7 @@ Describe '92 memory detail, the WSL VM and top programs' {
         $ctx.Previous | Should -BeExactly $bad -Because 'the reading is kept for the next pass even though the process list failed'
     }
 
-    It 'T92-07c errors: fixed labels in the state, the full text once in the log queue, and only its own error is cleared' {
+    It 'T92-07 errors: fixed labels in the state, the full text once in the log queue, and only its own error is cleared' {
         $secret = 'Access to the path ''D:profilessomeone\.wslconfig'' is denied.'
         $calls = @{ Config = $true; Snap = (Get-WsSnapshot 1) }
         $readers = @{

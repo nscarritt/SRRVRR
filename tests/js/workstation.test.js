@@ -290,7 +290,7 @@ test('T90-11 render hides the Processes card on the server when every process is
     assert.ok(set.every(k => k === 'innerHTML' || k === 'hidden'), 'set only innerHTML and hidden: ' + set.join(', '));
   });
 
-  test('T92-10b renderTopCard leaves the table alone when the rows are unchanged (a rebuild resets scroll and hover)', () => {
+  test('T92-10 renderTopCard leaves the table alone when the rows are unchanged (a rebuild resets scroll and hover)', () => {
     const top = [{ name: 'gameapp', count: 1, vram: 6 * GiB, mem: 1.8 * GiB, cpu: 25 }];
     const writes = [];
     const el = new Proxy(fakeElement(), { set: (t, k, v) => { if (k === 'innerHTML') writes.push(v); t[k] = v; return true; } });
@@ -308,7 +308,7 @@ test('T90-11 render hides the Processes card on the server when every process is
     assert.strictEqual(el.innerHTML, page.topRowsHtml(top));
   });
 
-  test('T92-11b memLine: the WSL VM is on the line when it is the reason and no AI card shows it, even with no commit reading', () => {
+  test('T92-11 memLine: the WSL VM is on the line when it is the reason and no AI card shows it, even with no commit reading', () => {
     isFunction('memLine');
     const hot = { running: true, mem: 9 * GiB, cap: 10 * GiB, capSource: 'config' };
     const ok = { running: true, mem: 2 * GiB, cap: 10 * GiB, capSource: 'config' };
