@@ -453,6 +453,7 @@ if ($gpuVendor -eq 'nvidia') {
 # The Workstation also reads power, clocks, fan and throttle reasons from nvidia-smi. Newer drivers name the reason
 # fields clocks_event_reasons, older ones clocks_throttle_reasons: ask once, here, and tell the slow sampler which.
 $smiPrefix = 'none'
+$smiMemTotal = $null   # the card's memory in bytes from nvidia-smi, when the Workstation could read it
 if ($rolePlan.Workstation -and $smiPath) {
     # Bounded to about 10 s in all: a wedged driver must not hold startup up.
     $probeClock = [Diagnostics.Stopwatch]::StartNew()
@@ -467,6 +468,9 @@ if ($rolePlan.Workstation -and $smiPath) {
         $smiPrefix = 'none'
     } else {
         $smiPrefix = Select-SmiPrefix -Event $eventQuery -Throttle $throttleQuery
+        # The card's full memory, in what is left of the same 10 s (Windows' figure is a little short).
+        $memQuery = Invoke-SmiProbe -SmiPath $smiPath -Arguments @(Get-SmiMemoryArguments) -TimeoutMs ([int][Math]::Max(1, 10000 - $probeClock.ElapsedMilliseconds))
+        if ($memQuery -and -not $memQuery.TimedOut -and $memQuery.ExitCode -eq 0) { $smiMemTotal = ConvertFrom-SmiMemoryTotal -Lines ([string[]]$memQuery.Lines) -GpuName $gpuLabel }
     }
     Write-Status "nvidia-smi detail fields: $smiPrefix"
 }
@@ -492,7 +496,8 @@ $state = [hashtable]::Synchronized(@{
     hostName = $displayName   # the name the page shows (DisplayName, the computer name on a Workstation, else SRRVRR)
     role = $rolePlan.Role   # 'server' or 'workstation'
 })
-$gpuMemTotal = if ($gpu) { [double]$gpu.Dedicated } else { 0.0 }
+# The picked card's size: nvidia-smi's on a Workstation that could read it, else Windows' DedicatedVideoMemory.
+$gpuMemTotal = if (-not $gpu) { 0.0 } elseif ($smiMemTotal) { [double]$smiMemTotal } else { [double]$gpu.Dedicated }
 if ($rolePlan.Workstation) {
     $state.gpuMemTotal = $gpuMemTotal   # the picked GPU's dedicated size in bytes (0 without a GPU); the page scales the Video memory tile with it
     if ($gpu) {

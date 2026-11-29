@@ -261,6 +261,24 @@ Describe 'T91 nvidia-smi detail' {
     It 'T91-09 Invoke-SmiProbe gives $null when the program cannot start' {
         Invoke-SmiProbe -SmiPath (Join-Path $TestDrive 'no-such-smi.exe') -Arguments @('--format=csv') -TimeoutMs 2000 | Should -Be $null
     }
+    It 'T91-19 Get-SmiMemoryArguments asks for the name and memory.total only' {
+        $a = @(Get-SmiMemoryArguments)
+        $a.Count | Should -Be 2
+        $a[0] | Should -BeExactly '--query-gpu=name,memory.total'
+        $a[1] | Should -BeExactly '--format=csv,noheader,nounits'
+    }
+    It 'T91-19 ConvertFrom-SmiMemoryTotal gives the named card''s MiB in bytes, or the only line''s' {
+        ConvertFrom-SmiMemoryTotal -Lines @('NVIDIA GeForce RTX 4090, 24564') -GpuName $Gpu4090 | Should -Be 25757220864
+        ConvertFrom-SmiMemoryTotal -Lines @('NVIDIA T600, 4096', 'NVIDIA GeForce RTX 4090, 24564') -GpuName $Gpu4090 | Should -Be 25757220864
+        ConvertFrom-SmiMemoryTotal -Lines @('NVIDIA T600, 4096') -GpuName 'Some other name' | Should -Be 4294967296
+    }
+    It 'T91-19 ConvertFrom-SmiMemoryTotal gives $null for no match, [N/A], 0, an error line or nothing' {
+        ConvertFrom-SmiMemoryTotal -Lines @('NVIDIA T600, 4096', 'NVIDIA RTX A2000, 6138') -GpuName $Gpu4090 | Should -Be $null
+        ConvertFrom-SmiMemoryTotal -Lines @('NVIDIA GeForce RTX 4090, [N/A]') -GpuName $Gpu4090 | Should -Be $null
+        ConvertFrom-SmiMemoryTotal -Lines @('NVIDIA GeForce RTX 4090, 0') -GpuName $Gpu4090 | Should -Be $null
+        ConvertFrom-SmiMemoryTotal -Lines @('NVIDIA-SMI has failed because it couldn''t communicate with the NVIDIA driver.') -GpuName $Gpu4090 | Should -Be $null
+        ConvertFrom-SmiMemoryTotal -Lines @() -GpuName $Gpu4090 | Should -Be $null
+    }
 }
 
 Describe 'T91 the spill events' {

@@ -120,6 +120,27 @@ function ConvertFrom-SmiDetail {
        gpuFan = (& $int 6); gpuPState = $(if ($state) { $state } else { $null }); gpuLimits = [string[]]$limits.ToArray() }
 }
 
+# The card's full video memory, asked once at startup. Windows' DedicatedVideoMemory leaves out a slice the driver
+# keeps (23.6 of 24 GB on an RTX 4090), so on NVIDIA the Video memory total is nvidia-smi's, the figure Task Manager
+# and nvidia-smi show (UAT 2026-11-28, F2).
+function Get-SmiMemoryArguments {
+    [string[]]@('--query-gpu=name,memory.total', '--format=csv,noheader,nounits')
+}
+
+# Bytes for the named card (or the only line) from "name, MiB" lines; $null when there is no such card or no number.
+function ConvertFrom-SmiMemoryTotal {
+    param([string[]]$Lines, [string]$GpuName)
+    $rows = @()
+    foreach ($l in @($Lines)) { if ($l -and $l.Trim()) { $rows += , @($l -split ',' | ForEach-Object { $_.Trim() }) } }
+    $pick = $null
+    foreach ($r in $rows) { if ($r[0] -eq $GpuName) { $pick = $r; break } }
+    if (-not $pick -and $rows.Count -eq 1) { $pick = $rows[0] }
+    if (-not $pick -or $pick.Count -lt 2) { return $null }
+    $mib = ConvertTo-SmiNumber -Fields ([string[]]$pick) -Index 1
+    if ($null -eq $mib -or $mib -le 0) { return $null }
+    [double]$mib * 1MB
+}
+
 # Writes a reading into the shared state, or clears all eight detail keys when there is no reading (no card line,
 # or nvidia-smi failed): a stale Hot or Power limit badge must not outlive the reading it came from.
 function Set-GpuDetail {
