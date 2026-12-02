@@ -809,6 +809,7 @@ Files: `tests\Counters.Tests.ps1`, `tests\Workstation.Tests.ps1` (region 91), `t
 | T91-16 | VG1, VG3, AD1 | K | A Workstation test build | `/stats` has `gpuMemTotal`, `gpuShared`, `gpuSpill`; with nvidia-smi present, the detail fields and the log line `nvidia-smi detail fields:`; the `Video memory:` line when there is a GPU | NTB |
 | T91-17 | WB1 | P | `Measure-SRRVRR.ps1 -Budgets tools\budgets.workstation.psd1` | Within the workstation budgets; the tick median within tolerance of #90's | MS |
 | T91-18 | B8, VG4 | A | `docs\uat\91-video-memory.md` | The spec's story 2 row | - |
+| T91-19 | VG1 | U | `Get-SmiMemoryArguments`; `ConvertFrom-SmiMemoryTotal` on `NVIDIA GeForce RTX 4090, 24564`, two cards with the named one second, one card under another name, no match, `[N/A]`, `0`, an error line, no lines | Exactly `--query-gpu=name,memory.total` and `--format=csv,noheader,nounits`; 25,757,220,864 bytes; the named card; the only line; `$null` for the rest (SRRVRR then keeps Windows' DedicatedVideoMemory) | FX |
 
 ### 6.12 #92 Memory detail and top programs (v0.10.0)
 
@@ -1021,7 +1022,7 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | RL3 | 0.10 Q4, s10 | `DisplayName`: `''` = SRRVRR on the Server, the computer's name on the Workstation; else 1 to 32 characters | T90-04, T90-05, T90-12, T90-14 |
 | RL4 | 0.10 s2, s11 | `/stats` has `hostName` and `role`; the Server's `/stats` is v0.8.0's plus those two only | T90-08, T90-09 |
 | RL5 | 0.10 s1 | The page picks its cards by role; the Server's page is unchanged | T90-11, T90-13, T90-17 |
-| VG1 | 0.10 s3 | Shared video memory every second, and the two video memory history lines | T91-01, T91-15, T91-16 |
+| VG1 | 0.10 s3 | Shared video memory every second, and the two video memory history lines | T91-01, T91-15, T91-16, T91-19 |
 | VG2 | 0.10 s3 | The spill rule: 95% and 1 GB for 10 s to start, below 90% or 0.5 GB for 30 s to end | T91-02, T91-03, T91-04 |
 | VG3 | 0.10 s3 | Power, clocks, fan and throttle reasons from the one nvidia-smi call; the field prefix chosen once; `[N/A]` left out | T91-05, T91-06, T91-07, T91-08, T91-09, T91-16 |
 | VG4 | 0.10 s1, s3 | The Video memory tile, the GPU line and its badge | T91-12, T91-13, T91-18 |
