@@ -27,6 +27,36 @@ BeforeAll {
         throw 'the copy never became ready'
     }
     function Stop-Build($Process) { if ($Process) { Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue } }
+
+    # The history lines a build should record (T100-01), from what its startup log says it found: nvidia-smi
+    # ("Temperature from ...", logged only for an NVIDIA card SRRVRR picked, so it also means a GPU) and, on a
+    # Workstation, the nvidia-smi detail fields. A Server with the default settings reads Valheim and Plex; a
+    # Workstation reads no Processes. Gpu is passed as Smi: without nvidia-smi a GPU on its own adds no line.
+    Import-Module (Join-Path $Root 'modules\DayHistory.psm1') -Force
+    function Get-BuildLineSet([string]$DataFolder, [bool]$Workstation) {
+        $log = (Get-ChildItem (Join-Path $DataFolder 'logs') -Filter 'srrvrr-*.log' | Get-Content) -join "`n"
+        $smi = [bool]($log -match 'INFO startup: Temperature from ')
+        $prefix = if ($Workstation -and $log -match 'INFO startup: nvidia-smi detail fields: (\S+)') { $Matches[1] } else { 'none' }
+        $services = if ($Workstation) { @() } else { @('Valheim', 'Plex') }
+        @(Get-HistoryLineSet -Plan @{ Workstation = $Workstation } -Services $services -Gpu $smi -Smi $smi -SmiPrefix $prefix)
+    }
+    # A file's lines, read while SRRVRR may be appending to it.
+    function Read-SharedLines([string]$Path) {
+        $fs = New-Object IO.FileStream -ArgumentList $Path, ([IO.FileMode]::Open), ([IO.FileAccess]::Read), ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+        try { $text = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+        @($text -split "`n" | ForEach-Object { $_.TrimEnd("`r") })
+    }
+    # The rows of every hour file in a state\history24 folder, by file name: @{ File; T; Line } (a row cut off
+    # mid-write is skipped).
+    function Get-DayRows([string]$Folder) {
+        if (-not (Test-Path -LiteralPath $Folder)) { return }
+        foreach ($f in @(Get-ChildItem -LiteralPath $Folder -Filter '*.csv' -File | Sort-Object Name)) {
+            foreach ($l in @(Read-SharedLines $f.FullName | Select-Object -Skip 1)) {
+                $t = 0L
+                if ($l -and [long]::TryParse($l.Split(',')[0], [ref]$t)) { [pscustomobject]@{ File = $f.Name; T = $t; Line = $l } }
+            }
+        }
+    }
 }
 
 Describe 'Test builds' -Tag 'Smoke' {
@@ -390,15 +420,18 @@ Describe 'T90-07 to T90-09 roles on a test build' -Tag 'Smoke' {
             $doc.role | Should -BeExactly 'server'
         } finally { Stop-Build $p }
     }
-    It 'T90-09 a Workstation named TEST-PC: hostName TEST-PC, role workstation, /history lines cpu to vramShared' {
+    It 'T90-09 a Workstation named TEST-PC: hostName TEST-PC, role workstation, /history lines exactly the line set for a Workstation build (T100-01)' {
         $port = Get-FreePort
-        $p = Start-Build (New-RoleBuild $port "Role = 'Workstation'; DisplayName = 'TEST-PC'") $port
+        $folder = New-RoleBuild $port "Role = 'Workstation'; DisplayName = 'TEST-PC'"
+        $p = Start-Build $folder $port
         try {
             $doc = (Invoke-TestRequest -Url "http://localhost:$port/stats").Body | ConvertFrom-Json
             $doc.hostName | Should -BeExactly 'TEST-PC'
             $doc.role | Should -BeExactly 'workstation'
             $history = (Invoke-TestRequest -Url "http://localhost:$port/history").Body | ConvertFrom-Json
-            @($history.lines.PSObject.Properties.Name) | Should -BeExactly @('cpu', 'mem', 'gpu', 'rx', 'tx', 'vram', 'vramShared')
+            $names = @($history.lines.PSObject.Properties.Name)
+            @(@('cpu', 'mem', 'gpu', 'rx', 'tx', 'vram', 'vramShared') | Where-Object { $names -cnotcontains $_ }) | Should -BeNullOrEmpty -Because 'v0.10.0''s lines are a subset'
+            $names | Should -BeExactly @(Get-BuildLineSet $folder $true) -Because 'the lines are Get-HistoryLineSet''s for what this build found (#100)'
         } finally { Stop-Build $p }
     }
 }
@@ -632,3 +665,237 @@ Describe 'T93 the AI server on test builds' -Tag 'Smoke' {
     }
 }
 #endregion 93
+#region 100 The 24-hour history on test builds (#100, test plan 6.14): state\history24\, the restart and the stop.
+Describe 'T100-23 to T100-26 the 24-hour history on test builds' -Tag 'Smoke' {
+    BeforeAll {
+        $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if ($elevated -and -not $env:GITHUB_ACTIONS) { throw 'Run the smoke tests without administrator: an elevated test copy would change the live SRRVRR''s firewall rule.' }
+        Import-Module (Join-Path $Root 'modules\Control.psm1') -Force
+        $script:OldServerLines = @('cpu', 'mem', 'gpu', 'rx', 'tx')
+        $script:OldWorkstationLines = @('cpu', 'mem', 'gpu', 'rx', 'tx', 'vram', 'vramShared')
+        function Get-NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+        function Get-LogLines([string]$Folder) { @(Get-ChildItem (Join-Path $Folder 'logs') -Filter 'srrvrr-*.log' | Get-Content) }
+        # The log's lines while SRRVRR is writing it (a read that meets the writer counts as no lines yet).
+        function Get-SharedLogLines([string]$Folder) {
+            foreach ($f in @(Get-ChildItem (Join-Path $Folder 'logs') -Filter 'srrvrr-*.log')) { try { Read-SharedLines $f.FullName } catch { $null = $_ } }
+        }
+        function Get-Json([int]$Port, [string]$Path) { (Invoke-TestRequest -Url "http://localhost:$Port$Path").Body | ConvertFrom-Json }
+        # Starts a copy the way Start SRRVRR.bat does, without waiting for it to answer.
+        function Start-BuildProcess([string]$Folder) {
+            $p = Start-Process $Exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$Folder\SRRVRR.ps1`"" -WindowStyle Minimized -PassThru
+            $null = $p.Handle
+            $p
+        }
+    }
+
+    It 'T100-23 an hour file with a header and rows within 20 s of serving; after a restart, range=1h holds the earlier samples, a gap and new ones; loading goes true then false; /stats p95 under 30 ms while a 24-hour folder loads' {
+        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $dayDir = Join-Path $folder 'state\history24'
+        $p = Start-Build $folder $port
+        $served = [Diagnostics.Stopwatch]::StartNew()
+        try {
+            $header = 't,' + (@(Get-BuildLineSet $folder $false) -join ',')
+            $first = $null
+            while (-not $first -and $served.Elapsed.TotalSeconds -lt 20) {
+                $first = @(Get-DayRows $dayDir) | Select-Object -First 1
+                if (-not $first) { Start-Sleep -Milliseconds 250 }
+            }
+            $first | Should -Not -BeNullOrEmpty -Because 'state\history24\<hour>.csv has a header and a row within 20 s of serving'
+            Write-Host ("    T100-23: the first row was in {0} {1:N1} s after the copy answered" -f $first.File, $served.Elapsed.TotalSeconds)
+            $now = Get-NowMs
+            $first.File | Should -BeIn @((Get-DayFileName -TimeMs $now), (Get-DayFileName -TimeMs ($now - 3600000))) -Because 'the file is named for its UTC hour'
+            (Read-SharedLines (Join-Path $dayDir $first.File))[0] | Should -BeExactly $header -Because 'the header is t and the build''s line set'
+            while ($served.Elapsed.TotalSeconds -lt 35) { Start-Sleep -Milliseconds 500 }
+            $null = Invoke-InChildPowerShell -File (Join-Path $folder 'SRRVRR.ps1') -Arguments @('-Stop')
+            $p.WaitForExit(30000) | Should -BeTrue
+        } finally { Stop-Build $p }
+        $stoppedMs = Get-NowMs
+        # A first start (no state\history24 yet) is not an error: nothing about the history is logged as ERROR or "couldn't".
+        $firstLog = @(Get-SharedLogLines $folder)
+        @($firstLog | Where-Object { $_ -match ' ERROR ' -and $_ -match 'history' }).Count | Should -Be 0 -Because ($firstLog -join "`n")
+        @($firstLog | Where-Object { $_ -match 'couldn.t' -and $_ -match 'history' }).Count | Should -Be 0
+        $before = @(Get-DayRows $dayDir)
+        $before.Count | Should -BeGreaterOrEqual 2 -Because 'about 35 s of running finishes at least two 10-second samples'
+        $cols = $header.Split(',').Count
+        foreach ($r in $before) { $r.Line | Should -Match ('^\d+(,(-?\d+(\.\d+)?)?){' + ($cols - 1) + '}$') -Because 'a row is t and numbers only' }
+        $firstBefore = [long]($before | Measure-Object T -Minimum).Minimum
+        $lastBefore = [long]($before | Measure-Object T -Maximum).Maximum
+
+        # A generated 24-hour folder near its 10 MB bound: a sample every 10 s in each of the 24 hours before the first
+        # run's hour (an hour file the run wrote is left as it is), numbers in every column, then the hour's rows
+        # again up to about 380 KB a file (repeats, as a clock stepped back could leave; the load skips them as out
+        # of order). The size is what makes the load last long enough to be seen: about 0.4 s on the home server.
+        $h0 = $firstBefore - ($firstBefore % 3600000)
+        $fill = ',' + ((2..($cols - 1) | ForEach-Object { $_ % 7 + 1 }) -join ',')
+        $made = 0
+        for ($k = 1; $k -le 24; $k++) {
+            $start = $h0 - $k * 3600000
+            $path = Join-Path $dayDir (Get-DayFileName -TimeMs $start)
+            if (Test-Path -LiteralPath $path) { continue }
+            $rows = New-Object Text.StringBuilder
+            for ($t = $start; $t -lt $start + 3600000; $t += 10000) { [void]$rows.Append($t).Append(',').Append(($t / 10000) % 90 + 5).Append($fill).Append("`n") }
+            $sb = New-Object Text.StringBuilder
+            [void]$sb.Append($header).Append("`n").Append($rows.ToString())
+            while ($sb.Length + $rows.Length -le 380KB) { [void]$sb.Append($rows.ToString()) }
+            [IO.File]::WriteAllText($path, $sb.ToString(), (New-Object Text.UTF8Encoding $false))
+            $made++
+        }
+        $made | Should -BeGreaterOrEqual 23
+        $folderBytes = (Get-ChildItem -LiteralPath $dayDir -File | Measure-Object Length -Sum).Sum
+        $folderBytes | Should -BeLessThan 10MB -Because 'the folder stays inside its bound, so the cleanup at the start deletes none of it'
+        # At least 20 s stopped: two whole 10-second windows with no sample, whatever the restart takes.
+        while ((Get-NowMs) - $stoppedMs -lt 20000) { Start-Sleep -Milliseconds 250 }
+
+        # The restart: ask the moment the log says it serves (the listener is up then, so the request waits in its
+        # queue and is answered first thing), so the first answer comes while the folder is still loading. Asking
+        # before that would not help: a refused connection to localhost takes Windows about 2 s to report.
+        $servingBefore = @(Get-LogLines $folder | Where-Object { $_ -match 'INFO startup: serving at ' }).Count
+        $p = Start-BuildProcess $folder
+        try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(90)
+            while (@(Get-SharedLogLines $folder | Where-Object { $_ -match 'INFO startup: serving at ' }).Count -le $servingBefore) {
+                if ([DateTime]::UtcNow -gt $deadline) { throw 'the copy never logged serving at' }
+                if ($p.HasExited) { throw "the copy exited early with code $($p.ExitCode)" }
+                Start-Sleep -Milliseconds 10
+            }
+            $sinceServing = [Diagnostics.Stopwatch]::StartNew()
+            $o = $null
+            while (-not $o) {
+                if ([DateTime]::UtcNow -gt $deadline) { throw 'the copy never answered /history?range=1h' }
+                if ($p.HasExited) { throw "the copy exited early with code $($p.ExitCode)" }
+                try { $r = Invoke-TestRequest -Url "http://localhost:$port/history?range=1h"; if ($r.Status -eq 200) { $o = $r.Body | ConvertFrom-Json } }
+                catch { Start-Sleep -Milliseconds 20 }
+            }
+            $firstAnswerMs = $sinceServing.Elapsed.TotalMilliseconds
+            $loading = New-Object System.Collections.Generic.List[bool]
+            $loading.Add([bool]$o.loading)
+            foreach ($i in 1..2) { $null = Invoke-TestRequest -Url "http://localhost:$port/stats" }   # the first requests compile the code path
+            $sw = New-Object Diagnostics.Stopwatch
+            $stats = foreach ($i in 1..20) {
+                $sw.Restart(); $s = Invoke-TestRequest -Url "http://localhost:$port/stats"; $sw.Stop()
+                $s.Status | Should -Be 200
+                $sw.Elapsed.TotalMilliseconds
+            }
+            $loading.Add([bool](Get-Json $port '/history?range=1h').loading)
+            $statsDuring = $loading[1]
+            while ($loading[$loading.Count - 1] -and [DateTime]::UtcNow -lt $deadline) {
+                Start-Sleep -Milliseconds 100
+                $loading.Add([bool](Get-Json $port '/history?range=1h').loading)
+            }
+            $seq = (($loading | ForEach-Object { if ($_) { 't' } else { 'f' } }) -join '') -replace '(.)\1*', '$1'
+            $p95 = @($stats | Sort-Object)[[int][Math]::Ceiling(0.95 * @($stats).Count) - 1]
+            Write-Host ("    T100-23: {0:N0} bytes generated; first answer {1:N0} ms after the serving line; loading {2} over {3} answers; /stats p95 {4:N1} ms (still loading after them: {5})" -f $folderBytes, $firstAnswerMs, $seq, $loading.Count, $p95, $statsDuring)
+            # loading goes from true to false, once. Whether an answer still sees true is a race the copy usually,
+            # not always, loses to its own load (about 0.4 s against about 0.5 s to the first answer here), so the
+            # true part is pinned by the log: the load ends after the copy serves, and every answer until then says
+            # loading. When an answer did see true, the sequence shows it.
+            $seq | Should -Match '^t?f$' -Because "loading ends false and never comes back (seen: $seq)"
+            $logUntil = [DateTime]::UtcNow.AddSeconds(10)   # the line is written within a second of the load ending
+            do {
+                $log = @(Get-SharedLogLines $folder)
+                $servedAt = [Array]::FindLastIndex([string[]]$log, [Predicate[string]] { param($l) $l -match 'INFO startup: serving at ' })
+                $loadedAt = [Array]::FindLastIndex([string[]]$log, [Predicate[string]] { param($l) $l -match '24-hour history loaded: \d+ samples from \d+ files' })
+                if ($loadedAt -gt $servedAt) { break }
+                Start-Sleep -Milliseconds 250
+            } while ([DateTime]::UtcNow -lt $logUntil)
+            $loadedAt | Should -BeGreaterThan $servedAt -Because 'the 24-hour folder is loaded after the copy serves, so it served with loading true'
+            [regex]::Match($log[$loadedAt], 'loaded: (\d+) samples from (\d+) files').Groups[1].Value -as [int] | Should -BeGreaterThan 8000 -Because $log[$loadedAt]
+            if (-not $env:GITHUB_ACTIONS) { $p95 | Should -BeLessThan 30 -Because '/stats stays fast while the folder loads' }
+
+            # The generated day is in the store: range=24h has a reading in nearly every bucket before the first run.
+            $day = Get-Json $port '/history?range=24h'
+            $filled = @(@($day.lines.cpu) | Where-Object { $null -ne $_ }).Count
+            Write-Host "    T100-23: range=24h has $filled of $(@($day.lines.cpu).Count) buckets filled"
+            $filled | Should -BeGreaterThan 800 -Because 'the generated 24-hour folder was loaded'
+
+            # range=1h: the first run's samples, the gap while it was stopped, then (soon) new samples.
+            $gapT = $lastBefore + 10000
+            $until = [DateTime]::UtcNow.AddSeconds(40)
+            do {
+                $o = Get-Json $port '/history?range=1h'
+                $cpu = @($o.lines.cpu); $b = [long]$o.bucketMs; $from = [long]$o.fromMs
+                $gapAt = [int][Math]::Floor(($gapT - $from) / $b)
+                $new = @(for ($i = $gapAt + 1; $i -lt $cpu.Count; $i++) { if ($null -ne $cpu[$i]) { $i } })
+                if ($new.Count) { break }
+                Start-Sleep -Seconds 1
+            } while ([DateTime]::UtcNow -lt $until)
+            $b | Should -Be 10000
+            foreach ($r in $before) {
+                $at = [int][Math]::Floor(($r.T - $from) / $b)
+                $at | Should -BeGreaterOrEqual 0 -Because "the first run's sample at $($r.T) is in the last hour"
+                $null -ne $cpu[$at] | Should -BeTrue -Because "the first run's sample at $($r.T) is back after the restart"
+            }
+            $null -eq $cpu[$gapAt] | Should -BeTrue -Because 'the time it was stopped is a gap'
+            $new.Count | Should -BeGreaterThan 0 -Because 'new samples follow the gap'
+        } finally { Stop-Build $p }
+    }
+
+    It 'T100-23 a state\history24 that is a file, not a folder: the copy serves, the log has history errors once, and history-save-failed is an event' {
+        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        New-Item -ItemType Directory -Force -Path (Join-Path $folder 'state') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $folder 'state\history24'), 'in the way')
+        $p = Start-Build $folder $port
+        try {
+            (Invoke-TestRequest -Url "http://localhost:$port/stats").Status | Should -Be 200
+            $found = $false; $until = [DateTime]::UtcNow.AddSeconds(40)
+            while (-not $found -and [DateTime]::UtcNow -lt $until) {
+                $ev = (Invoke-TestRequest -Url "http://localhost:$port/events?days=1").Body
+                $found = $ev -match 'history-save-failed'
+                if (-not $found) { Start-Sleep -Milliseconds 500 }
+            }
+            $found | Should -BeTrue -Because 'the failed write raised history-save-failed'
+            Start-Sleep -Seconds 3   # a failure that lasts must not be logged again every second
+            $errLines = @(Get-SharedLogLines $folder | Where-Object { $_ -match ' ERROR ' -and $_ -match 'history' })
+            $errLines.Count | Should -Be 1 -Because ($errLines -join "`n")
+            (Invoke-TestRequest -Url "http://localhost:$port/stats").Status | Should -Be 200
+        } finally { Stop-Build $p }
+    }
+
+    It 'T100-24 /history with no query from a Server and a Workstation build: every v0.10.0 line, plus exactly the build''s new lines' {
+        foreach ($role in 'Server', 'Workstation') {
+            $ws = $role -eq 'Workstation'
+            $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+            if ($ws) { [IO.File]::WriteAllText((Join-Path $folder 'SRRVRR.config.psd1'), "@{`r`n    Port = $port`r`n    Role = 'Workstation'`r`n}`r`n") }
+            $p = Start-Build $folder $port
+            try {
+                $r = Invoke-TestRequest -Url "http://localhost:$port/history"
+                $r.Status | Should -Be 200 -Because $role
+                $o = $r.Body | ConvertFrom-Json
+                $o.version | Should -Be 1 -Because $role
+                $o.stepMs | Should -Be 1000 -Because $role
+                $names = @($o.lines.PSObject.Properties.Name)
+                $old = if ($ws) { $OldWorkstationLines } else { $OldServerLines }
+                $expected = @(Get-BuildLineSet $folder $ws)
+                Write-Host "    T100-24: the $role build has $($names -join ', '); its line set is $($expected -join ', ')"
+                @($old | Where-Object { $names -cnotcontains $_ }) | Should -BeNullOrEmpty -Because "every v0.10.0 $role line stays"
+                $names | Should -BeExactly $expected -Because "the $role build's new lines are exactly its line set's"
+                foreach ($n in $names) { @($o.lines.$n).Count | Should -Be 900 -Because "$role $n" }
+            } finally { Stop-Build $p }
+        }
+    }
+
+    It 'T100-26 a build that runs 30 s and is stopped has its last finished sample in the file, and the log says stopped: requested' {
+        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $p = Start-Build $folder $port
+        try {
+            Start-Sleep -Seconds 30
+            # The stop goes just after a 10-second mark: the window that closed there waits in Pending for up to a
+            # second (until the next once-a-second write), so most runs it is the stop saver that writes it. The
+            # stop is the same named event -Stop sets, sent directly so it can be timed.
+            $mark = [long]([Math]::Ceiling((Get-NowMs) / 10000.0) * 10000)
+            while ((Get-NowMs) -lt $mark + 400) { Start-Sleep -Milliseconds 10 }
+            $signalMs = Get-NowMs
+            Send-StopSignal -Name (Get-StopEventName -Folder $folder -Elevated $elevated) | Should -BeTrue
+            $p.WaitForExit(30000) | Should -BeTrue
+            $p.ExitCode | Should -Be 0
+        } finally { Stop-Build $p }
+        $lastFinished = $signalMs - ($signalMs % 10000) - 10000
+        $rows = @(Get-DayRows (Join-Path $folder 'state\history24'))
+        $rows.Count | Should -BeGreaterOrEqual 2 -Because '30 s of running finishes at least two samples'
+        $ts = @($rows | ForEach-Object T)
+        for ($i = 1; $i -lt $ts.Count; $i++) { $ts[$i] | Should -BeGreaterThan $ts[$i - 1] -Because 'rows are in time order, none twice' }
+        $ts[$ts.Count - 1] | Should -Be $lastFinished -Because 'the window that ended just before the stop is in the file'
+        (Get-LogLines $folder)[-1] | Should -Match 'INFO srrvrr: stopped: requested \(exit 0\)$'
+    }
+}
+#endregion 100

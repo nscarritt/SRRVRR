@@ -478,3 +478,229 @@ Describe 'T91 the spill rule' {
     }
 }
 #endregion 91
+
+#region 100 The readings for the history lines (#100, test plan 6.14)
+Describe 'T100-02 the history readings' {
+    BeforeAll {
+        $script:AllLines = @('cpu', 'mem', 'gpu', 'gpuTemp', 'rx', 'tx', 'plexStreams', 'plexTranscodes', 'valheimPlayers',
+                             'vram', 'vramShared', 'gpuPower')
+        # A full state: every reading present. mem is 100 * 3337 / 10000 = 33.37, rounded to 33.4; vram is
+        # 2.345678 GiB, rounded to 2.35.
+        function New-FullState {
+            @{ cpu = 12.5; memUsed = 3337; gpu = 40; gpuTemp = 65; rx = 1500.5; tx = 200; gpuPower = 180.25
+               gpuMem = 2.345678 * 1GB; gpuShared = 0.5 * 1GB
+               activity = @{ Plex = @{ streams = 3; transcoding = 1; items = @() }
+                             Valheim = @{ players = 4; maxPlayers = 10; names = @() } } }
+        }
+        function Get-FullExpected {
+            [ordered]@{ cpu = 12.5; mem = 33.4; gpu = 40; gpuTemp = 65; rx = 1500.5; tx = 200; plexStreams = 3
+                        plexTranscodes = 1; valheimPlayers = 4; vram = 2.35; vramShared = 0.5; gpuPower = 180.25 }
+        }
+        # Checks the readings against Expected (line -> value, NaN for missing), in the order of Lines.
+        function Assert-Readings([object[]]$Readings, [string[]]$Lines, $Expected) {
+            $Readings.Count | Should -Be $Lines.Count
+            for ($i = 0; $i -lt $Lines.Count; $i++) {
+                $name = $Lines[$i]; $got = $Readings[$i]; $want = [double]$Expected[$name]
+                $got | Should -BeOfType [double] -Because $name
+                if ([double]::IsNaN($want)) { [double]::IsNaN($got) | Should -BeTrue -Because "$name is missing, so NaN (got $got)" }
+                else {
+                    [double]::IsNaN($got) | Should -BeFalse -Because "$name has a reading"
+                    $got | Should -Be $want -Because $name
+                }
+            }
+        }
+    }
+
+    It 'T100-02 a full state gives every value, in the order of -Lines, with mem rounded to 1 decimal' {
+        $r = @(Get-HistoryReadings -State (New-FullState) -TotalRam 10000 -Lines $AllLines)
+        Assert-Readings $r $AllLines (Get-FullExpected)
+    }
+    It 'T100-02 the readings follow the order of -Lines' {
+        $lines = [string[]]@('tx', 'valheimPlayers', 'mem', 'cpu')
+        $r = @(Get-HistoryReadings -State (New-FullState) -TotalRam 10000 -Lines $lines)
+        Assert-Readings $r $lines (Get-FullExpected)
+    }
+    It 'T100-02 a Plex error entry, Valheim missing and gpuTemp $null are NaN' {
+        $state = New-FullState
+        $state.activity = @{ Plex = @{ error = 'no Plex token found yet (checking every minute)' } }
+        $state.gpuTemp = $null
+        $want = Get-FullExpected
+        foreach ($n in 'plexStreams', 'plexTranscodes', 'valheimPlayers', 'gpuTemp') { $want[$n] = [double]::NaN }
+        $r = @(Get-HistoryReadings -State $state -TotalRam 10000 -Lines $AllLines)
+        Assert-Readings $r $AllLines $want
+    }
+    It 'T100-02 no activity at all makes the Plex and Valheim lines NaN' {
+        $state = New-FullState
+        $state.Remove('activity')
+        $want = Get-FullExpected
+        foreach ($n in 'plexStreams', 'plexTranscodes', 'valheimPlayers') { $want[$n] = [double]::NaN }
+        $r = @(Get-HistoryReadings -State $state -TotalRam 10000 -Lines $AllLines)
+        Assert-Readings $r $AllLines $want
+    }
+    It 'T100-02 <state> $null is NaN for <line>' -ForEach @(
+        @{ state = 'cpu'; line = 'cpu' }, @{ state = 'gpu'; line = 'gpu' }, @{ state = 'rx'; line = 'rx' }
+        @{ state = 'tx'; line = 'tx' }, @{ state = 'gpuTemp'; line = 'gpuTemp' }, @{ state = 'gpuPower'; line = 'gpuPower' }
+        @{ state = 'gpuMem'; line = 'vram' }, @{ state = 'gpuShared'; line = 'vramShared' }
+    ) {
+        $s = New-FullState
+        $s[$state] = $null
+        $want = Get-FullExpected
+        $want[$line] = [double]::NaN
+        $r = @(Get-HistoryReadings -State $s -TotalRam 10000 -Lines $AllLines)
+        Assert-Readings $r $AllLines $want
+    }
+    It 'T100-02 a real 0 is 0, not missing (streams = 0)' {
+        $state = New-FullState
+        $state.activity.Plex = @{ streams = 0; transcoding = 0; items = @() }
+        $want = Get-FullExpected
+        $want.plexStreams = 0; $want.plexTranscodes = 0
+        $r = @(Get-HistoryReadings -State $state -TotalRam 10000 -Lines $AllLines)
+        Assert-Readings $r $AllLines $want
+    }
+    It 'T100-02 TotalRam 0 makes mem NaN' {
+        $want = Get-FullExpected
+        $want.mem = [double]::NaN
+        $r = @(Get-HistoryReadings -State (New-FullState) -TotalRam 0 -Lines $AllLines)
+        Assert-Readings $r $AllLines $want
+    }
+    It 'T100-02 memUsed $null makes mem NaN, never 0' {
+        $state = New-FullState
+        $state.memUsed = $null
+        $want = Get-FullExpected
+        $want.mem = [double]::NaN
+        $r = @(Get-HistoryReadings -State $state -TotalRam 10000 -Lines $AllLines)
+        Assert-Readings $r $AllLines $want
+    }
+    It 'T100-02 a string in cpu is NaN, even one that looks like a number' {
+        $state = New-FullState
+        $state.cpu = '12'
+        $want = Get-FullExpected
+        $want.cpu = [double]::NaN
+        $r = @(Get-HistoryReadings -State $state -TotalRam 10000 -Lines $AllLines)
+        Assert-Readings $r $AllLines $want
+    }
+}
+
+Describe 'T100-21 the fast tick feeds both stores, and no name reaches state\' -Tag 'Integration' {
+    BeforeAll {
+        Import-Module (Join-Path (Get-RepoRoot) 'modules\History.psm1') -Force
+        Import-Module (Join-Path (Get-RepoRoot) 'modules\DayHistory.psm1') -Force
+        $script:Lines21 = [string[]]@(Get-HistoryLineSet -Plan @{ Workstation = $false } -Services @('Plex', 'Valheim') -Gpu $true -Smi $true)
+        $script:Canary = @(Get-CanaryWords)   # player, title, user, device, process
+        # T21 is on a 10-second mark. The priming tick (no previous reading, so nothing is recorded) is at T21 + 4 s;
+        # the 12 ticks are at T21 + 5 s to T21 + 16 s, so 5 fall in the window [T21, T21 + 10 s) and 7 in the next.
+        $script:T21 = [DateTimeOffset]::new(2026, 1, 5, 12, 0, 0, [TimeSpan]::Zero)
+        # Per tick: the counters (cpu, available memory of 1,000 bytes, GPU, rx, tx) and the slow sampler's readings.
+        # The first window's maxima sit mid-window; the second window's readings are all higher, so none may leak in.
+        $script:Ticks = @(
+            @{ cpu = 10; avail = 900; gpu = 5; rx = 100; tx = 0; temp = 60; streams = 1; transcodes = 0; players = 2 }
+            @{ cpu = 50; avail = 700; gpu = 1; rx = 300; tx = 0; temp = 61; streams = 3; transcodes = 1; players = 1 }
+            @{ cpu = 20; avail = 400; gpu = 7; rx = 200; tx = 0; temp = 70; streams = 2; transcodes = 2; players = 4 }
+            @{ cpu = 30; avail = 800; gpu = 2; rx = 50;  tx = 0; temp = 65; streams = 0; transcodes = 1; players = 3 }
+            @{ cpu = 5;  avail = 950; gpu = 3; rx = 0;   tx = 0; temp = $null; streams = 1; transcodes = 0; players = 0 }
+        ) + @(1..7 | ForEach-Object { @{ cpu = 90 + $_; avail = 10; gpu = 90; rx = 9000; tx = 9000; temp = 95; streams = 9; transcodes = 9; players = 9 } })
+        # The first window's sample: each line's maximum over its 5 ticks (gpuTemp's $null is missing, not 0; tx stays a real 0).
+        $script:FirstMax = [ordered]@{ cpu = 50; mem = 60; gpu = 7; gpuTemp = 70; rx = 300; tx = 0; plexStreams = 3; plexTranscodes = 2; valheimPlayers = 4 }
+        function New-TickSnapshot([hashtable]$T) {
+            New-FakeSnapshot @{
+                'Processor' = @{ '% Processor Time' = @{ '_Total' = $T.cpu } }
+                'Memory' = @{ 'Available Bytes' = @{ '' = $T.avail } }
+                'GPU Engine' = @{ 'Utilization Percentage' = @{ 'pid_20_luid_0x00000000_0x0000a1b2_phys_0_eng_0_engtype_3D' = $T.gpu } }
+                'Network Interface' = @{ 'Bytes Received/sec' = @{ 'eth0' = $T.rx }; 'Bytes Sent/sec' = @{ 'eth0' = $T.tx } }
+            }
+        }
+        # The slow sampler's part of a Server state: gpuTemp and activity, with canary names in every name field.
+        function Set-SlowReadings([hashtable]$State, [hashtable]$T) {
+            $State.gpuTemp = $T.temp
+            $State.activity = @{
+                Plex = @{ streams = $T.streams; transcoding = $T.transcodes
+                          items = @(@{ key = 's1'; user = $Canary[2]; title = $Canary[1]; device = $Canary[3]; app = 'Plex Web' }) }
+                Valheim = @{ players = $T.players; maxPlayers = 10; names = @(@{ name = $Canary[0] }) }
+            }
+        }
+        # What the 15-minute store should hold for one tick.
+        function Get-TickExpected([hashtable]$T) {
+            @{ cpu = $T.cpu; mem = [math]::Round(100 * (1000 - $T.avail) / 1000, 1); gpu = $T.gpu
+               gpuTemp = $(if ($null -eq $T.temp) { [double]::NaN } else { $T.temp }); rx = $T.rx; tx = $T.tx
+               plexStreams = $T.streams; plexTranscodes = $T.transcodes; valheimPlayers = $T.players }
+        }
+    }
+    It 'T100-21 Assert-NoCanary finds a canary word in a file''s text and in a file''s name, and nothing in a clean folder' {
+        $dir = Join-Path $TestDrive 'canary-check'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        [IO.File]::WriteAllText((Join-Path $dir 'clean.txt'), 'numbers only: 1,2,3')
+        { Assert-NoCanary -Root $dir } | Should -Not -Throw
+        [IO.File]::WriteAllText((Join-Path $dir 'a.json'), "{""name"":""$($Canary[0])""}")
+        { Assert-NoCanary -Root $dir } | Should -Throw -ExpectedMessage "*a.json*$($Canary[0])*"
+        Remove-Item (Join-Path $dir 'a.json')
+        [IO.File]::WriteAllText((Join-Path $dir "$($Canary[4]).txt"), '1')
+        { Assert-NoCanary -Root $dir } | Should -Throw -ExpectedMessage "*$($Canary[4])*"
+    }
+    It 'T100-21 12 ticks across a 10-second mark: every line each tick in the 15-minute store, one sample of maxima in the 24-hour store, then nothing named on disk' {
+        $hist = New-HistoryStore -Lines $Lines21
+        $day = New-DayStore -Lines $Lines21
+        $snaps = @(New-TickSnapshot $Ticks[0]) + @($Ticks | ForEach-Object { New-TickSnapshot $_ })   # the priming read, then one per tick
+        $services = @(
+            @{ name = 'Valheim'; main = 'valheim_server'; match = 'valheim_server'; icon = 'valheim' }
+            @{ name = 'Plex'; main = 'Plex Media Server'; match = 'Plex*'; icon = 'plex' }
+        )
+        # Processes with canary names: one counted toward the Plex row, one counted toward nothing.
+        $procs = @((New-Proc 20 'Plex Media Server' 1 100), (New-Proc 21 "Plex$($Canary[4])" 1 100), (New-Proc 22 $Canary[4] 1 100))
+        $ctx = New-FastTickContext -Reader (New-FakeCounterReader $snaps) -Processes { $procs }.GetNewClosure() -Tracer { $null } `
+            -Services $services -TotalRam 1000 -GpuLuid $null -Cores 4 -CpuCounter @('Processor', '% Processor Time') `
+            -TickStopwatch (New-FakeStopwatch 5) -IntervalStopwatch (New-FakeStopwatch 1000) -History $hist -Day $day -Lines $Lines21
+        [object]::ReferenceEquals($ctx.Day, $day) | Should -BeTrue -Because 'New-FastTickContext keeps the 24-hour store it is given (-Day)'
+        $ctx.Lines | Should -BeExactly $Lines21 -Because 'New-FastTickContext keeps the line set it is given (-Lines)'
+        $state = @{}
+        $prev = Invoke-FastTick -State $state -Context $ctx -Previous $null -Now $T21.AddSeconds(4)
+        for ($i = 0; $i -lt 12; $i++) {
+            Set-SlowReadings $state $Ticks[$i]
+            $prev = Invoke-FastTick -State $state -Context $ctx -Previous $prev -Now $T21.AddSeconds(5 + $i)
+            $state.error | Should -BeNullOrEmpty -Because "tick $i"
+        }
+        # The 15-minute store: every line on each of the 12 ticks.
+        $c = $hist.Copy()
+        $c.NewestMs | Should -Be $T21.AddSeconds(16).ToUnixTimeMilliseconds()
+        foreach ($n in $Lines21) {
+            $ring = @($c.Lines[$n])
+            for ($i = 0; $i -lt 12; $i++) {
+                $want = [double](Get-TickExpected $Ticks[$i])[$n]
+                $got = $ring[$ring.Count - 12 + $i]
+                if ([double]::IsNaN($want)) { [double]::IsNaN($got) | Should -BeTrue -Because "$n at tick $i is missing (got $got)" }
+                else { $got | Should -Be $want -Because "$n at tick $i" }
+            }
+            [double]::IsNaN($ring[$ring.Count - 13]) | Should -BeTrue -Because "$n has nothing for the priming tick"
+        }
+        # The 24-hour store: one finished sample, at T21, with each line's maximum over the first window.
+        $d = $day.Copy()
+        $d.NewestT | Should -Be $T21.ToUnixTimeMilliseconds()
+        $d.Columns | Should -BeExactly $Lines21
+        for ($j = 0; $j -lt $Lines21.Count; $j++) {
+            $col = @($d.Values[$j])
+            $col[$col.Count - 1] | Should -Be $FirstMax[$Lines21[$j]] -Because "$($Lines21[$j]) is the window's maximum"
+            @($col | Where-Object { -not [double]::IsNaN($_) }).Count | Should -Be 1 -Because "$($Lines21[$j]) has one finished sample"
+        }
+        $day.Pending.Count | Should -Be 1
+        $s = $null
+        $day.Pending.TryPeek([ref]$s) | Should -BeTrue
+        $s.T | Should -Be $T21.ToUnixTimeMilliseconds()
+        # Then the files: the hour file and history.json, and no canary word anywhere under state\.
+        $stateDir = Join-Path $TestDrive 'state'
+        New-Item -ItemType Directory -Force $stateDir | Out-Null
+        $w = Write-DaySamples -Folder (Join-Path $stateDir 'history24') -Store $day -HeaderCache @{}
+        $w.Ok | Should -BeTrue -Because $w.Error
+        $w.Written | Should -Be 1
+        (Save-History -Store $hist -StatePath $stateDir).Ok | Should -BeTrue
+        $csv = Join-Path $stateDir 'history24\2026-01-05T12.csv'
+        [IO.File]::ReadAllText($csv) | Should -BeExactly ("t,$($Lines21 -join ',')`n$($T21.ToUnixTimeMilliseconds()),50,60,7,70,300,0,3,2,4`n")
+        Test-Path (Join-Path $stateDir 'history.json') | Should -BeTrue
+        @(Get-ChildItem $stateDir -Recurse -File).Count | Should -Be 2
+        Assert-NoCanary -Root $stateDir
+        # history.json holds the format fields, the line names and numbers only.
+        $json = [IO.File]::ReadAllText((Join-Path $stateDir 'history.json'))
+        $json | Should -Match '^\{"version":1,"newestMs":\d+,"stepMs":1000,"lines":\{'
+        @(($json | ConvertFrom-Json).lines.PSObject.Properties.Name) | Should -BeExactly $Lines21
+        ($json -replace '"(version|newestMs|stepMs|lines)"', '' -replace ('"(' + ($Lines21 -join '|') + ')"'), '') | Should -Match '^[-\d.,:{}\[\]nul]*$'
+    }
+}
+#endregion 100

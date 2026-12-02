@@ -307,12 +307,7 @@ function Invoke-MaintenanceRequest($Headers, [string]$Body, [string]$Address) {
 # 15 minutes of graph history (modules\History.psm1): the fast sampler adds a reading a second; it's saved every
 # 5 minutes and on a clean stop, and loaded at the start when its newest reading is under 15 minutes old.
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\History.psm1') -Force
-$history = New-HistoryStore -Lines $rolePlan.HistoryLines
-$historyLoad = Import-History -StatePath (Join-Path $data.Path 'state') -Store $history -Now ([DateTimeOffset]::Now)
-if ($historyLoad.Loaded) { Write-Status 'Graph history from before the restart loaded' }
-elseif ($historyLoad.Reason -in 'stale', 'future') { Write-SrrLog 'INFO' 'history' "history.json not used: it's $($historyLoad.Reason)" }
-elseif ($historyLoad.Reason -ne 'none') { Write-SrrError 'history' "history.json not used ($($historyLoad.Reason)); it was renamed history.json.bad" }
-$historySavedAt = [DateTimeOffset]::Now
+Import-Module -Name (Join-Path $PSScriptRoot 'modules\DayHistory.psm1') -Force   # the 24-hour store and its hourly files (v0.11.0)
 # A failed save is never fatal (spec H8): one console line and the error log, and it's tried again in 5 minutes.
 function Save-HistoryNow {
     $script:historySavedAt = [DateTimeOffset]::Now
@@ -325,7 +320,6 @@ function Save-HistoryNow {
     Write-SrrError 'history' $why
     Add-SrrEvent 'history-save-failed' @{ error = $why }
 }
-$stopSavers.Add(@{ Name = 'the graph history'; Save = { Save-HistoryNow } })
 
 # The stop event this copy waits on, tied to its folder (modules\Control.psm1). A name someone else made first
 # with open permissions is refused (exit 3). An old stop-requested marker from an earlier stop is cleared.
@@ -492,6 +486,25 @@ if ($rolePlan.Workstation -and $smiPath) {
     }
     Write-Status "nvidia-smi detail fields: $smiPrefix"
 }
+
+# The history lines this build keeps, in both stores (modules\DayHistory.psm1): one list, so they always match.
+$historyLines = Get-HistoryLineSet -Plan $rolePlan -Services @($services | ForEach-Object { $_.name }) -Gpu ([bool]$gpu) -Smi ([bool]$smiPath) -SmiPrefix $smiPrefix
+$history = New-HistoryStore -Lines $historyLines
+$dayStore = New-DayStore -Lines $historyLines
+$dayFolder = { [IO.Path]::Combine($dataFolder.Path, 'state', 'history24') }   # a scriptblock, so a switch to the fallback folder is followed
+$dayHeaders = @{}   # Write-DaySamples' header cache, kept for the life of the run
+$historyLoad = Import-History -StatePath (Join-Path $data.Path 'state') -Store $history -Now ([DateTimeOffset]::Now)
+if ($historyLoad.Loaded) { Write-Status 'Graph history from before the restart loaded' }
+elseif ($historyLoad.Reason -in 'stale', 'future') { Write-SrrLog 'INFO' 'history' "history.json not used: it's $($historyLoad.Reason)" }
+elseif ($historyLoad.Reason -ne 'none') { Write-SrrError 'history' "history.json not used ($($historyLoad.Reason)); it was renamed history.json.bad" }
+$historySavedAt = [DateTimeOffset]::Now
+# Savers are registered only now that the stores exist, so a stop during the early steps has nothing to save.
+$stopSavers.Add(@{ Name = 'the graph history'; Save = { Save-HistoryNow } })
+# The 24-hour history: a finished 10 s sample is written within a second; a stop writes whatever is still waiting.
+$stopSavers.Add(@{ Name = 'the 24-hour history'; Save = {
+    $r = Write-DaySamples -Folder (& $dayFolder) -Store $dayStore -HeaderCache $dayHeaders -Max 100000
+    if (-not $r.Ok) { throw $r.Error }
+} })
 
 $totalRam = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
 # Windows' start time, read once; uptime is worked out from it on every request.
@@ -701,7 +714,7 @@ Write-Status $(if ($netPerProcess) { 'Per-program network tracking is on.' } els
 # are hundreds of GPU engine instances) and works out each value from the change
 # since the previous read. The math is in modules\Counters.psm1.
 $sampler = {
-    param($state, $categories, $cpuCounter, $totalRam, $services, $netPerProcess, $gpuLuid, $modulePath, $history, $readProcesses, $workstation, $gpuTotal)
+    param($state, $categories, $cpuCounter, $totalRam, $services, $netPerProcess, $gpuLuid, $modulePath, $history, $readProcesses, $workstation, $gpuTotal, $dayStore, $historyLines)
     # The module is loaded here, by full path, so a missing or broken file shows on the page instead of leaving
     # it on "Starting..." with no reason.
     try { Import-Module -Name $modulePath -Force -ErrorAction Stop }
@@ -713,7 +726,7 @@ $sampler = {
     $ctx = New-FastTickContext -Reader $reader -Processes $(if ($readProcesses) { { Get-Process } } else { { @() } }) -Tracer $tracer -Services $services `
         -TotalRam $totalRam -GpuLuid $gpuLuid -Cores ([Environment]::ProcessorCount) -CpuCounter $cpuCounter `
         -TickStopwatch (New-Object System.Diagnostics.Stopwatch) -IntervalStopwatch ([System.Diagnostics.Stopwatch]::StartNew()) -History $history `
-        -Workstation ([bool]$workstation) -GpuTotal ([double]$gpuTotal)
+        -Workstation ([bool]$workstation) -GpuTotal ([double]$gpuTotal) -Day $dayStore -Lines ([string[]]@($historyLines))
     $prev = $null
     while ($true) {
         $prev = Invoke-FastTick -State $state -Context $ctx -Previous $prev -Now ([DateTimeOffset]::Now)
@@ -729,9 +742,10 @@ $runspace = [runspacefactory]::CreateRunspace($samplerSession)
 $runspace.Open()
 $worker = [powershell]::Create()
 $worker.Runspace = $runspace
-[void]$worker.AddScript($sampler).AddArgument($state).AddArgument($categories).AddArgument($cpuCounter).AddArgument($totalRam).AddArgument($services).AddArgument($netPerProcess).AddArgument($gpuLuid).AddArgument((Join-Path $PSScriptRoot 'modules\Counters.psm1')).AddArgument($history).AddArgument($rolePlan.Processes).AddArgument($rolePlan.Workstation).AddArgument($gpuMemTotal)
+[void]$worker.AddScript($sampler).AddArgument($state).AddArgument($categories).AddArgument($cpuCounter).AddArgument($totalRam).AddArgument($services).AddArgument($netPerProcess).AddArgument($gpuLuid).AddArgument((Join-Path $PSScriptRoot 'modules\Counters.psm1')).AddArgument($history).AddArgument($rolePlan.Processes).AddArgument($rolePlan.Workstation).AddArgument($gpuMemTotal).AddArgument($dayStore).AddArgument($historyLines)
 [void]$worker.BeginInvoke()
 Write-Status $(if ($rolePlan.Processes) { 'Every second: CPU, memory, GPU, network and the Processes table' } else { 'Every second: CPU, memory, GPU and network' })
+Write-Status 'Graph history: 15 minutes at 1 s, 24 hours at 10 s'
 
 # --- Slow checks --------------------------------------------------------------
 # Things that change slowly and take a few hundred milliseconds to read (like
@@ -1190,6 +1204,38 @@ function Invoke-LogCleanup {
     } catch { Write-SrrError 'cleanup' "couldn't clean up the logs: $($_.Exception.Message)" }
 }
 Invoke-LogCleanup
+# The 24-hour history's hourly files: old ones go now and when the UTC hour changes; the files of the last 25 hours are
+# loaded in a runspace of their own, so serving never waits on them (the page shows "loading" until it's done).
+$dayCleanedHour = -1.0
+$dayWriteError = ''
+function Invoke-DayCleanup {
+    $script:dayCleanedHour = [math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 3600000.0)
+    $dayHeaders.Clear()   # the header cache is only a saving; a file still being written is read again when needed
+    try {
+        $r = Remove-OldDayFiles -Folder (& $dayFolder) -NowMs ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+        foreach ($e in $r.Errors) { Write-SrrError 'history' $e }
+        if ($r.Deleted.Count) { Write-SrrLog 'INFO' 'history' "removed $($r.Deleted.Count) old 24-hour history files" }
+    } catch { Write-SrrError 'history' "couldn't clean up the 24-hour history files: $($_.Exception.Message)" }
+}
+Invoke-DayCleanup
+$dayLoad = $null
+try {
+    $loadSession = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    $loadSession.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass
+    $loadRunspace = [runspacefactory]::CreateRunspace($loadSession)
+    $loadRunspace.Open()
+    $loadPs = [powershell]::Create()
+    $loadPs.Runspace = $loadRunspace
+    [void]$loadPs.AddScript({
+        param($dayModulePath, $folder, $store, $nowMs)
+        Import-Module -Name $dayModulePath -Force -ErrorAction Stop
+        Import-DayHistory -Folder $folder -Store $store -NowMs $nowMs
+    }).AddArgument((Join-Path $PSScriptRoot 'modules\DayHistory.psm1')).AddArgument((& $dayFolder)).AddArgument($dayStore).AddArgument([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+    $dayLoad = @{ Ps = $loadPs; Runspace = $loadRunspace; Handle = $loadPs.BeginInvoke() }
+} catch {
+    $dayStore.Loading = $false   # the page must not show "loading" for ever
+    Write-SrrError 'history' "couldn't start the 24-hour history loader: $($_.Exception.Message)"
+}
 Add-SrrEvent 'started' @{ copy = $copyKind }
 
 # A spinner on the last console line shows the monitor is alive. Skipped when
@@ -1211,6 +1257,7 @@ if ($spinner) { try { [Console]::CursorVisible = $false } catch { } }
 $webContext = @{
     State    = $state
     History  = $history
+    Day      = $dayStore
     WebRoot  = Join-Path $PSScriptRoot 'web'
     Identity = Get-HostIdentity
     BootTime = [DateTimeOffset]$bootTime
@@ -1252,6 +1299,32 @@ function Get-DetectionReading {
         $reading.aiVm = $(if ($wslNow -is [System.Collections.IDictionary] -and $null -ne $wslNow['running']) { [bool]$wslNow['running'] } else { $null })
     }
     $reading
+}
+# Closes the loader runspace, each part on its own so one failure leaves the other done.
+function Remove-DayLoader($l) {
+    try { if ($l.Handle -and -not $l.Handle.IsCompleted) { $l.Ps.Stop() } } catch { }
+    try { $l.Ps.Dispose() } catch { }
+    try { $l.Runspace.Dispose() } catch { }
+}
+# The loader runspace is done: log its one line (once), then close it.
+function Complete-DayLoad {
+    $l = $script:dayLoad; $script:dayLoad = $null
+    try {
+        $out = @($l.Ps.EndInvoke($l.Handle))
+        $r = $out | Where-Object { $_ -is [System.Collections.IDictionary] } | Select-Object -Last 1
+        if ($l.Ps.HadErrors -and -not $r) { Write-SrrError 'history' "couldn't load the 24-hour history: $($l.Ps.Streams.Error | Select-Object -First 1)" }
+        elseif ($r) {
+            if ($r.Error) { Write-SrrError 'history' "24-hour history load: $($r.Error)" }
+            $line = "24-hour history loaded: $($r.Merged) samples from $($r.Files) files"
+            if (@($r.Skipped).Count) { $line += "; skipped $(@($r.Skipped).Count) over 2 MB" }
+            if (@($r.Bad).Count) { $line += "; $(@($r.Bad).Count) damaged files renamed .bad" }
+            Write-SrrLog 'INFO' 'history' $line
+        }
+    } catch { Write-SrrError 'history' "couldn't load the 24-hour history: $($_.Exception.Message)" }
+    finally {
+        $dayStore.Loading = $false
+        Remove-DayLoader $l
+    }
 }
 function Invoke-Watch {
     # The Workstation sampler's full error text (it can hold a path, so /stats only gets a label): into the log, throttled.
@@ -1310,6 +1383,20 @@ function Invoke-Watch {
         } catch { Write-SrrError 'data' "couldn't check the shared folders: $($_.Exception.Message)" }
     }
     if (Test-HistorySaveDue -LastSave $script:historySavedAt -Now ([DateTimeOffset]::Now)) { Save-HistoryNow }
+    # The 24-hour history: finished 10 s samples to the hour's file (the folder is asked each time, so a switch to the
+    # fallback folder is followed); a failure is handled like Save-HistoryNow's; and old files go when the UTC hour changes.
+    try {
+        $w = Write-DaySamples -Folder (& $dayFolder) -Store $dayStore -HeaderCache $dayHeaders
+        if ($w.Ok) { if ($w.Written -gt 0) { $script:dayWriteError = '' } }   # an empty queue says nothing about a failure that lasts
+        elseif ($w.Error -ne $script:dayWriteError) {   # once per distinct failure, not every second it lasts
+            $script:dayWriteError = $w.Error
+            try { [Console]::WriteLine(''); Write-Host "  $($w.Error)" -ForegroundColor Yellow } catch { }
+            Write-SrrError 'history' $w.Error
+            Add-SrrEvent 'history-save-failed' @{ error = $w.Error }
+        }
+    } catch { Write-SrrError 'history' "couldn't write the 24-hour history: $($_.Exception.Message)" }
+    if ($script:dayLoad -and $script:dayLoad.Handle.IsCompleted) { Complete-DayLoad }
+    if ([math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 3600000.0) -ne $script:dayCleanedHour) { Invoke-DayCleanup }
     $health = Test-WorkerHealth -Workers $workers
     if (-not $health.Healthy) {
         $why = $health.Reason + $(if ($state.error) { " ($($state.error))" })
@@ -1347,6 +1434,7 @@ try {
     # Ctrl+C ends the loop without passing through Exit-SRRVRR; it's a clean stop too (spec section 5).
     $ctrlC = -not $script:srrExiting
     if ($ctrlC) { Invoke-StopSavers }
+    if ($dayLoad) { $l = $dayLoad; $dayLoad = $null; Remove-DayLoader $l }   # a loader still reading when the stop comes
     $listener.Stop()
     if ($netPerProcess) { [ProcessNetTrace]::Stop() }
     $worker.Stop()

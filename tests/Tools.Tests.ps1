@@ -64,6 +64,123 @@ Describe 'T47-27 Measure-SRRVRR.ps1' -Tag 'Integration' {
     }
 }
 
+Describe 'T100-25 Measure-SRRVRR.ps1 and the /history?range=24h budget' -Tag 'Integration' {
+    BeforeAll {
+        Import-Module (Join-Path $Root 'modules\History.psm1') -Force
+        Import-Module (Join-Path $Root 'modules\DayHistory.psm1') -Force
+        $web = Join-Path (New-TestDataPath) 'web'
+        Copy-Item -Recurse (Join-Path $Root 'web') $web
+        $lines = [string[]]@('cpu', 'mem', 'rx')
+        $t0 = [DateTimeOffset]::new(2026, 1, 5, 12, 0, 0, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+        $hist = New-HistoryStore -Lines $lines
+        for ($i = 0; $i -lt 900; $i++) { foreach ($n in $lines) { $hist.Append($n, ($i % 97) + 0.5, $t0 - (899 - $i) * 1000) } }
+        $day = New-DayStore -Lines $lines
+        $r = New-Object double[] $lines.Count
+        for ($i = 0; $i -le 300; $i++) {
+            for ($c = 0; $c -lt $r.Length; $c++) { $r[$c] = (($i + $c) % 89) + 0.25 }
+            $day.Offer($t0 - (300 - $i) * 10000, $r)
+        }
+        $script:NewCtx = @{
+            State = @{ ready = $true; cpu = 1; tickMs = 40 }; WebRoot = $web; Identity = @{ Names = @(); Addresses = @() }
+            BootTime = [DateTimeOffset]::Now; Clock = { [DateTimeOffset]::Now }; LogError = { }
+            Errors = (New-Object System.Collections.Generic.List[string]); Requests = (New-Object System.Collections.Generic.List[string])
+            History = $hist; Day = $day
+        }
+        $script:NewServer = Start-TestServer -Context $NewCtx
+        # A build without range support: it has the 15-minute store but no Day, so /history?range= is 404.
+        $script:OldCtx = @{
+            State = @{ ready = $true; cpu = 1; tickMs = 40 }; WebRoot = $web; Identity = @{ Names = @(); Addresses = @() }
+            BootTime = [DateTimeOffset]::Now; Clock = { [DateTimeOffset]::Now }; LogError = { }
+            Errors = (New-Object System.Collections.Generic.List[string]); Requests = (New-Object System.Collections.Generic.List[string])
+            History = $hist
+        }
+        $script:OldServer = Start-TestServer -Context $OldCtx
+        # A build whose range answer fails: RangeJson throws from the Nth call on (the route answers 500). FailFrom 1: every call.
+        function New-BrokenDay([int]$FailFrom, $Hist) {   # (RangeJson is the call that fails: a throwing script property would read as $null)
+            $o = [pscustomobject]@{ Real = $day; Hist = $Hist; N = 0; FailFrom = $FailFrom; StepMs = $day.StepMs }
+            $o | Add-Member -MemberType ScriptMethod -Name Copy -Value { $this.Real.Copy() }
+            $o | Add-Member -MemberType ScriptProperty -Name NewestT -Value { $this.Real.NewestT }
+            $o | Add-Member -MemberType ScriptMethod -Name RangeJson -Value { param($f, $t, $m) $this.N++; if ($this.FailFrom -gt 0 -and $this.N -ge $this.FailFrom) { throw 'broken day store' }; if ($this.FailFrom -eq 0) { [SrrHistoryStore]::ToJson($this.Hist.Copy()) } else { $this.Real.RangeJson($f, $t, $m) } }
+            $o
+        }
+        foreach ($case in @(@{ Name = 'Broken'; From = 1 }, @{ Name = 'Flaky'; From = 6 }, @{ Name = 'OldV1'; From = 0 })) {
+            $c = @{
+                State = @{ ready = $true; cpu = 1; tickMs = 40 }; WebRoot = $web; Identity = @{ Names = @(); Addresses = @() }
+                BootTime = [DateTimeOffset]::Now; Clock = { [DateTimeOffset]::Now }; LogError = { }
+                Errors = (New-Object System.Collections.Generic.List[string]); Requests = (New-Object System.Collections.Generic.List[string])
+                History = $hist; Day = (New-BrokenDay $case.From $hist)
+            }
+            Set-Variable -Scope Script -Name "$($case.Name)Server" -Value (Start-TestServer -Context $c)
+        }
+        function Get-Budgets([string]$Ms, [string]$KB) {
+            $text = [IO.File]::ReadAllText((Join-Path $Root 'tools\budgets.psd1')) -replace 'HistoryRangeMsMax\s*=\s*[0-9.]+', "HistoryRangeMsMax = $Ms" -replace 'HistoryRangeKBMax\s*=\s*[0-9.]+', "HistoryRangeKBMax = $KB"
+            $p = Join-Path (New-TestDataPath) 'budgets.psd1'
+            [IO.File]::WriteAllText($p, $text)
+            $p
+        }
+        function Invoke-Measure($Server, [string]$BudgetFile) {
+            Invoke-InChildPowerShell -File (Join-Path $Root 'tools\Measure-SRRVRR.ps1') -Arguments @('-BaseUrl', "http://localhost:$($Server.Port)", '-Folder', (Join-Path $env:TEMP 'no-such-copy'), '-Seconds', '2', '-Informational', '-Budgets', $BudgetFile) -TimeoutSeconds 120
+        }
+    }
+    AfterAll { Stop-TestServer $NewServer; Stop-TestServer $OldServer; Stop-TestServer $BrokenServer; Stop-TestServer $FlakyServer; Stop-TestServer $OldV1Server }
+
+    It 'T100-25 both budget files have the two new keys' {
+        foreach ($f in 'budgets.psd1', 'budgets.workstation.psd1') {
+            $b = Import-PowerShellDataFile (Join-Path $Root "tools\$f")
+            $b.HistoryRangeMsMax | Should -Be 50 -Because $f
+            $b.HistoryRangeKBMax | Should -Be 100 -Because $f
+        }
+    }
+    It 'T100-25 it prints the range=24h p95 and size, makes 20 or more such GETs, and is within budget at 50 ms and 100 KB' {
+        $r = Invoke-Measure $NewServer (Join-Path $Root 'tools\budgets.psd1')
+        $r.Output | Should -Match '\| /history\?range=24h p95 \| [0-9.]+ ms \| 50 ms \|'
+        $r.Output | Should -Match '\| /history\?range=24h size \| [0-9.]+ KB \| 100 KB \|'
+        $r.Output | Should -Not -Match 'OVER BUDGET'
+        # The request log keeps the path only; /history is asked for nowhere else in Measure.
+        @($NewCtx.Requests | Where-Object { $_ -eq 'GET /history' }).Count | Should -BeGreaterOrEqual 20
+    }
+    It 'T100-25 over HistoryRangeMsMax it fails with a line naming that budget' {
+        $r = Invoke-Measure $NewServer (Get-Budgets '0.001' '100')
+        $r.Output | Should -Match 'OVER BUDGET: HistoryRangeMsMax'
+        $r.Output | Should -Not -Match 'OVER BUDGET: HistoryRangeKBMax'
+    }
+    It 'T100-25 over HistoryRangeKBMax it fails with a line naming that budget' {
+        $r = Invoke-Measure $NewServer (Get-Budgets '50' '0.5')
+        $r.Output | Should -Match 'OVER BUDGET: HistoryRangeKBMax'
+        $r.Output | Should -Not -Match 'OVER BUDGET: HistoryRangeMsMax'
+    }
+    It 'T100-25 a build without range support prints n/a (no range support), and neither fails nor counts it as a failed request' {
+        $r = Invoke-Measure $OldServer (Get-Budgets '0.001' '0.5')
+        $r.Output | Should -Match '\| /history\?range=24h p95 \| n/a \(no range support\) \|'
+        $r.Output | Should -Match '\| /history\?range=24h size \| n/a \(no range support\) \|'
+        $r.Output | Should -Not -Match 'OVER BUDGET'
+        $r.Output | Should -Match '\| Failed requests \| 0 \|'
+        $r.Output | Should -Match 'no range support: HTTP 404'
+    }
+    It 'T100-25 a build that has range support but answers 500 is a failed request, not "no range support", and fails the run' {
+        $r = Invoke-Measure $BrokenServer (Join-Path $Root 'tools\budgets.psd1')
+        $r.Output | Should -Not -Match 'no range support'
+        $r.Output | Should -Match '\| /history\?range=24h p95 \| n/a \(request failed\) \|'
+        $r.Output | Should -Match '\| Failed requests \| [1-9]'
+        $r.Output | Should -Match '\| Failed requests \| [1-9][^|]*\| 0 \| - \| over \|'
+        # Without -Informational the failed request alone fails the run, as it does for the other endpoints.
+        $run = Invoke-InChildPowerShell -File (Join-Path $Root 'tools\Measure-SRRVRR.ps1') -Arguments @('-BaseUrl', "http://localhost:$($BrokenServer.Port)", '-Folder', (Join-Path $env:TEMP 'no-such-copy'), '-Seconds', '2') -TimeoutSeconds 120
+        $run.ExitCode | Should -Be 1
+    }
+    It 'T100-25 one failed answer among the 20 is also a failed request, not "no range support"' {
+        $r = Invoke-Measure $FlakyServer (Join-Path $Root 'tools\budgets.psd1')
+        $r.Output | Should -Not -Match 'no range support'
+        $r.Output | Should -Match '\| /history\?range=24h p95 \| n/a \(request failed\) \|'
+        $r.Output | Should -Match '\| Failed requests \| [1-9]'
+    }
+    It 'T100-25 a 200 with a version 1 body says why it is not measured, and is not a failure' {
+        $v1 = Invoke-Measure $OldV1Server (Join-Path $Root 'tools\budgets.psd1')
+        $v1.Output | Should -Match 'no range support: version 1 body'
+        $v1.Output | Should -Match '\| /history\?range=24h p95 \| n/a \(no range support\) \|'
+        $v1.Output | Should -Match '\| Failed requests \| 0 \|'
+    }
+}
+
 Describe 'T47-35 Invoke-UatChecks.ps1' -Tag 'Integration' {
     BeforeAll {
         $web = Join-Path (New-TestDataPath) 'web'

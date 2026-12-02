@@ -230,6 +230,9 @@ It creates those two, never `DataPath` itself.
   readings (numbers only, about 50 KB), saved every 5 minutes and when SRRVRR stops cleanly. At the
   start it's used if its newest reading is under 15 minutes old. A damaged file, one over 2 MB or one
   from a newer version is renamed `history.json.bad` and history starts empty; nothing else breaks.
+- **The 24-hour history**, `state\history24\`: one file a UTC hour, `YYYY-MM-DDTHH.csv`, of readings (numbers
+  only, no names) for the 24-hour graph. About 0.4 MB a day on a Server (measured: about 45 bytes a row, 8,640 rows a day). Files that ended more than 25 hours ago are deleted, and
+  the folder stays under 10 MB. Older versions ignore the folder. See [24-hour history](#24-hour-history).
 - **If `DataPath` is missing or can't be written**, at start or later, SRRVRR uses its own folder until
   the next restart and logs a flag saying so. The Storage card keeps watching the drive that holds
   `DataPath`, even a USB drive, and shows it as Missing when it's gone.
@@ -560,6 +563,24 @@ anything else shows in amber on the page.
 `/stats?since=<id>` adds the events after that id (at most 50), `/events?days=n` returns the logged
 events of the last n days, newest first, and `POST /maintenance` (with an `X-SRRVRR: 1` header, a JSON
 body and this page's own origin) turns Maintenance on or off.
+
+`/history` returns the graph history. With no query it is the last 15 minutes, as before: `version` 1, one reading a
+second (`stepMs` 1000), 900 values for each line. `/history?range=1h`, `6h` or `24h`, or
+`/history?from=<ms>&to=<ms>` (milliseconds since 1970, UTC), returns `version` 2 from the 24-hour history: at most 900
+points for each line, and each point is the peak of its bucket, so a short spike isn't averaged away. `bucketMs` is the
+bucket's length, the smallest multiple of 10,000 ms that fits the range, on a grid counted from 1970. A bucket with no
+reading is `null`. `loading` is `true` while the files from before the start are still being read, so a page can say
+that the older part is still coming. `range` can't be combined with `from` or `to`. A bad `range`, `from` or
+`to` value is a 400; other keys are ignored.
+
+### 24-hour history
+
+SRRVRR keeps the last 24 hours of its graph lines. Every 10 seconds, on whole 10-second marks, it stores one sample per
+line holding the highest reading in that window, so a spike is kept. The samples are saved as hourly files in
+`state\history24\`; files that ended more than 25 hours ago are deleted, and the folder stays under 10 MB (a file over
+2 MB is never read). The files hold numbers only, never a name, a title or an address. After a restart the files are
+read again (without delaying the start), so the history survives it; the time SRRVRR was stopped is a gap, not zeros.
+A version older than 0.11.0 ignores the folder.
 
 The code is `SRRVRR.ps1` plus modules in `modules\` (the counter math, settings, and the web server's
 request handling), always loaded from SRRVRR's own folder, never by name. The page is plain files in

@@ -148,5 +148,29 @@ function New-StateFromPaths([string[]]$Paths) {
     $root
 }
 
+# The canary words of the privacy tests (test plan 8.1): fixed strings that can't occur by chance, for a player, a
+# stream title, a Plex user and device, and a process.
+$script:CanaryWords = @('ZZCANARY-PLAYER-7Q', 'ZZCANARY-TITLE-4K', 'ZZCANARY-USER-2W', 'ZZCANARY-DEVICE-5T', 'ZZCANARY-PROC-9M')
+
+function Get-CanaryWords {
+    $script:CanaryWords
+}
+
+# Throws, naming each file and word, if any file under Root holds one of Words in its name or its text; returns
+# nothing when none does.
+function Assert-NoCanary {
+    param([Parameter(Mandatory)][string]$Root, [string[]]$Words = $script:CanaryWords)
+    $found = New-Object System.Collections.Generic.List[string]
+    foreach ($f in @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force)) {
+        $text = [IO.File]::ReadAllText($f.FullName)
+        foreach ($w in $Words) {
+            if ($f.Name.IndexOf($w, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $text.IndexOf($w, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $found.Add("$($f.FullName): $w")
+            }
+        }
+    }
+    if ($found.Count) { throw "Canary words found under ${Root}: $($found -join '; ')" }
+}
+
 Export-ModuleMember -Function Get-RepoRoot, New-TestDataPath, Remove-TestDataPath, Get-ScriptAst, Invoke-InChildPowerShell,
-    Get-FreePort, Start-TestServer, Stop-TestServer, Invoke-TestRequest, Get-JsonPaths, New-StateFromPaths
+    Get-FreePort, Start-TestServer, Stop-TestServer, Invoke-TestRequest, Get-JsonPaths, New-StateFromPaths, Get-CanaryWords, Assert-NoCanary

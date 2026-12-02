@@ -533,3 +533,205 @@ Describe 'T50-38 a slow POST body can''t hold up the server' {
         } finally { Stop-TestServer $server }
     }
 }
+
+#region 100 GET /history with the new lines, and its ranges (#100, test plan 6.14)
+# Get-HistoryResult (modules\Web.psm1): no range, from or to key gives today's version 1 body from the 15-minute
+# store; range=1h|6h|24h, or from and to, give the 24-hour store's RangeJson (version 2); anything else is 400.
+Describe 'T100-17 to T100-20 GET /history with the new lines and with ranges' -Tag 'Integration' {
+    BeforeAll {
+        Import-Module (Join-Path (Get-RepoRoot) 'modules\History.psm1') -Force
+        Import-Module (Join-Path (Get-RepoRoot) 'modules\DayHistory.psm1') -Force
+        # A Server with Plex, Valheim, a GPU and nvidia-smi: cpu, mem, gpu, gpuTemp, rx, tx and the three activity lines.
+        $script:ServerLines = [string[]]@(Get-HistoryLineSet -Plan @{ Workstation = $false } -Services @('Plex', 'Valheim') -Gpu $true -Smi $true)
+        $script:OldLines = @('cpu', 'mem', 'gpu', 'rx', 'tx')   # v0.10.0's Server lines
+        $script:AllTwelve = [string[]]@(& (Get-Module DayHistory) { $script:AllHistoryLines })
+        $script:T0 = [DateTimeOffset]::new(2026, 1, 5, 12, 0, 0, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+        # 900 seconds of readings on every line, the newest at T0.
+        function New-FullHistory([string[]]$Lines) {
+            $h = New-HistoryStore -Lines $Lines
+            for ($i = 0; $i -lt 900; $i++) { foreach ($n in $Lines) { $h.Append($n, ($i % 97) + 0.5, $T0 - (899 - $i) * 1000) } }
+            , $h
+        }
+        # A full 24-hour store: one reading in each of 8,641 windows, so 8,640 finished samples, the newest at T0 - 10 s.
+        function New-FullDay([string[]]$Lines) {
+            $d = New-DayStore -Lines $Lines
+            $r = New-Object double[] $Lines.Count
+            for ($i = 0; $i -le 8640; $i++) {
+                for ($c = 0; $c -lt $r.Length; $c++) { $r[$c] = (($i + $c) % 89) + 0.25 }
+                $d.Offer($T0 - (8640 - $i) * 10000, $r)
+            }
+            , $d
+        }
+        $script:Hist = New-FullHistory $ServerLines
+        $script:Day = New-FullDay $ServerLines
+        $script:DayTo = $Day.Copy().NewestT + $Day.StepMs   # what range= ends at: the newest sample's window end
+        $script:Root100 = New-WebRoot
+        $script:Ctx100 = New-Context $Root100
+        $Ctx100.History = $Hist
+        $Ctx100.Day = $Day
+        $script:Server100 = Start-TestServer -Context $Ctx100
+        $script:Base100 = "http://localhost:$($Server100.Port)"
+        function Get-HistoryReply([string]$QueryString) {
+            $url = "$Base100/history"
+            if ($QueryString) { $url += "?$QueryString" }
+            Invoke-TestRequest -Url $url
+        }
+        function Invoke-HistoryRoute([hashtable]$Query, [hashtable]$Context) {
+            Invoke-SrrRoute -Method 'GET' -Path '/history' -Query $Query -Headers @{ Host = 'localhost:8091' } -Body '' -RemoteAddress '127.0.0.1' -LocalPort 8091 -Context $Context
+        }
+    }
+    AfterAll { Stop-TestServer $Server100 }
+
+    It 'T100-17 /history with no query: 200, version 1, stepMs 1000, every line at 900 values, the v0.10.0 lines and the new ones' {
+        $r = Get-HistoryReply ''
+        $r.Status | Should -Be 200
+        $r.Headers['Content-Type'] | Should -Be 'application/json; charset=utf-8'
+        $r.Headers['Cache-Control'] | Should -Be 'no-store'
+        $o = $r.Body | ConvertFrom-Json
+        $o.version | Should -Be 1
+        $o.stepMs | Should -Be 1000
+        $names = @($o.lines.PSObject.Properties.Name)
+        @($OldLines | Where-Object { $names -notcontains $_ }) | Should -BeNullOrEmpty -Because 'every v0.10.0 line stays'
+        $names | Should -BeExactly $ServerLines -Because 'the new lines are there too, in the line set''s order'
+        foreach ($n in $ServerLines) { @($o.lines.$n).Count | Should -Be 900 -Because $n }
+        $r.Body | Should -BeExactly ([SrrHistoryStore]::ToJson($Hist.Copy())) -Because 'the body is today''s, from the 15-minute store'
+    }
+    It 'T100-17 Get-HistoryResult with no range, from or to key (none, or an unrelated key) gives the 15-minute store''s body' {
+        $want = [SrrHistoryStore]::ToJson($Hist.Copy())
+        foreach ($q in @(@{}, @{ since = '5' }, @{ x = '1h' })) {
+            $r = Get-HistoryResult -Query $q -Context $Ctx100
+            $r.Status | Should -Be 200 -Because "query keys: $(@($q.Keys) -join ',')"
+            $r.ContentType | Should -Be 'application/json; charset=utf-8'
+            $r.Headers['Cache-Control'] | Should -Be 'no-store'
+            $r.Body | Should -BeExactly $want
+        }
+        (Get-HistoryReply 'since=5').Body | Should -BeExactly $want -Because 'an unrelated key through the listener is no query'
+    }
+    It 'T100-18 range=1h, 6h and 24h: 200, JSON, no-store, version 2 with stepMs, fromMs, toMs, bucketMs, loading and lines' {
+        foreach ($case in @(@{ Range = '1h'; Hours = 1; Bucket = 10000 }, @{ Range = '6h'; Hours = 6; Bucket = 30000 }, @{ Range = '24h'; Hours = 24; Bucket = 100000 })) {
+            $r = Get-HistoryReply "range=$($case.Range)"
+            $r.Status | Should -Be 200 -Because $case.Range
+            $r.Headers['Content-Type'] | Should -Be 'application/json; charset=utf-8'
+            $r.Headers['Cache-Control'] | Should -Be 'no-store'
+            $o = $r.Body | ConvertFrom-Json
+            foreach ($k in 'version', 'stepMs', 'fromMs', 'toMs', 'bucketMs', 'loading', 'lines') { @($o.PSObject.Properties.Name) | Should -Contain $k -Because "$($case.Range) has $k" }
+            $o.version | Should -Be 2
+            $o.stepMs | Should -Be 10000
+            $o.bucketMs | Should -Be $case.Bucket -Because "the smallest multiple of 10,000 ms that fits $($case.Range) in 900 points"
+            @($o.lines.PSObject.Properties.Name) | Should -BeExactly $ServerLines
+            foreach ($n in $ServerLines) { @($o.lines.$n).Count | Should -BeLessOrEqual 900 -Because "$($case.Range) $n" }
+            # to is the newest sample's window end, from is to minus the hours: the body is RangeJson of exactly that.
+            $r.Body | Should -BeExactly ($Day.RangeJson($DayTo - $case.Hours * 3600000, $DayTo, 900)) -Because $case.Range
+        }
+    }
+    It 'T100-18 loading in a range reply follows the 24-hour store' {
+        try {
+            $Day.Loading = $true
+            ((Get-HistoryReply 'range=1h').Body | ConvertFrom-Json).loading | Should -BeTrue
+            $Day.Loading = $false
+            ((Get-HistoryReply 'range=1h').Body | ConvertFrom-Json).loading | Should -BeFalse
+        } finally { $Day.Loading = $true }
+    }
+    It 'T100-18 from and to: the body is RangeJson(from, to, 900)' {
+        $from = $DayTo - 2 * 3600000 + 12345; $to = $DayTo - 600000
+        $r = Get-HistoryReply "from=$from&to=$to"
+        $r.Status | Should -Be 200
+        $r.Headers['Content-Type'] | Should -Be 'application/json; charset=utf-8'
+        $r.Headers['Cache-Control'] | Should -Be 'no-store'
+        $r.Body | Should -BeExactly ($Day.RangeJson($from, $to, 900))
+        (Get-HistoryReply 'from=0&to=999999999999999').Status | Should -Be 200 -Because '15 digits is a whole number of milliseconds'
+    }
+    It 'T100-09 an empty 24-hour store: range=1h, range=24h and from/to give the empty reply, never a window around 1970' {
+        $empty = New-DayStore -Lines $ServerLines
+        $c = New-Context $Root100
+        $c.History = $Hist
+        $c.Day = $empty
+        foreach ($q in @(@{ range = '1h' }, @{ range = '24h' }, @{ from = '0'; to = '86400000' }, @{ from = '1000000'; to = '2000000' })) {
+            $r = Get-HistoryResult -Query $q -Context $c
+            $r.Status | Should -Be 200 -Because (@($q.Values) -join ',')
+            $o = $r.Body | ConvertFrom-Json
+            $o.version | Should -Be 2
+            $o.fromMs | Should -Be $o.toMs
+            $o.fromMs | Should -BeGreaterOrEqual 0
+            $o.bucketMs | Should -Be $empty.StepMs
+            $o.loading | Should -BeExactly $true -Because 'a new store is loading until the startup merge ends'
+            @($o.lines.PSObject.Properties.Name) | Should -BeExactly $ServerLines
+            foreach ($n in $ServerLines) { @($o.lines.$n).Count | Should -Be 0 -Because ((@($q.Values) -join ',') + ' ' + $n) }
+        }
+    }
+    It 'T100-18 without a 24-hour store, a range, from or to key gives 404, and no query still gives version 1' {
+        $c = New-Context $Root100
+        $c.History = $Hist
+        foreach ($q in @(@{ range = '1h' }, @{ range = '2h' }, @{ from = '1'; to = '2' }, @{ to = '1' }, @{ from = '1' })) {
+            (Invoke-HistoryRoute $q $c).Status | Should -Be 404 -Because "query keys: $(@($q.Keys) -join ',')"
+        }
+        $r = Invoke-HistoryRoute @{} $c
+        $r.Status | Should -Be 200
+        ($r.Body | ConvertFrom-Json).version | Should -Be 1
+    }
+    It 'T100-19 hostile queries are each 400 with a plain one-line message, never 500' {
+        $Ctx100.Errors.Clear()
+        $sixteen = '1234567890123456'
+        $hostile = @(
+            'range=2h', 'range=', 'range=1h&range=24h', 'range=1h&range=1h', 'range=1h&from=1', 'range=1h&to=1', 'range=24h&from=1&to=2',
+            'from=1', 'to=1', 'from=1&to=', 'from=&to=1', 'from=&to=',
+            'from=abc&to=5', 'from=5&to=abc', 'from=-5&to=5', 'from=5&to=-5', 'from=1e309&to=5', 'from=5&to=1e309',
+            "from=$sixteen&to=$sixteen", "from=0&to=$sixteen", "from=$sixteen&to=0", 'from=99999999999999999999&to=1',
+            'from=2000&to=1000', 'from=1.5&to=2', 'from=%2B5&to=10', 'from=%205&to=10', 'from=5%20&to=10', 'from=0x10&to=20',
+            'from=%EF%BC%95&to=10', 'from=5&to=%D9%A5%D9%A5',   # a fullwidth 5 and Arabic-Indic 55: digits to a regex \d, not to a number
+            'range=1H', 'range=24h%20', 'range=%201h'
+        )
+        foreach ($q in $hostile) {
+            $r = Get-HistoryReply $q
+            $r.Status | Should -Be 400 -Because "?$q is refused, not an error (got $($r.Status))"
+            $r.Headers['Content-Type'] | Should -Be 'text/plain; charset=utf-8' -Because "?$q"
+            $r.Headers['Cache-Control'] | Should -Be 'no-store' -Because "?$q"
+            $r.Body.Trim().Length | Should -BeGreaterThan 0 -Because "?$q says why"
+            $r.Body | Should -Not -Match '[\r\n]' -Because "?$q gets one line"
+            $r.Body | Should -Match '(?i)\b(range|from|to)\b' -Because "?$q names the rule"
+            $r.Body | Should -Not -Match '(?i)exception|error log|stack' -Because "?$q is a refusal, not a failure"
+        }
+        @($Ctx100.Errors) | Should -BeNullOrEmpty -Because 'no hostile query reaches the router''s error path'
+    }
+    It 'T100-19 to == from gives 200 with every line present and empty' {
+        foreach ($t in @(($DayTo - 3600000), 0)) {
+            $r = Get-HistoryReply "from=$t&to=$t"
+            $r.Status | Should -Be 200 -Because "from = to = $t"
+            $o = $r.Body | ConvertFrom-Json
+            $o.version | Should -Be 2
+            @($o.lines.PSObject.Properties.Name) | Should -BeExactly $ServerLines
+            foreach ($n in $ServerLines) { @($o.lines.$n).Count | Should -Be 0 -Because "$n at from = to = $t" }
+        }
+    }
+    It 'T100-20 50 GETs of range=24h on a full 12-line store, with /stats between them: p95 under 50 ms and 30 ms' {
+        $state = New-StateFromPaths @((Get-Content -Raw (Join-Path $PSScriptRoot 'fixtures\stats\v0.8.0-shape.json') | ConvertFrom-Json).paths)
+        $c = New-Context $Root100 $state
+        $c.History = New-FullHistory $AllTwelve
+        $c.Day = New-FullDay $AllTwelve
+        # Timed through the router, as T49-20 and T50-43 are: over HTTP the test's own client and server runspace add
+        # 15 to 30 ms to a 50 KB reply (today's /history included). A real copy's HTTP time is T100-25's
+        # (Measure-SRRVRR.ps1).
+        $range24 = { Invoke-SrrRoute -Method 'GET' -Path '/history' -Query @{ range = '24h' } -Headers @{ Host = 'localhost:8091' } -Body '' -RemoteAddress '127.0.0.1' -LocalPort 8091 -Context $c }
+        $statsGet = { Invoke-SrrRoute -Method 'GET' -Path '/stats' -Query @{ since = '0' } -Headers @{ Host = 'localhost:8091' } -Body '' -RemoteAddress '127.0.0.1' -LocalPort 8091 -Context $c }
+        $first = & $range24
+        $first.Status | Should -Be 200
+        ($first.Body | ConvertFrom-Json).version | Should -Be 2 -Because 'range=24h is answered from the 24-hour store'
+        foreach ($i in 1..5) { $null = & $range24; $null = & $statsGet }   # warm up (#69)
+        $range = New-Object System.Collections.Generic.List[double]
+        $stats = New-Object System.Collections.Generic.List[double]
+        $sw = New-Object Diagnostics.Stopwatch
+        foreach ($i in 1..50) {
+            $sw.Restart(); $a = & $range24; $range.Add($sw.Elapsed.TotalMilliseconds)
+            $a.Status | Should -Be 200
+            $sw.Restart(); $b = & $statsGet; $stats.Add($sw.Elapsed.TotalMilliseconds)
+            $b.Status | Should -Be 200
+        }
+        $p95 = { param($v) @($v | Sort-Object)[[int][Math]::Ceiling(0.95 * @($v).Count) - 1] }
+        Write-Host ("    T100-20: range=24h p95 {0:N1} ms ({1:N0} characters), /stats p95 {2:N1} ms" -f (& $p95 $range), $first.Body.Length, (& $p95 $stats))
+        if (-not $env:GITHUB_ACTIONS) {   # informational on CI's shared runners, a budget on the server
+            (& $p95 $range) | Should -BeLessThan 50
+            (& $p95 $stats) | Should -BeLessThan 30
+        }
+    }
+}
+#endregion 100

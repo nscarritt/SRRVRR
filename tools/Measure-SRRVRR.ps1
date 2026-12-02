@@ -18,14 +18,14 @@ $b = Import-PowerShellDataFile $Budgets
 # One GET. A request that fails (no answer, or not 200) is counted in $script:failures and returns $null,
 # so it's never timed as if it had worked.
 $script:failures = 0
-function Get-Timed([string]$Path) {
+function Get-Timed([string]$Path, [switch]$NoCount) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     try {
         $req = [Net.HttpWebRequest]::Create("$BaseUrl$Path"); $req.Method = 'GET'; $req.Timeout = 10000
         $resp = $req.GetResponse()
         try { $ms = New-Object IO.MemoryStream; $resp.GetResponseStream().CopyTo($ms) } finally { $resp.Close() }
         @{ Ms = $sw.Elapsed.TotalMilliseconds; Bytes = $ms.Length; Body = [Text.Encoding]::UTF8.GetString($ms.ToArray()) }
-    } catch { $script:failures++; $null }
+    } catch { if (-not $NoCount) { $script:failures++ }; $null }
 }
 
 $proc = @(Find-SRRVRRProcess -Folder $Folder) | Select-Object -First 1
@@ -67,6 +67,37 @@ foreach ($i in 1..5) {
     if ($complete) { $pageMs += $sw.Elapsed.TotalMilliseconds }
 }
 
+# /history?range=24h (spec section 6): 20 GETs, timed, with the size of the last answer. Only the FIRST answer can say
+# "no range support": a 404, or a 200 with a version 1 body (an older build); one line says which, and nothing is
+# measured. Any other failure, first or later (no answer, 500, a body that isn't version 2), is a failed request.
+function Get-RangeAnswer {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $req = [Net.HttpWebRequest]::Create("$BaseUrl/history?range=24h"); $req.Method = 'GET'; $req.Timeout = 10000
+        $resp = $req.GetResponse()
+        try { $ms = New-Object IO.MemoryStream; $resp.GetResponseStream().CopyTo($ms) } finally { $resp.Close() }
+        $elapsed = $sw.Elapsed.TotalMilliseconds   # read before the body is parsed: the client's parse is not the server's time
+        $body = [Text.Encoding]::UTF8.GetString($ms.ToArray())
+        $v = $null; try { $v = ($body | ConvertFrom-Json).version } catch { $null = $_ }
+        @{ Status = 200; Ms = $elapsed; Bytes = $ms.Length; Version = $v }
+    } catch [Net.WebException] {
+        $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+        @{ Status = $code; Version = $null }
+    } catch { @{ Status = 0; Version = $null } }
+}
+$rangeMs = @(); $rangeBytes = 0; $rangeNa = 'n/a (no range support)'
+foreach ($i in 1..20) {
+    $r = Get-RangeAnswer
+    if ($i -eq 1 -and $r.Status -eq 404) { Write-Output 'Note: no range support: HTTP 404 (an older build), so /history?range=24h is not measured.'; break }
+    if ($i -eq 1 -and $r.Status -eq 200 -and $r.Version -eq 1) { Write-Output 'Note: no range support: version 1 body (an older build), so /history?range=24h is not measured.'; break }
+    if ($r.Status -ne 200 -or $r.Version -ne 2) {
+        $script:failures++; $rangeNa = 'n/a (request failed)'; $rangeMs = @()
+        Write-Output "Note: /history?range=24h failed on GET $i (HTTP $($r.Status), version $($r.Version)); it counts as a failed request."
+        break
+    }
+    $rangeMs += $r.Ms; $rangeBytes = $r.Bytes
+}
+
 $cpu = $null; $mem = $null
 if ($null -ne $cpuStart) {
     $p = Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue
@@ -75,10 +106,11 @@ if ($null -ne $cpuStart) {
 
 $rows = New-Object System.Collections.Generic.List[object]
 $over = $false
-function Add-Row([string]$Name, $Value, [string]$Unit, $Max, $Baseline) {
+$overLines = New-Object System.Collections.Generic.List[string]
+function Add-Row([string]$Name, $Value, [string]$Unit, $Max, $Baseline, [string]$Key, [string]$NaText = 'n/a') {
     $status = if ($null -eq $Value) { 'n/a' } elseif ($null -eq $Max) { 'recorded' } else { Compare-Budget -Value $Value -Max $Max }
-    if ($status -eq 'over') { $script:over = $true }
-    $rows.Add("| $Name | $(if ($null -eq $Value) { 'n/a' } else { "$Value $Unit" }) | $(if ($null -eq $Max) { '-' } else { "$Max $Unit" }) | $(if ($null -eq $Baseline) { '-' } else { "$Baseline $Unit" }) | $status |")
+    if ($status -eq 'over') { $script:over = $true; if ($Key) { $overLines.Add("OVER BUDGET: $Key ($Name $Value $Unit, budget $Max $Unit)") } }
+    $rows.Add("| $Name | $(if ($null -eq $Value) { $NaText } else { "$Value $Unit" }) | $(if ($null -eq $Max) { '-' } else { "$Max $Unit" }) | $(if ($null -eq $Baseline) { '-' } else { "$Baseline $Unit" }) | $status |")
 }
 # A number that was never measured stays $null ("n/a"); [math]::Round would turn it into 0.
 function Get-Rounded($Value) { if ($null -eq $Value) { $null } else { [math]::Round($Value, 1) } }
@@ -91,12 +123,15 @@ Add-Row '/stats median' (Get-Rounded (Get-Percentile $statsMs 50)) 'ms' $null $n
 Add-Row '/stats size' $(if ($statsMs.Count) { $statsBytes } else { $null }) 'bytes' $null $b.Baseline.StatsBytes
 Add-Row 'Page load (median, with every file)' (Get-Rounded (Get-Percentile $pageMs 50)) 'ms' $b.PageLoadMsMax $b.Baseline.PageLoadMs
 Add-Row 'Page size (with every file)' $(if ($pageMs.Count) { $pageBytes } else { $null }) 'bytes' $null $b.Baseline.PageBytes
+Add-Row '/history?range=24h p95' (Get-Rounded (Get-Percentile $rangeMs 95)) 'ms' $b.HistoryRangeMsMax $null 'HistoryRangeMsMax' $rangeNa
+Add-Row '/history?range=24h size' $(if ($rangeMs.Count) { [math]::Round($rangeBytes / 1KB, 1) } else { $null }) 'KB' $b.HistoryRangeKBMax $null 'HistoryRangeKBMax' $rangeNa
 Add-Row 'Tick median' $tickMedian 'ms' $tickMax $(if ($b.TickMsBaseline) { $b.TickMsBaseline } else { $null })
 $rows.Add("| Failed requests | $($script:failures) | 0 | - | $(if ($script:failures) { 'over' } else { 'under' }) |")
 # A run that couldn't measure everything isn't a pass: failed requests, or no SRRVRR process found.
 if ($script:failures -or -not $proc) { $over = $true }
 
 $table = @("Measured $([math]::Round($window)) s against $BaseUrl ($cores logical CPUs).", '', '| Measure | Now | Budget | Baseline | Result |', '|---|---|---|---|---|') + $rows
+$table = $table + $overLines
 $table | ForEach-Object { Write-Output $_ }
 if ($OutFile) { [IO.File]::WriteAllLines($OutFile, [string[]]$table) }
 if ($over -and -not $Informational) { exit 1 } else { exit 0 }

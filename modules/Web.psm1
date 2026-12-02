@@ -118,6 +118,36 @@ function Get-EventsResult {
     New-Result 200 'application/json; charset=utf-8' (ConvertTo-Json -InputObject @{ events = $events } -Compress -Depth 6)
 }
 
+# /history: no range, from or to is today's 15-minute body; range=1h|6h|24h or from+to (whole ms) is the 24-hour store
+# (modules\DayHistory.psm1), version 2. Anything else is 400 with a one-line reason, never 500.
+function Get-HistoryResult {
+    param([hashtable]$Query, [hashtable]$Context)
+    $hasRange = $Query -and $Query.ContainsKey('range')
+    $hasFrom = $Query -and $Query.ContainsKey('from')
+    $hasTo = $Query -and $Query.ContainsKey('to')
+    if (-not ($hasRange -or $hasFrom -or $hasTo)) {
+        return New-Result 200 'application/json; charset=utf-8' ([SrrHistoryStore]::ToJson($Context.History.Copy()))
+    }
+    $day = $Context['Day']
+    if (-not $day) { return New-Result 404 'text/plain; charset=utf-8' 'Not found' }
+    $from = 0L; $to = 0L
+    if ($hasRange) {
+        if ($hasFrom -or $hasTo) { return New-Result 400 'text/plain; charset=utf-8' 'range can''t be used together with from or to' }
+        $hours = switch -CaseSensitive ([string]$Query['range']) { '1h' { 1 } '6h' { 6 } '24h' { 24 } default { 0 } }
+        if ($hours -eq 0) { return New-Result 400 'text/plain; charset=utf-8' 'range must be 1h, 6h or 24h' }
+        $to = $day.NewestT + $day.StepMs
+        $from = $to - [long]$hours * 3600000L
+    } else {
+        $ft = [string]$Query['from']; $tt = [string]$Query['to']
+        if (-not ($hasFrom -and $hasTo) -or $ft -cnotmatch '^[0-9]{1,15}$' -or $tt -cnotmatch '^[0-9]{1,15}$' `
+            -or -not [long]::TryParse($ft, [Globalization.NumberStyles]::None, [Globalization.CultureInfo]::InvariantCulture, [ref]$from) `
+            -or -not [long]::TryParse($tt, [Globalization.NumberStyles]::None, [Globalization.CultureInfo]::InvariantCulture, [ref]$to) `
+            -or $to -lt $from) {
+            return New-Result 400 'text/plain; charset=utf-8' 'from and to must be whole numbers of milliseconds, with to not before from'
+        }
+    }
+    New-Result 200 'application/json; charset=utf-8' ($day.RangeJson($from, $to, 900))
+}
 function Read-StaticFile([string]$Path) {
     , [IO.File]::ReadAllBytes($Path)   # the comma keeps the byte[] whole instead of unrolling it into the pipeline
 }
@@ -152,9 +182,7 @@ function Invoke-SrrRoute {
         }
         if ($Path -eq '/events' -and $Context['ReadEvents']) { return Get-EventsResult -Query $Query -Context $Context }
         # 15 minutes of graph history: a copy taken under the store's lock, then written to JSON (modules\History.psm1).
-        if ($Path -eq '/history' -and $Context.History) {
-            return New-Result 200 'application/json; charset=utf-8' ([SrrHistoryStore]::ToJson($Context.History.Copy()))
-        }
+        if ($Path -eq '/history' -and $Context.History) { return Get-HistoryResult -Query $Query -Context $Context }
         $route = Get-StaticRoute $Path
         if (-not $route) { return New-Result 404 'text/plain; charset=utf-8' 'Not found' }
         $file = Join-Path $Context.WebRoot $route.File
@@ -247,5 +275,5 @@ function Send-SrrResponse($ListenerContext, [hashtable]$Result) {
     $resp.Close()
 }
 
-Export-ModuleMember -Function Get-StaticRoute, Test-HostAllowed, Get-HostIdentity, New-StatsSnapshot, Get-EventsSince, Read-StaticFile,
+Export-ModuleMember -Function Get-HistoryResult, Get-StaticRoute, Test-HostAllowed, Get-HostIdentity, New-StatsSnapshot, Get-EventsSince, Read-StaticFile,
     Invoke-SrrRoute, Invoke-SrrRequest, ConvertTo-SrrRequest, Send-SrrResponse
