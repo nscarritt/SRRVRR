@@ -11,6 +11,8 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [0.10.0] - 2026-12-02
 
+There is no 0.9.0: the transfer monitor planned for it was shelved before release.
+
 ### Added
 - (#90) **Roles and the host name.** A `Role` setting (`'Server'` by default, or `'Workstation'`) and a `DisplayName`.
   The header and the browser tab show the host name, and `/stats` gains `hostName` and `role`. A Workstation runs no
