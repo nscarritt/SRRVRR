@@ -9,6 +9,8 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-02
+
 ### Added
 - (#90) **Roles and the host name.** A `Role` setting (`'Server'` by default, or `'Workstation'`) and a `DisplayName`.
   The header and the browser tab show the host name, and `/stats` gains `hostName` and `role`. A Workstation runs no
@@ -421,7 +423,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/nscarritt/SRRVRR/compare/v0.8.0...v0.10.0
 [0.8.0]: https://github.com/nscarritt/SRRVRR/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/nscarritt/SRRVRR/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/nscarritt/SRRVRR/compare/v0.5.0...v0.6.0
