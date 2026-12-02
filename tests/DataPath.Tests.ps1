@@ -164,6 +164,31 @@ Describe 'The drives card' {
     }
 }
 
+Describe 'The drives query' {
+    It 'T48-65 the drive query asks only for removable and fixed drives, so network, CD and other drives are never queried' {
+        $f = Get-DriveFilter -DataPaths @()
+        $f | Should -Be 'DriveType=2 OR DriveType=3'
+        $f | Should -Not -Match 'DriveType=[0145-9]'
+    }
+    It 'T48-65 a data folder on a fixed drive is asked once, and still shows' {
+        $f = Get-DriveFilter -DataPaths @('c:\SRRVRR', 'C:\other')
+        $f | Should -Be "DriveType=2 OR DriveType=3 OR DeviceID='C:'"
+        $vols = @([pscustomobject]@{ DeviceID = 'C:'; DriveType = 3; Size = 400GB; FreeSpace = 1GB; VolumeName = '' })
+        $d = @(Select-DrivesToShow -Volumes $vols -DataPaths @('C:\SRRVRR'))
+        @($d | ForEach-Object DeviceID) | Should -Be @('C:')
+        $d[0].Missing | Should -BeFalse
+    }
+    It 'T48-66 a data folder on a RAM disk (type 6) is asked by letter, so it shows instead of "(missing)"' {
+        (Get-DriveFilter -DataPaths @('R:\data')) | Should -Be "DriveType=2 OR DriveType=3 OR DeviceID='R:'"
+        $ram = [pscustomobject]@{ DeviceID = 'R:'; DriveType = 6; Size = 2GB; FreeSpace = 1GB; VolumeName = 'RAM' }
+        $d = @(Select-DrivesToShow -Volumes @($ram) -DataPaths @('R:\data'))
+        $d[0].Missing | Should -BeFalse
+    }
+    It 'T48-65 a path with no drive letter (a share) adds nothing to the filter' {
+        Get-DriveFilter -DataPaths @('\\host\share\x') | Should -Be 'DriveType=2 OR DriveType=3'
+    }
+}
+
 Describe 'Review fixes' {
     It 'T48-08 a machine with no shares gives an empty list, not an unreadable one' {
         Mock -ModuleName DataFolder Get-CimInstance { }
