@@ -29,7 +29,11 @@ function Get-Timed([string]$Path) {
 }
 
 $proc = @(Find-SRRVRRProcess -Folder $Folder) | Select-Object -First 1
-if (-not $proc) { Write-Output "Note: no SRRVRR found running from $Folder, so CPU and memory can't be measured." }
+if (-not $proc) {
+    # Windows hides an administrator process's command line from a shell that isn't one, so it can't be found by folder.
+    Write-Output "Note: no SRRVRR found running from $Folder, so CPU and memory can't be measured."
+    Write-Output '      If that copy runs as administrator, run this from an administrator PowerShell, or restart the copy and say No to the prompt.'
+}
 $cores = [Environment]::ProcessorCount
 $cpuStart = $null
 if ($proc) { $p = Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue; if ($p) { $cpuStart = $p.TotalProcessorTime.TotalSeconds; $memStart = $p.PrivateMemorySize64 } }

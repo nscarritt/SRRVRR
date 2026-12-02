@@ -207,7 +207,7 @@ from a recorded reply.
 
 | State | When | Shown |
 |---|---|---|
-| Off | No answer, and no WSL VM running | Gray "Off" |
+| Off | No answer, and no WSL VM running (a ComfyUI on Windows itself that answered before is Off after 3 misses) | Gray "Off" |
 | Starting | No answer, the WSL VM is running, and this entry hasn't answered since the VM started | Gray "Starting" |
 | Idle | Answers, queue 0 | Green "Idle", and "holds 15.2 GB" |
 | Working | Answers, queue 1 or more | Accent "Working", "2 queued, for 6 min", "holds 15.2 GB" |
@@ -233,7 +233,7 @@ owner's own configured names, never prompts, file names or model names.
 | Type | Severity | Banner | Logged | When | Banner text |
 |---|---|---|---|---|---|
 | `ai-job-done` | info | yes | no | Working to Idle after at least 60 s of work | "AI job finished", "Main, took 14 min" |
-| `ai-stopped-answering` | warn | yes | yes | Working to Not answering | "AI server stopped answering during a job", "Main" |
+| `ai-stopped-answering` | warn | yes | yes | Working to Not answering, or Working to Off with no WSL VM before or after (a ComfyUI on Windows that stopped) | "AI server stopped answering during a job", "Main" |
 | `vram-spill` | warn | yes | yes | The spill rule starts (section 3) | "Video memory full: spilling into RAM", "Work on the GPU will be slow" |
 | `vram-spill-ended` | info | no | yes | The spill rule ends | (Flagged list only) |
 
@@ -279,8 +279,13 @@ Left for that release, and recorded here so this one doesn't decide them by acci
 | AI server | Two GETs per entry on `127.0.0.1` | Slow sampler, 5 s | To measure in story 4 |
 
 Nothing slower than about 50 ms goes in the fast loop (`AGENTS.md`). A refused connection on `127.0.0.1` (AI server
-off) returns at once; a hung one costs at most the 2-second timeout per request, and the PR reports the slow sampler's
-worst pass time with the AI server off, idle and working.
+off) takes Windows about 2 seconds, so each pass first reads the machine's TCP listeners once (`GetActiveTcpListeners`) and
+an entry with nothing listening on its port (on `127.0.0.1`, `0.0.0.0` or `[::]`) gets one bounded TCP connect to the literal `127.0.0.1` (300 ms, nothing sent), because a server inside WSL2 with
+mirrored networking may not appear in the table; if that fails it counts as no answer without any request, and the same
+check skips the startup probe. If the listeners can't be read, every entry is tried. For an entry that
+does listen, the pass stays bounded because `/prompt` is skipped when `/system_stats` fails, and a hung one costs at
+most the 2-second timeout per request. The PR reports the slow sampler's worst pass time with the AI server off, idle and
+working.
 
 ## 10. Settings
 

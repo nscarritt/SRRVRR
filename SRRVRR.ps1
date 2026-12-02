@@ -244,6 +244,24 @@ Write-Status "History and logs go to $($data.Path)"
 $rolePlan = Get-RolePlan -Role $settings.Role
 $displayName = Resolve-DisplayName -Setting $settings.DisplayName -Role $rolePlan.Role -ComputerName $env:COMPUTERNAME
 foreach ($line in @(Format-RoleLines -Plan $rolePlan)) { Write-Status $line }   # Write-Status logs it too
+# The AI server (v0.10.0): only a Workstation reads it. On the Server the setting is ignored, with a line.
+if (-not $rolePlan.Workstation -and @($settings.ComfyUi).Count -gt 0) {
+    $line = 'ComfyUi is used only on a workstation; ignored.'
+    Write-Status $line
+}
+# On a Workstation, one startup probe per entry: GET /system_stats on 127.0.0.1 only (spec section 6), 1 s, kept version only.
+# An entry with nothing listening on its port isn't probed: Windows takes about 2 s to refuse a connect.
+if ($rolePlan.Workstation) {
+    $probeListening = if (@($settings.ComfyUi).Count -gt 0) { Get-LocalListenPorts } else { $null }
+    foreach ($entry in @($settings.ComfyUi)) {
+        $probe = if ($probeListening -and -not $probeListening.Contains([int]$entry.Port) -and -not (Test-LocalPort -Port $entry.Port)) { @{ Ok = $false; Body = '' } }
+                  else { Read-LocalHttp -Port $entry.Port -Path '/system_stats' -TimeoutMs 1000 }
+        $probeStats = if ($probe.Ok) { ConvertFrom-ComfyStats -Body $probe.Body } else { $null }
+        $answer = if ($probeStats) { "answering (ComfyUI $($probeStats.version))" } elseif ($probe.Ok) { 'answering (unexpected reply)' } else { 'not answering (off or starting)' }
+        $line = "AI server '$($entry.Name)': ComfyUI on 127.0.0.1:$($entry.Port), $answer"
+        Write-Status $line
+    }
+}
 
 # Events (modules\Events.psm1): any thread adds to the queue; the main loop drains it once a second, writing the
 # logged ones to logs\events-YYYY-MM-DD.jsonl and keeping the last 200 for /stats.
@@ -852,6 +870,11 @@ public static class SrrvrrSensorLoader {
                 Counters   = { $s = @{}; foreach ($n in $wsCats.Keys) { $s[$n] = $wsCats[$n].ReadCategory() }; $s }.GetNewClosure()
                 WslProcess = { Get-Process -Name vmmemWSL -ErrorAction SilentlyContinue | Select-Object -First 1 }
                 WslConfig  = { $f = Join-Path $env:USERPROFILE '.wslconfig'; if (Test-Path -LiteralPath $f) { [IO.File]::ReadAllText($f) } else { $null } }
+                # The AI server: GET on 127.0.0.1 only, through the one reader in modules\Workstation.psm1 (spec section 6).
+                Http       = { param($Port, $Path) Read-LocalHttp -Port $Port -Path $Path }
+                # Which ports something listens on, once a pass: an entry with no listener costs no connect.
+                Listeners  = { Get-LocalListenPorts }
+                PortOpen   = { param($Port) Test-LocalPort -Port $Port }
             }
             $wsCtx = New-WorkstationContext -ComfyEntries @($workstation.ComfyEntries) -GpuLuid $workstation.GpuLuid -Cores $workstation.Cores `
                 -TotalRam ([double]$workstation.TotalRam) -Readers $wsReaders -ErrorLog $workstation.ErrorLog
@@ -887,7 +910,7 @@ public static class SrrvrrSensorLoader {
         }
         # Memory detail, the WSL VM and the top programs, every 5 seconds (Workstation only).
         if ($wsCtx) {
-            try { Invoke-WorkstationTick -State $state -Context $wsCtx -NowMs $wsClock.ElapsedMilliseconds }
+            try { Invoke-WorkstationTick -State $state -Context $wsCtx -NowMs $wsClock.ElapsedMilliseconds -NowEpochMs ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) }
             catch {
                 $state.workstationError = 'workstation readings unavailable'
                 if ($workstation.ErrorLog) { $workstation.ErrorLog.Enqueue("workstation: $($_.Exception.Message)") }
@@ -1067,7 +1090,7 @@ $valheimQueryPort = if ($services | Where-Object { $_.name -eq 'Valheim' }) { $s
 # What the slow sampler needs to build the Workstation's readings (null on a Server: no reader, no counter read).
 $workstation = if ($rolePlan.Workstation) {
     @{ ModulePath = (Join-Path $PSScriptRoot 'modules\Workstation.psm1'); GpuLuid = $gpuLuid; Cores = [int]$env:NUMBER_OF_PROCESSORS
-       TotalRam = [double]$totalRam; ComfyEntries = @()
+       TotalRam = [double]$totalRam; ComfyEntries = @($settings.ComfyUi)
        ErrorLog = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]' }   # full error text for the log; /stats gets short labels
 } else { $null }
 $slowRunspace = [runspacefactory]::CreateRunspace()
@@ -1221,6 +1244,13 @@ function Get-DetectionReading {
     if ($rolePlan.Workstation -and $state.ContainsKey('gpuSpill')) {
         $reading.gpuSpill = [bool]$state.gpuSpill; $reading.gpuMem = $state.gpuMem; $reading.gpuShared = $state.gpuShared
     }
+    # The AI server rows (the slow sampler publishes a new array each pass; Get-WorkstationEvents compares them).
+    if ($rolePlan.Workstation -and $state.ContainsKey('ai')) {
+        $reading.ai = @($state.ai)
+        # Whether the WSL VM runs ($null: can't tell), so a stopped ComfyUI on Windows can raise its alert (rule 5a).
+        $wslNow = $state['wsl']
+        $reading.aiVm = $(if ($wslNow -is [System.Collections.IDictionary] -and $null -ne $wslNow['running']) { [bool]$wslNow['running'] } else { $null })
+    }
     $reading
 }
 function Invoke-Watch {
@@ -1247,6 +1277,9 @@ function Invoke-Watch {
     if ($rolePlan.Workstation) {
         try { foreach ($r in @(Get-WorkstationEvents -Old $script:lastReading -New $reading)) { Add-SrrEvent $r.Type $r.Data $r.Key } }
         catch { Write-SrrError 'events' "couldn't compare the Workstation readings: $($_.Exception.Message)" }
+        # Spec section 6: "Unknown reply" is logged once, when an entry enters it (its name only, never the reply).
+        try { foreach ($n in @(Get-AiUnknownEntered -Old $script:lastReading -New $reading)) { Write-SrrLog 'INFO' 'ai-server' "AI server '$n' answers, but not with what SRRVRR expects (Unknown reply)" } }
+        catch { Write-SrrError 'events' "couldn't check the AI server replies: $($_.Exception.Message)" }
     }
     $script:lastReading = $reading
     # Maintenance that ran out switches itself off (once), and the rate limit's refusals make one line a minute.
