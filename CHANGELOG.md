@@ -9,6 +9,8 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-03
+
 ### Changed
 - (#107) **Test copies keep to ports 8190-8199, and a taken port is refused.** A copy built by `tools\New-TestBuild.ps1`
   (its folder has `TESTBUILD.txt`) now stops with a settings error (exit 2) if its `Port` is not from 8190 to 8199, so one
@@ -455,7 +457,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/nscarritt/SRRVRR/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/nscarritt/SRRVRR/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/nscarritt/SRRVRR/compare/v0.8.0...v0.10.0
 [0.8.0]: https://github.com/nscarritt/SRRVRR/compare/v0.7.0...v0.8.0
