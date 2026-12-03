@@ -172,5 +172,17 @@ function Assert-NoCanary {
     if ($found.Count) { throw "Canary words found under ${Root}: $($found -join '; ')" }
 }
 
-Export-ModuleMember -Function Get-RepoRoot, New-TestDataPath, Remove-TestDataPath, Get-ScriptAst, Invoke-InChildPowerShell,
+# The opening tag of the element with this id in html (empty when there is none).
+function Get-OpenTag([string]$Html, [string]$Id) { [regex]::Match($Html, '<(\w+)\b[^>]*\bid="' + [regex]::Escape($Id) + '"[^>]*>').Value }
+# The cards in <main>, in page order: each from its <section to the next (sections don't nest here).
+function Get-PageCards([string]$Html) {
+    $main = [regex]::Match($Html, '(?s)<main>(.*)</main>').Groups[1].Value
+    ,@([regex]::Split($main, '(?=<section\b)') | Where-Object { $_ -match '^<section\b' })
+}
+# The position of the card holding this id, or -1.
+function Get-CardIndex($Cards, [string]$Id) {
+    for ($i = 0; $i -lt $Cards.Count; $i++) { if ($Cards[$i] -match ('\bid="' + [regex]::Escape($Id) + '"')) { return $i } }
+    -1
+}
+Export-ModuleMember -Function Get-OpenTag, Get-PageCards, Get-CardIndex, Get-RepoRoot, New-TestDataPath, Remove-TestDataPath, Get-ScriptAst, Invoke-InChildPowerShell,
     Get-FreePort, Start-TestServer, Stop-TestServer, Invoke-TestRequest, Get-JsonPaths, New-StateFromPaths, Get-CanaryWords, Assert-NoCanary

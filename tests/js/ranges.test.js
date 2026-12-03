@@ -480,3 +480,373 @@ test('T101-06 rangeTick: a 1 h view whose first reading comes ten minutes late a
   assert.strictEqual(tick(Object.assign({}, st, { data: Object.assign({}, st.data, { stale: true }) }), { ts: T - 1000, cpu: 5 }, true).fetch, false, 'stale data waits for its own fetch');
 });
 // #endregion
+
+// #region T102-05 powerPercent: the GPU's power as a share of its limit, for the dotted line on the GPU graph
+test('T102-05 powerPercent: 225 of 450 is 50; 500 of 450 is capped at 100; a 0 limit, a missing power or limit is null', () => {
+  const pp = fn('powerPercent');
+  assert.strictEqual(pp(225, 450), 50);
+  assert.strictEqual(pp(500, 450), 100, 'never over 100');
+  assert.strictEqual(pp(100, 0), null, 'a limit of 0 (limit <= 0)');
+  assert.strictEqual(pp(null, 450), null, 'no power reading');
+  assert.strictEqual(pp(100, null), null, 'no limit');
+  assert.strictEqual(pp(undefined, 450), null, 'power missing from the reading');
+  assert.strictEqual(pp(100, undefined), null, 'limit missing from the reading');
+  assert.strictEqual(pp(100, -450), null, 'a negative limit (limit <= 0)');
+});
+// #endregion
+
+// #region T102-06 activityShown: the Activity graph shows when the lines have a Plex streams or Valheim players line
+test('T102-06 activityShown: with plexStreams, with valheimPlayers, with neither', () => {
+  const shown = fn('activityShown');
+  assert.strictEqual(shown(['cpu', 'mem', 'gpu', 'gpuTemp', 'rx', 'tx', 'plexStreams', 'plexTranscodes']), true, 'plexStreams');
+  assert.strictEqual(shown(['cpu', 'mem', 'gpu', 'gpuTemp', 'rx', 'tx', 'valheimPlayers']), true, 'valheimPlayers');
+  assert.strictEqual(shown(['cpu', 'mem', 'gpu', 'gpuTemp', 'rx', 'tx', 'vram', 'vramShared', 'gpuPower']), false, 'neither (a Workstation)');
+  assert.strictEqual(shown([]), false, 'no lines at all');
+});
+// #endregion
+test('T102-06 the Activity card follows the lines the server sends: a watched source that failed all night keeps it; a Workstation hides it', () => {
+  const names = json => Array.from(fn('serverLinesOf')(json));
+  const allNull = { lines: { cpu: [1, 2], plexStreams: [null, null], plexTranscodes: [null, null] } };
+  assert.strictEqual(fn('activityShown')(names(allNull)), true, 'Plex watched, every reading missing');
+  const valheim = { lines: { cpu: [1], valheimPlayers: [null] } };
+  assert.strictEqual(fn('activityShown')(names(valheim)), true, 'Valheim watched');
+  const ws = { lines: { cpu: [1], vram: [1], vramShared: [0], gpuPower: [100] } };
+  assert.strictEqual(fn('activityShown')(names(ws)), false, 'a Workstation-style set');
+  assert.deepStrictEqual(names(null), [], 'no answer');
+  assert.deepStrictEqual(names({}), [], 'no lines');
+});
+
+test('T102-05 stepPath holds each value until the next point, and a null splits the line', () => {
+  const segs = fn('toSegments')([1, 3, null, 2, 2, 5]);
+  const path = Array.from(segs, s => Array.from(fn('stepPath')(s), p => [p[0], p[1]]));
+  assert.deepStrictEqual(path, [
+    [[0, 1], [1, 1], [1, 3]],
+    [[3, 2], [4, 2], [4, 2], [5, 2], [5, 5]],
+  ]);
+  assert.deepStrictEqual(Array.from(fn('stepPath')([])), [], 'an empty segment');
+  assert.deepStrictEqual(Array.from(fn('stepPath')([{ i: 7, v: 4 }]), p => [p[0], p[1]]), [[7, 4]], 'one point');
+});
+
+// #region T102-01, 02, 03, 04, 07, 09: alert markers and the summary line ("what happened")
+const DEG = String.fromCharCode(176);   // the degree sign; DOT (the middle dot, as render joins) is the one defined above
+const T29 = (h, m, s) => Date.UTC(2026, 10, 29, h, m, s || 0);
+const HTML = '<img src=x onerror=alert(1)>', HTML_ESC = '&lt;img src=x onerror=alert(1)&gt;';
+// A logged event as /events returns it.
+function logged(id, time, type, severity, data) {
+  return { id, time, type, severity, key: type, data: data || {}, maintenance: false, banner: false, logged: true };
+}
+// /events answers newest first.
+const newestFirst = list => list.slice().sort((a, b) => b.time - a.time);
+const pickMarkers = ms => Array.from(ms, m => ({ t: m.t, sev: m.sev, title: m.title }));
+const fill = (n, v) => Array.from({ length: n }, () => v);
+// The index of the first point of `view` that starts inside minute h:m of day `day` (November 2026, UTC).
+function pointIn(view, day, h, m) {
+  const minute = Date.UTC(2026, 10, day, h, m, 0);
+  const i = Math.ceil((minute - view.fromMs) / view.bucketMs), start = view.fromMs + i * view.bucketMs;
+  assert.ok(start >= minute && start < minute + 60000, 'the test view has a point starting at ' + h + ':' + m);
+  return i;
+}
+
+test('T102-01 markersFor: only fromMs <= time < toMs, oldest first; flag, warn, info, and anything else as info; titles from bannerFor', () => {
+  const markersFor = fn('markersFor'), bannerFor = fn('bannerFor');
+  const from = T29(2, 0), to = T29(3, 0);
+  const evs = newestFirst([
+    logged(1, from - 1, 'drive-full', 'flag', { letter: 'D', usedPercent: 97, freeGB: 12 }),    // before the range
+    logged(2, from, 'service-offline', 'flag', { name: 'Plex' }),                                // at its start: in
+    logged(3, T29(2, 14), 'drive-filling', 'warn', { letter: 'D', usedPercent: 91, freeGB: 40 }),
+    logged(4, T29(2, 30), 'maintenance-on', 'info'),
+    logged(5, T29(2, 45), 'restart-pending', 'odd', { reason: 'updates' }),
+    logged(6, T29(2, 50), 'service-back', undefined, { name: 'Plex' }),
+    logged(7, to, 'started', 'info', { reason: 'boot' }),                                         // at its end: out
+    logged(8, to + 60000, 'service-back', 'info', { name: 'Valheim' }),                           // after it
+  ]);
+  const got = pickMarkers(markersFor(evs, from, to));
+  assert.deepStrictEqual(got, [
+    { t: from, sev: 'flag', title: 'Plex went offline' },
+    { t: T29(2, 14), sev: 'warn', title: 'Drive D is 91% full' },
+    { t: T29(2, 30), sev: 'info', title: 'Maintenance turned on' },
+    { t: T29(2, 45), sev: 'info', title: 'Windows is waiting to restart' },
+    { t: T29(2, 50), sev: 'info', title: 'Plex is back online' },
+  ], 'the five inside, oldest first; odd and missing severities are info');
+  [2, 3, 4, 5, 6].forEach((id, i) => assert.strictEqual(got[i].title, bannerFor(evs.find(e => e.id === id)).title, 'title is bannerFor(e).title'));
+  assert.deepStrictEqual(pickMarkers(markersFor([], from, to)), [], 'no events, no markers');
+});
+
+test('T102-02 alertCount: 2 warn, 1 flag and 3 info in range is {n: 3, atLeast: false}; events outside the range are not counted', () => {
+  const ac = fn('alertCount');
+  const from = T29(2, 0), to = T29(3, 0);
+  const evs = newestFirst([
+    logged(1, from - 60000, 'drive-full', 'flag', { letter: 'D' }),      // before: not counted
+    logged(2, T29(2, 5), 'drive-filling', 'warn', { letter: 'D' }),
+    logged(3, T29(2, 10), 'maintenance-on', 'info'),
+    logged(4, T29(2, 20), 'vram-spill', 'warn'),
+    logged(5, T29(2, 30), 'started', 'info'),
+    logged(6, T29(2, 40), 'service-offline', 'flag', { name: 'Plex' }),
+    logged(7, T29(2, 50), 'maintenance-off', 'info'),
+    logged(8, to, 'drive-health', 'flag', { letter: 'E' }),              // at the end: not counted
+  ]);
+  assert.deepStrictEqual(plainObject(ac(evs, from, to)), { n: 3, atLeast: false });
+  assert.deepStrictEqual(plainObject(ac([], from, to)), { n: 0, atLeast: false }, 'no events');
+});
+
+test('T102-02 alertCount: 1,000 events whose oldest is after fromMs is atLeast: true; reaching back to the start, or 999, is false', () => {
+  const ac = fn('alertCount');
+  const from = T29(2, 0), to = T29(3, 0);
+  const flood = (n, oldest) => newestFirst(Array.from({ length: n }, (x, k) => logged(k + 1, oldest + k * 1000, 'sampler-error', 'warn', { error: 'x' })));
+  assert.deepStrictEqual(plainObject(ac(flood(1000, from + 1000), from, to)), { n: 1000, atLeast: true }, '1,000 back to just after the start');
+  const reaches = flood(1000, from - 5000);                             // the oldest five are before the range
+  assert.deepStrictEqual(plainObject(ac(reaches, from, to)), { n: 995, atLeast: false }, '1,000 that reach back past the start');
+  assert.deepStrictEqual(plainObject(ac(flood(999, from + 1000), from, to)), { n: 999, atLeast: false }, '999: the server did not cap them');
+});
+
+test('T102-03 summaryText: a 24 h view built here, in UTC, gives the spec line exactly', () => {
+  const st = fn('summaryText');
+  // 864 points of 100 s. The view starts 50 s past a 100 s mark so that points start inside 2:14 AM: on the
+  // 1970-aligned grid no 100 s point starts in a minute ending in 2, 4, 7 or 9.
+  const bucketMs = 100000, count = 864, fromMs = Date.UTC(2026, 10, 28, 7, 0, 50);
+  const view = { fromMs, toMs: fromMs + count * bucketMs, bucketMs };
+  const at = (day, h, m) => pointIn(view, day, h, m);
+  const lines = {
+    cpu: fill(count, 12), mem: fill(count, 41), gpu: fill(count, 12), gpuTemp: fill(count, 45),
+    rx: fill(count, 1500000), tx: fill(count, 375000),
+    plexStreams: fill(count, 0), plexTranscodes: fill(count, 0), valheimPlayers: fill(count, 0),
+  };
+  for (let i = 0; i < 10; i++) { lines.cpu[i] = null; lines.gpuTemp[i] = null; lines.plexStreams[i] = null; }   // a gap: missing, not 0
+  lines.cpu[at(29, 1, 0)] = 92;
+  lines.cpu[at(29, 2, 14)] = 93;                       // the first point holding the peak
+  lines.cpu[at(29, 4, 40)] = 93;                       // the same peak later: not named
+  lines.mem[at(29, 1, 30)] = 97;                       // memory, GPU load and the network are not in the summary
+  lines.gpu[at(28, 23, 0)] = 99;
+  lines.rx[at(29, 0, 10)] = 90000000;
+  lines.gpuTemp[at(29, 2, 14)] = 70;
+  lines.gpuTemp[at(29, 2, 15)] = 71;
+  lines.gpuTemp[at(29, 5, 0)] = 71;
+  lines.plexStreams[at(28, 21, 0)] = 2;
+  lines.plexStreams[at(28, 21, 40)] = 3;
+  lines.plexStreams[at(28, 22, 20)] = 3;
+  lines.plexTranscodes[at(28, 23, 10)] = 5;            // transcodes have no part
+  lines.valheimPlayers[at(28, 19, 0)] = 2;
+  lines.valheimPlayers[at(28, 20, 5)] = 4;
+  lines.valheimPlayers[at(28, 20, 40)] = 4;
+  const events = newestFirst([
+    logged(1, Date.UTC(2026, 10, 28, 6, 30), 'started', 'info', { reason: 'boot' }),             // before the view
+    logged(2, Date.UTC(2026, 10, 28, 6, 50), 'drive-filling', 'warn', { letter: 'D' }),          // before the view
+    logged(3, Date.UTC(2026, 10, 28, 22, 0), 'maintenance-on', 'info'),
+    logged(4, T29(2, 13, 40), 'drive-filling', 'warn', { letter: 'D', usedPercent: 91, freeGB: 40 }),
+    logged(5, T29(3, 1, 10), 'service-offline', 'flag', { name: 'Plex' }),
+    logged(6, T29(3, 2, 30), 'started', 'info', { reason: 'crash' }),
+    logged(7, T29(3, 5), 'service-back', 'info', { name: 'Plex' }),
+  ]);
+  assert.strictEqual(st(view, lines, events, 'Last 24 h', 'UTC'),
+    'Last 24 h: 2 alerts' + DOT + 'restarted at 3:02 AM' + DOT + 'CPU peak 93% at 2:14 AM' + DOT + 'GPU 71 ' + DEG + 'C at 2:15 AM' +
+    DOT + 'Plex 3 streams at 9:40 PM' + DOT + 'Valheim 4 players at 8:05 PM');
+});
+
+// T102-04: a 1 h view of 360 points of 10 s from 2:00 AM UTC; CPU peaks at 60% at 2:15 AM (point 90).
+const VIEW_1H = { fromMs: T29(2, 0), toMs: T29(3, 0), bucketMs: 10000 };
+const cpu1h = () => { const a = fill(360, 10); a[90] = 60; return a; };
+const CPU_PART = DOT + 'CPU peak 60% at 2:15 AM';
+
+test('T102-04 summaryText: no events is No alerts; 1 warn is 1 alert; info events and events outside the range are not alerts', () => {
+  const st = fn('summaryText'), lines = { cpu: cpu1h() };
+  const say = evs => st(VIEW_1H, lines, newestFirst(evs), 'Last 1 h', 'UTC');
+  assert.strictEqual(say([]), 'Last 1 h: No alerts' + CPU_PART);
+  assert.strictEqual(say([logged(1, T29(2, 20), 'drive-filling', 'warn', { letter: 'D' })]), 'Last 1 h: 1 alert' + CPU_PART);
+  assert.strictEqual(say([logged(1, T29(2, 20), 'service-offline', 'flag', { name: 'Plex' }), logged(2, T29(2, 21), 'maintenance-on', 'info'),
+    logged(3, T29(2, 22), 'service-back', 'info', { name: 'Plex' })]), 'Last 1 h: 1 alert' + CPU_PART, 'a flag and two info');
+  assert.strictEqual(say([logged(1, T29(2, 20), 'drive-filling', 'warn'), logged(2, T29(2, 30), 'vram-spill', 'warn'), logged(3, T29(2, 40), 'drive-full', 'flag')]),
+    'Last 1 h: 3 alerts' + CPU_PART);
+  assert.strictEqual(say([logged(1, T29(2, 0) - 1, 'drive-filling', 'warn'), logged(2, T29(3, 0), 'drive-full', 'flag')]),
+    'Last 1 h: No alerts' + CPU_PART, 'just before the start and at the end');
+});
+
+test('T102-04 summaryText: one started event names its time; two are restarted 2 times; one outside the range is left out', () => {
+  const st = fn('summaryText'), lines = { cpu: cpu1h() };
+  const say = evs => st(VIEW_1H, lines, newestFirst(evs), 'Last 1 h', 'UTC');
+  assert.strictEqual(say([logged(1, T29(2, 40, 30), 'started', 'info')]), 'Last 1 h: No alerts' + DOT + 'restarted at 2:40 AM' + CPU_PART);
+  assert.strictEqual(say([logged(1, T29(2, 10), 'started', 'info'), logged(2, T29(2, 40), 'started', 'info')]),
+    'Last 1 h: No alerts' + DOT + 'restarted 2 times' + CPU_PART);
+  assert.strictEqual(say([logged(1, T29(2, 10), 'started', 'info'), logged(2, T29(2, 30), 'started', 'info'), logged(3, T29(2, 50), 'started', 'info')]),
+    'Last 1 h: No alerts' + DOT + 'restarted 3 times' + CPU_PART);
+  assert.strictEqual(say([logged(1, T29(1, 59), 'started', 'info'), logged(2, T29(2, 40, 30), 'started', 'info'), logged(3, T29(3, 0), 'started', 'info')]),
+    'Last 1 h: No alerts' + DOT + 'restarted at 2:40 AM' + CPU_PART, 'the ones before the start and at the end are not in the range');
+  assert.strictEqual(say([logged(1, T29(2, 20), 'drive-filling', 'warn'), logged(2, T29(2, 40, 30), 'started', 'info')]),
+    'Last 1 h: 1 alert' + DOT + 'restarted at 2:40 AM' + CPU_PART, 'alerts first, then the restart');
+});
+
+test('T102-04 summaryText: no gpuTemp line, or one with no values, has no GPU part (GPU load is never named)', () => {
+  const st = fn('summaryText');
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h(), gpu: fill(360, 80) }, [], 'Last 1 h', 'UTC'), 'Last 1 h: No alerts' + CPU_PART, 'no gpuTemp line');
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h(), gpuTemp: fill(360, null) }, [], 'Last 1 h', 'UTC'), 'Last 1 h: No alerts' + CPU_PART, 'gpuTemp all null');
+  const temp = fill(360, 50); temp[100] = 66;
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h(), gpuTemp: temp }, [], 'Last 1 h', 'UTC'),
+    'Last 1 h: No alerts' + CPU_PART + DOT + 'GPU 66 ' + DEG + 'C at 2:16 AM', 'with values: the part is there');
+});
+
+test('T102-04 summaryText: a Plex or Valheim peak of 0, all null, or no such line leaves its part out', () => {
+  const st = fn('summaryText');
+  const base = 'Last 1 h: No alerts' + CPU_PART;
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h(), plexStreams: fill(360, 0), plexTranscodes: fill(360, 2), valheimPlayers: fill(360, 0) }, [], 'Last 1 h', 'UTC'),
+    base, 'peaks of 0');
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h(), plexStreams: fill(360, null), plexTranscodes: fill(360, null), valheimPlayers: fill(360, null) }, [], 'Last 1 h', 'UTC'),
+    base, 'all null (a source that failed all hour)');
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h(), vram: fill(360, 17.8), vramShared: fill(360, 1.2), gpuPower: fill(360, 312) }, [], 'Last 1 h', 'UTC'),
+    base, 'no such lines (a Workstation)');
+});
+
+test('T102-04 summaryText: a peak of 1 stream and 1 player is singular', () => {
+  const st = fn('summaryText');
+  const plex = fill(360, 0), players = fill(360, 0);
+  plex[120] = 1; players[150] = 1;                     // 2:20 AM and 2:25 AM
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h(), plexStreams: plex, plexTranscodes: fill(360, 0), valheimPlayers: players }, [], 'Last 1 h', 'UTC'),
+    'Last 1 h: No alerts' + CPU_PART + DOT + 'Plex 1 stream at 2:20 AM' + DOT + 'Valheim 1 player at 2:25 AM');
+  plex[200] = 2; players[210] = 2;                     // 2:33:20 AM and 2:35 AM
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h(), plexStreams: plex, valheimPlayers: players }, [], 'Last 1 h', 'UTC'),
+    'Last 1 h: No alerts' + CPU_PART + DOT + 'Plex 2 streams at 2:33 AM' + DOT + 'Valheim 2 players at 2:35 AM', 'and plural at 2');
+});
+
+test('T102-04 summaryText: CPU with no values in the range is left out; with every part out, only the alerts are left', () => {
+  const st = fn('summaryText');
+  assert.strictEqual(st(VIEW_1H, { cpu: fill(360, null) }, [], 'Last 1 h', 'UTC'), 'Last 1 h: No alerts');
+  assert.strictEqual(st(VIEW_1H, {}, [logged(1, T29(2, 20), 'drive-filling', 'warn')], 'Last 1 h', 'UTC'), 'Last 1 h: 1 alert');
+  const late = fill(360, null); late[359] = 7;         // only the newest point has a value: 2:59:50 AM
+  assert.strictEqual(st(VIEW_1H, { cpu: late }, [], 'Last 1 h', 'UTC'), 'Last 1 h: No alerts' + DOT + 'CPU peak 7% at 2:59 AM');
+});
+
+test('T102-04 summaryText: a zoom view (no range label) is labelled 2:00 AM to 3:00 AM, in the time zone given', () => {
+  const st = fn('summaryText');
+  const zoom = { fromMs: T29(2, 0), toMs: T29(3, 0), bucketMs: 10000 };
+  const evs = newestFirst([logged(1, T29(2, 0), 'drive-filling', 'warn'), logged(2, T29(3, 0), 'drive-full', 'flag')]);
+  assert.strictEqual(st(zoom, { cpu: cpu1h() }, evs, null, 'UTC'), '2:00 AM to 3:00 AM: 1 alert' + CPU_PART);
+  assert.strictEqual(st(zoom, { cpu: cpu1h() }, [], null, 'America/Chicago'), '8:00 PM to 9:00 PM: No alerts' + DOT + 'CPU peak 60% at 8:15 PM');
+  assert.strictEqual(st(zoom, { cpu: cpu1h() }, [], 'Last 1 h', 'UTC'), 'Last 1 h: No alerts' + CPU_PART, 'a range label is used as given');
+});
+
+test('T102-04 summaryText: when the 1,000 events returned do not reach back to the start, the count is alerts: at least n', () => {
+  const st = fn('summaryText');
+  const evs = newestFirst(Array.from({ length: 1000 }, (x, k) => logged(k + 1, T29(2, 0) + 1000 + k * 1000, 'sampler-error', 'warn', { error: 'x' })));
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h() }, evs, 'Last 1 h', 'UTC'), 'Last 1 h: alerts: at least 1000' + DOT + 'restarts unknown' + CPU_PART);
+});
+
+test('T102-04 summaryText: no events answer yet (null) is alerts unknown, never No alerts; the rest of the line is as usual', () => {
+  const st = fn('summaryText');
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h() }, null, 'Last 1 h', 'UTC'), 'Last 1 h: alerts unknown' + CPU_PART);
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h() }, undefined, 'Last 1 h', 'UTC'), 'Last 1 h: alerts unknown' + CPU_PART, 'undefined too');
+  assert.strictEqual(st(VIEW_1H, {}, null, null, 'UTC'), '2:00 AM to 3:00 AM: alerts unknown', 'a zoom, no lines');
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h() }, [], 'Last 1 h', 'UTC'), 'Last 1 h: No alerts' + CPU_PART, 'an empty answer is a real all-clear');
+});
+
+test('T102-01 markerX: the newest point is at x = w; the first at 0; a time between points interpolates; outside is clamped', () => {
+  const mx = fn('markerX'), view = { fromMs: T29(2, 0), toMs: T29(3, 0), bucketMs: 10000 };   // 360 points
+  assert.strictEqual(mx(view, 360, 360, 718, view.toMs - view.bucketMs), 718, 'the newest point starts at toMs - bucketMs');
+  assert.strictEqual(mx(view, 360, 360, 718, view.fromMs), 0, 'the first point');
+  assert.strictEqual(mx(view, 360, 360, 718, view.toMs - 1), 718, 'inside the newest bucket: clamped to the last point');
+  assert.strictEqual(mx(view, 360, 360, 718, view.fromMs - 5000), 0, 'before the start: clamped');
+  const a = mx(view, 360, 360, 718, view.fromMs + 100 * 10000), b = mx(view, 360, 360, 718, view.fromMs + 101 * 10000), mid = mx(view, 360, 360, 718, view.fromMs + 100 * 10000 + 5000);
+  assert.ok(Math.abs(mid - (a + b) / 2) < 1e-9 && mid > a && mid < b, 'half a bucket is half a point');
+  const live = { fromMs: T29(2, 0, 0), toMs: T29(2, 1, 0), bucketMs: 1000 };   // Live: 60 points over a span of 60
+  assert.strictEqual(mx(live, 60, 60, 590, live.toMs - 1000), 590);
+});
+
+test('T102-07 eventsDue: when a range opens; a new logged event 5 s after the last fetch waits; 12 s after fetches', () => {
+  const due = fn('eventsDue'), last = T29(3, 0);
+  assert.strictEqual(due(last, last + 5000, true, false), true, 'a range opened');
+  assert.strictEqual(due(null, last, true, false), true, 'a range opened, never fetched before');
+  assert.strictEqual(due(last, last + 5000, false, true), false, 'a new logged event 5 s after the last fetch');
+  assert.strictEqual(due(last, last + 12000, false, true), true, 'a new logged event 12 s after');
+  assert.strictEqual(due(last, last + 10000, false, true), true, 'exactly 10 s after (>= 10000)');
+  assert.strictEqual(due(last, last + 60000, false, false), false, 'nothing opened and nothing new');
+});
+
+test('T102-09 markersFor: HTML in event data shows as text: titles come through esc', () => {
+  const markersFor = fn('markersFor');
+  const evs = newestFirst([
+    logged(1, T29(2, 10), 'service-offline', 'flag', { name: HTML }),
+    logged(2, T29(2, 20), 'drive-health', 'warn', { letter: 'D', health: HTML }),
+    logged(3, T29(2, 30), HTML, 'info'),                                                  // an unknown type is its own title
+    logged(4, T29(2, 40), 'service-offline', 'flag', { name: 'Tom & "Jerry"' }),
+  ]);
+  const got = pickMarkers(markersFor(evs, T29(2, 0), T29(3, 0)));
+  assert.deepStrictEqual(got.map(m => m.title), [
+    HTML_ESC + ' went offline',
+    'Drive D health: ' + HTML_ESC,
+    HTML_ESC,
+    'Tom &amp; &quot;Jerry&quot; went offline',
+  ]);
+  for (const m of got) assert.ok(m.title.indexOf('<') < 0, 'no markup in ' + m.title);
+});
+
+test('T102-09 summaryText: HTML in event data never reaches the summary; it is counted and named as usual', () => {
+  const st = fn('summaryText');
+  const evs = newestFirst([
+    logged(1, T29(2, 10), 'service-offline', 'flag', { name: HTML }),
+    logged(2, T29(2, 20), HTML, 'warn', { error: HTML }),
+    logged(3, T29(2, 40, 30), 'started', 'info', { reason: HTML }),
+  ]);
+  const text = st(VIEW_1H, { cpu: cpu1h() }, evs, 'Last 1 h', 'UTC');
+  assert.strictEqual(text, 'Last 1 h: 2 alerts' + DOT + 'restarted at 2:40 AM' + CPU_PART);
+  assert.ok(text.indexOf('<') < 0 && text.indexOf('onerror') < 0, 'no markup and no event data');
+});
+// #endregion
+
+// #region the final review of #102: the tooltip, the Activity key, restarts unknown, the Activity fallback
+test('T102-04 summaryText: when the 1,000 events do not reach back, restarts are unknown, even when one started is in the list', () => {
+  const st = fn('summaryText');
+  const flood = Array.from({ length: 999 }, (x, k) => logged(k + 2, T29(2, 0) + 2000 + k * 1000, 'sampler-error', 'warn', { error: 'x' }));
+  const evs = newestFirst(flood.concat([logged(1, T29(2, 0) + 1000, 'started', 'info')]));
+  assert.strictEqual(st(VIEW_1H, { cpu: cpu1h() }, evs, 'Last 1 h', 'UTC'), 'Last 1 h: alerts: at least 999' + DOT + 'restarts unknown' + CPU_PART);
+});
+
+test('T102-01 groupMarkers and markerTipAt: markers within 5 px are one group (highest severity, every title); the tip lists every group under the mouse', () => {
+  const groupMarkers = fn('groupMarkers'), tipAt = fn('markerTipAt');
+  const ms = [{ t: 1, sev: 'info', title: 'A' }, { t: 2, sev: 'flag', title: 'B' }, { t: 3, sev: 'warn', title: 'C' }, { t: 4, sev: 'info', title: 'D' }, { t: 5, sev: 'warn', title: 'E' }];
+  const xs = { 1: 10.5, 2: 12.5, 3: 15.5, 4: 17.5, 5: 40.5 };
+  const groups = Array.from(groupMarkers(ms, m => xs[m.t], 5), g => ({ x: g.x, sev: g.sev, titles: Array.from(g.titles) }));
+  assert.deepStrictEqual(groups, [
+    { x: 10.5, sev: 'flag', titles: ['A', 'B', 'C'] },      // 10.5 to 15.5: within 5 of the first
+    { x: 17.5, sev: 'info', titles: ['D'] },                // 7 px from the first: its own
+    { x: 40.5, sev: 'warn', titles: ['E'] },
+  ]);
+  assert.strictEqual(tipAt(groups, 12, 5), 'A<br>B<br>C', 'near the first group only');
+  assert.strictEqual(tipAt(groups, 14, 5), 'A<br>B<br>C<br>D', 'between two groups: both are listed');
+  assert.strictEqual(tipAt(groups, 100, 5), null, 'nothing near');
+  assert.strictEqual(tipAt([], 5, 5), null);
+  assert.strictEqual(tipAt(groups, 12, 5), tipAt(groups.map(g => Object.assign({}, g)), 12, 5), 'a redraw with the same mouse position keeps the same marker text');
+  const many = [{ x: 5, sev: 'info', titles: Array.from({ length: 11 }, (x, k) => 't' + k) }];
+  assert.strictEqual(tipAt(many, 5, 5), 't0<br>t1<br>t2<br>t3<br>t4<br>t5<br>t6<br>t7<br>and 3 more', 'the first 8 and a count');
+});
+
+test('T102-01 tipPosition: below and right of the mouse, kept inside the window', () => {
+  const pos = fn('tipPosition');
+  assert.deepStrictEqual(plainObject(pos(100, 100, 200, 50, 1000, 800)), { left: 112, top: 114 });
+  assert.deepStrictEqual(plainObject(pos(950, 100, 200, 50, 1000, 800)), { left: 792, top: 114 }, 'too far right: pulled in');
+  assert.deepStrictEqual(plainObject(pos(100, 790, 200, 50, 1000, 800)), { left: 112, top: 726 }, 'too low: above the mouse');
+  assert.deepStrictEqual(plainObject(pos(100, 100, 200, 900, 1000, 800)), { left: 112, top: 0 }, 'taller than the window: at the top');
+  assert.deepStrictEqual(plainObject(pos(5, 5, 2000, 50, 1000, 800)), { left: 0, top: 19 }, 'wider than the window: at the left');
+});
+
+test('T102-06 activityNames: the lines /history sent; before any answer, the ones /stats says are watched', () => {
+  const names = fn('activityNames'), shown = fn('activityShown');
+  assert.deepStrictEqual(Array.from(names(['cpu', 'plexStreams'], { Valheim: {} })), ['cpu', 'plexStreams'], 'the answer wins');
+  assert.deepStrictEqual(Array.from(names([], { Plex: { streams: 1 } })), ['plexStreams', 'plexTranscodes']);
+  assert.deepStrictEqual(Array.from(names([], { Valheim: { players: 0 } })), ['valheimPlayers']);
+  assert.deepStrictEqual(Array.from(names([], { Plex: {}, Valheim: {} })), ['plexStreams', 'plexTranscodes', 'valheimPlayers']);
+  assert.deepStrictEqual(Array.from(names([], null)), [], 'nothing watched');
+  assert.strictEqual(shown(Array.from(names([], { Plex: { streams: 0 } }))), true, 'the card shows from /stats alone');
+  assert.strictEqual(shown(Array.from(names([], {}))), false);
+});
+
+test('T102-08 activityKeyHtml lists only the watched lines, in the graph colours; gpuKeyText names the dashed and dotted lines that exist', () => {
+  const key = fn('activityKeyHtml'), gk = fn('gpuKeyText');
+  assert.strictEqual(key(['cpu', 'plexStreams']), '<span class="key"><i style="background:var(--rx)"></i>Plex streams</span>');
+  assert.strictEqual(key(['plexStreams', 'plexTranscodes', 'valheimPlayers']),
+    '<span class="key"><i style="background:var(--rx)"></i>Plex streams</span><span class="key"><i style="background:var(--tx)"></i>Plex transcodes</span>' +
+    '<span class="key"><i style="background:var(--gpu)"></i>Valheim players</span>');
+  assert.strictEqual(key(['valheimPlayers']), '<span class="key"><i style="background:var(--gpu)"></i>Valheim players</span>', 'Valheim alone');
+  assert.strictEqual(key(['cpu', 'vram']), '', 'none watched');
+  assert.strictEqual(gk(['cpu', 'gpu', 'gpuTemp']), 'dashed: ' + DEG + 'C', 'a Server: temperature only');
+  assert.strictEqual(gk(['cpu', 'gpuTemp', 'gpuPower']), 'dashed: ' + DEG + 'C' + DOT + 'dotted: power', 'a Workstation');
+  assert.strictEqual(gk(['cpu', 'gpu']), '', 'no extra lines');
+  assert.strictEqual(gk([]), '');
+});
+// #endregion

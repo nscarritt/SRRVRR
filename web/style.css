@@ -137,3 +137,6 @@ header{flex-wrap:wrap}
 #rangeNote{max-width:1100px;margin:0 auto;padding:0 24px}
 #readout{max-width:1100px;margin:0 auto;padding:6px 24px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.zoomable canvas{cursor:crosshair}
+.summary{color:var(--muted);font-size:12.5px;max-width:1100px;margin:0 auto;padding:0 24px 8px}
+.marktip{position:fixed;z-index:20;max-width:320px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:12.5px;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.marktip[hidden]{display:none}

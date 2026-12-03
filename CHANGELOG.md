@@ -10,6 +10,12 @@ called out under **Changed** or **Removed** with upgrade notes.
 ## [Unreleased]
 
 ### Added
+- (#102) **What happened.** A summary line above the graphs ("Last 24 h: 2 alerts · restarted at 3:02 AM · CPU peak 93% at
+  2:14 AM · ..."; "alerts unknown" until the alert list loads), alert markers on every graph (amber warn, red flag,
+  gray info, with their text on hover), a dashed GPU temperature line and, on a Workstation, a dotted GPU power line (%
+  of the power limit) on the GPU graph, and an Activity graph on the Server (Plex streams, Plex transcodes and Valheim
+  players as step lines) when Plex or Valheim is watched. Page only; `/stats` and the config are unchanged. README:
+  "24-hour history".
 - (#100) **The 24-hour history, in the server.** SRRVRR keeps one sample every 10 seconds of each graph line, the highest
   reading in that window, for 24 hours: 8,640 samples a line in memory, and hourly files in `state\history24\`
   (numbers only; files over 25 hours old are deleted, the folder stays under 10 MB; older versions ignore it). After a
