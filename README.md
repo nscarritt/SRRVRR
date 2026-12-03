@@ -589,6 +589,19 @@ that part (a drag under 5 px does nothing, and the smallest window is a minute);
 range, and so does any range button. Moving the mouse over a graph shows a line under the header with the time and
 the values at that moment for every graph (`n/a` where a reading is missing); it works in Live and 15m too.
 
+A summary line above the graphs says what happened in the range that is showing. It starts with the range ("Live:",
+"Last 15 min:", "Last 1 h:", "Last 6 h:", "Last 24 h:", or the two times of a zoom) and gives how many alerts, when
+SRRVRR restarted ("restarted at 3:02 AM", or "restarted 2 times" when there were more), and the peaks of CPU, GPU
+temperature, Plex streams and Valheim players with the time of each (for example "Last 24 h: 2 alerts · restarted at
+3:02 AM · CPU peak 93% at 2:14 AM · GPU 71 °C at 2:15 AM"). Before the list of alerts has loaded it says "alerts
+unknown" rather than "No alerts", and when the list was cut short by a flood of alerts it says "alerts: at least 1000 ·
+restarts unknown". Every graph also shows the alerts in its range as small markers: amber for a
+warning, red for a flag and gray for information (Maintenance on and off, a restart); hover a marker for its text
+(markers a few pixels apart are one, and its text lists them all). The GPU graph gains a dashed temperature line and,
+on a Workstation, a dotted power line (as a percentage of the card's power limit), named in a note under the GPU tile.
+When Plex or Valheim is watched, an Activity graph shows Plex streams, Plex transcodes and Valheim players as step
+lines, with a key naming each.
+
 The code is `SRRVRR.ps1` plus modules in `modules\` (the counter math, settings, and the web server's
 request handling), always loaded from SRRVRR's own folder, never by name. The page is plain files in
 `web\` (`index.html`, `app.js`, `style.css`, and the logos in `img\`), read from disk on every request, so

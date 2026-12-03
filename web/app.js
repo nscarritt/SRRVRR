@@ -2,6 +2,7 @@
 const N = 900, LINES = ['cpu', 'mem', 'gpu', 'gpuTemp', 'rx', 'tx', 'plexStreams', 'plexTranscodes', 'valheimPlayers', 'vram', 'vramShared', 'gpuPower'];
 let hist = {};
 for (const n of LINES) hist[n] = [];
+let gpuLimit = null;                // the card's power limit in W, kept from the last reading that had it
 let vramMax = 0;                    // the card's dedicated memory in GiB, kept from the last reading that had it
 let vramSpill = false;                 // whether the last reading was spilling; the shared line is amber only then
 let lastTs = 0, range = 'live';
@@ -126,6 +127,15 @@ function toSegments(values) {
   });
   return out;
 }
+// A segment's corners as a step line: each value holds until the next second, then jumps. [{i,v}] -> [[i,v]].
+function stepPath(seg) {
+  const out = [];
+  seg.forEach((p, k) => { if (k) out.push([p.i, seg[k - 1].v]); out.push([p.i, p.v]); });
+  return out;
+}
+// The line names a /history answer carries: the server sends Plex and Valheim only while it watches them.
+const serverLinesOf = json => Object.keys((json && json.lines) || {});
+let serverLines = [], lastActivity = null;   // lastActivity: /stats's activity, for the Activity card before any /history answer
 // /history -> the page's buffers (only the lines the page draws; nulls kept as gaps).
 function fillFromHistory(json) {
   const h = {newestMs: json.newestMs};
@@ -165,13 +175,118 @@ function draw(id, series, max, scaleLabel, span) {
     const x = i => w - (d.length - 1 - i) * w / Math.max(span - 1, 1), y = v => h - 1 - Math.min(v / max, 1) * (h - 2);
     for (const seg of toSegments(d)) {
       g.beginPath();
-      seg.forEach((p, k) => k ? g.lineTo(x(p.i), y(p.v)) : g.moveTo(x(p.i), y(p.v)));
+      (s.step ? stepPath(seg) : seg.map(p => [p.i, p.v])).forEach((p, k) => k ? g.lineTo(x(p[0]), y(p[1])) : g.moveTo(x(p[0]), y(p[1])));
       g.strokeStyle = s.color; g.lineWidth = span > 60 ? 1 : 1.5; g.setLineDash(s.dash || []); g.stroke(); g.setLineDash([]);
       if (s.fill) { g.lineTo(x(seg[seg.length - 1].i), h); g.lineTo(x(seg[0].i), h); g.closePath(); g.globalAlpha = .15; g.fillStyle = s.color; g.fill(); g.globalAlpha = 1; }
     }
   }
   if (scaleLabel) { g.fillStyle = css('--muted'); g.font = '11px system-ui,sans-serif'; g.fillText(scaleLabel, 4, 12); }
 }
+// The share of the card's power limit in use, capped at 100; null when either number is missing or the limit isn't above 0.
+function powerPercent(w, limit) {
+  if (typeof w !== 'number' || typeof limit !== 'number' || !isFinite(w) || !isFinite(limit) || limit <= 0) return null;
+  return Math.min(100, 100 * w / limit);
+}
+// The Activity graph shows when there are Plex or Valheim counts.
+function activityShown(names) { return names.indexOf('plexStreams') >= 0 || names.indexOf('valheimPlayers') >= 0; }
+// --- What happened: alert markers on the graphs and the summary line, from /events?days=2 (newest first, at most 1000).
+const EVENTS_MAX = 1000;
+const inRange = (e, fromMs, toMs) => !!e && typeof e.time === 'number' && e.time >= fromMs && e.time < toMs;
+// The events inside [fromMs, toMs), oldest first, as {t, sev, title}; sev is flag, warn or info. title is escaped for innerHTML.
+function markersFor(events, fromMs, toMs) {
+  return (events || []).filter(e => inRange(e, fromMs, toMs)).sort((a, b) => a.time - b.time || (a.id || 0) - (b.id || 0))
+    .map(e => ({t: e.time, sev: e.severity === 'flag' || e.severity === 'warn' ? e.severity : 'info', title: esc(bannerFor(e).title)}));
+}
+// Where a marker at time t sits on a graph w px wide that draws len points over span (the point holding t, clamped to the
+// first and last): the newest point is at x = w; a time between two points is between their x.
+function markerX(view, len, span, w, t) {
+  const idx = Math.max(0, Math.min(len - 1, (t - view.fromMs) / view.bucketMs));
+  return w - (len - 1 - idx) * w / Math.max(span - 1, 1);
+}
+// The warn and flag events in the range. atLeast: the server's 1,000 didn't reach back to the start, so there may be more.
+function alertCount(events, fromMs, toMs) {
+  const list = events || [];
+  let n = 0, oldest = Infinity;
+  for (const e of list) {
+    if (!e || typeof e.time !== 'number') continue;
+    if (e.time < oldest) oldest = e.time;
+    if (inRange(e, fromMs, toMs) && (e.severity === 'warn' || e.severity === 'flag')) n++;
+  }
+  return {n, atLeast: list.length >= EVENTS_MAX && oldest > fromMs};
+}
+// The highest value on a line and the start of the first point holding it: {v, ms}, or null with no values.
+function peakOf(a, view) {
+  if (!Array.isArray(a)) return null;
+  let best = null, at = -1;
+  for (let i = 0; i < a.length; i++) if (typeof a[i] === 'number' && !Number.isNaN(a[i]) && (best == null || a[i] > best)) { best = a[i]; at = i; }
+  return best == null ? null : {v: best, ms: view.fromMs + at * view.bucketMs};
+}
+// The line under the header: "Last 24 h: 2 alerts . restarted at 3:02 AM . CPU peak 93% at 2:14 AM . ...". lines: name -> values,
+// point i starting at view.fromMs + i * view.bucketMs. label null (a zoom): the view's own "2:00 AM to 3:00 AM".
+function summaryText(view, lines, events, label, timeZone) {
+  const dot = ' ' + String.fromCharCode(183) + ' ', at = ms => fmtTime(ms, timeZone), ln = lines || {};
+  const head = label || at(view.fromMs) + ' to ' + at(view.toMs);
+  const ac = alertCount(events, view.fromMs, view.toMs);
+  // events null: no /events answer yet (or every fetch failed): never a false all-clear
+  const parts = [events == null ? 'alerts unknown' : ac.atLeast ? 'alerts: at least ' + ac.n : ac.n === 0 ? 'No alerts' : plural(ac.n, 'alert')];
+  const starts = (events || []).filter(e => e && e.type === 'started' && inRange(e, view.fromMs, view.toMs)).sort((a, b) => a.time - b.time);
+  if (ac.atLeast) parts.push('restarts unknown');   // the 1,000 events don't reach back to the start: a restart may be missing
+  else if (starts.length === 1) parts.push('restarted at ' + at(starts[0].time));
+  else if (starts.length > 1) parts.push('restarted ' + starts.length + ' times');
+  const cpu = peakOf(ln.cpu, view); if (cpu) parts.push('CPU peak ' + Math.round(cpu.v) + '% at ' + at(cpu.ms));
+  const gpu = peakOf(ln.gpuTemp, view); if (gpu) parts.push('GPU ' + Math.round(gpu.v) + ' ' + String.fromCharCode(176) + 'C at ' + at(gpu.ms));
+  const plex = peakOf(ln.plexStreams, view); if (plex && plex.v >= 1) parts.push('Plex ' + plural(plex.v, 'stream') + ' at ' + at(plex.ms));
+  const val = peakOf(ln.valheimPlayers, view); if (val && val.v >= 1) parts.push('Valheim ' + plural(val.v, 'player') + ' at ' + at(val.ms));
+  return head + ': ' + parts.join(dot);
+}
+// Markers (oldest first, so left to right) whose x is within `gap` px of the group's first one are one group: the highest
+// severity, and every title (already escaped). xOf(m) gives a marker's x.
+function groupMarkers(markers, xOf, gap) {
+  const rank = {info: 0, warn: 1, flag: 2}, groups = [];
+  for (const m of markers) {
+    const x = xOf(m), last = groups[groups.length - 1];
+    if (last && x - last.x <= gap) { if (rank[m.sev] > rank[last.sev]) last.sev = m.sev; last.titles.push(m.title); }
+    else groups.push({x, sev: m.sev, titles: [m.title]});
+  }
+  return groups;
+}
+// The tooltip's html for a mouse at x: the titles of every group within radius px, one per line (the first 8, then a count);
+// null when there is none. Calling it again with the same groups and x (a redraw) gives the same text.
+function markerTipAt(groups, x, radius) {
+  const titles = [];
+  for (const gr of groups || []) if (Math.abs(gr.x - x) <= radius) for (const t of gr.titles) titles.push(t);
+  if (!titles.length) return null;
+  return titles.slice(0, 8).join('<br>') + (titles.length > 8 ? '<br>and ' + (titles.length - 8) + ' more' : '');
+}
+// Where the tooltip (tw x th px) goes for a mouse at (cx, cy) in a window iw x ih: below and right of the mouse, kept inside.
+function tipPosition(cx, cy, tw, th, iw, ih) {
+  let left = cx + 12, top = cy + 14;
+  if (left + tw > iw - 8) left = iw - tw - 8;
+  if (top + th > ih - 8) top = cy - th - 14;
+  return {left: Math.max(0, left), top: Math.max(0, Math.min(top, ih - th - 8))};
+}
+// The lines the Activity card follows: the ones the server sent, or (before any /history answer) the ones /stats says it watches.
+function activityNames(names, activity) {
+  if (names && names.length) return names;
+  const a = activity || {}, out = [];
+  if (a.Plex) out.push('plexStreams', 'plexTranscodes');
+  if (a.Valheim) out.push('valheimPlayers');
+  return out;
+}
+// The Activity card's key: a swatch and a name for each watched line, in the colours the graph draws them in.
+function activityKeyHtml(names) {
+  const items = [['plexStreams', '--rx', 'Plex streams'], ['plexTranscodes', '--tx', 'Plex transcodes'], ['valheimPlayers', '--gpu', 'Valheim players']];
+  return items.filter(i => names.indexOf(i[0]) >= 0).map(i => '<span class="key"><i style="background:var(' + i[1] + ')"></i>' + i[2] + '</span>').join('');
+}
+// The note under the GPU tile naming the extra lines on its graph: "dashed: C", and "dotted: power" where there is a power line.
+function gpuKeyText(names) {
+  const parts = [];
+  if (names.indexOf('gpuTemp') >= 0) parts.push('dashed: ' + String.fromCharCode(176) + 'C');
+  if (names.indexOf('gpuPower') >= 0) parts.push('dotted: power');
+  return parts.join(' ' + String.fromCharCode(183) + ' ');
+}
+// Whether to fetch /events now: when a range opened, or a new logged event arrived and the last fetch was 10 s ago or more.
+const eventsDue = (lastFetchMs, nowMs, opened, newLogged) => !!opened || (!!newLogged && (lastFetchMs == null || nowMs - lastFetchMs >= 10000));
 function since(sec) {               // 273600 -> "3 days, 4 hours"
   const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
   const unit = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
@@ -325,6 +440,7 @@ function renderAiCard(el, s) {
   el.innerHTML = rows.length ? '<div class="label">AI server</div>' + aiRowsHtml(rows, s.wsl) : '';
 }
 function render(s) {
+  lastActivity = s.activity || null;
   $('host').textContent = hostTitle(s);
   document.title = hostTitle(s);
   if (s.uptime != null) $('uptime').textContent = 'Up ' + since(s.uptime);
@@ -367,6 +483,7 @@ function render(s) {
   $('vramCard').hidden = !wk.vram;
   if (wk.vram) {
     const v = vramTile(s);
+    if (numOrNull(s.gpuPowerLimit) > 0) gpuLimit = s.gpuPowerLimit;
     if (s.gpuMemTotal > 0) vramMax = s.gpuMemTotal / 1073741824;
     vramSpill = v.spill;
     $('vramV').textContent = v.value; $('vramS').textContent = v.sub || '\u00a0'; $('vramCard').title = v.title;
@@ -675,6 +792,23 @@ function showEvents(s) {
   if (s.maintenance) showMaint(s.maintenance);
   // The first answer gives how many days the logs keep, so the list loads then, and again when a logged event arrives.
   if (!flaggedAsked || r.flagged) { flaggedAsked = true; loadFlagged(s.logRetentionDays); }
+  if (r.flagged) eventsNew = true;          // stays set until a fetch starts, so an event inside the 10 s wait is fetched later
+  const now = typeof s.ts === 'number' ? s.ts : Date.now();   // the clock for the throttle: the reading's, or this PC's
+  if (eventsDue(eventsFetchMs, now, eventsOpened, eventsNew) && !eventsBusy) loadEvents(now);
+}
+// The last two days of events: one list for the summary line and the markers. A failed fetch keeps the last list and retries
+// after 10 s.
+let events = null, eventsFetchMs = null, eventsOpened = true, eventsNew = false, eventsBusy = false;
+async function loadEvents(nowMs) {
+  eventsFetchMs = nowMs; eventsOpened = false; eventsNew = false; eventsBusy = true;
+  try {
+    const resp = await fetch('/events?days=2', {cache: 'no-store'});
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const j = await resp.json();
+    if (!j || !Array.isArray(j.events)) throw new Error('not an events answer');
+    events = j.events; drawGraphs();
+  } catch (e) { eventsNew = true; }
+  finally { eventsBusy = false; }
 }
 // The shared-memory line is amber only while spilling (spec section 3), the secondary colour otherwise.
 function sharedLineVar(spilling) { return spilling ? '--warn' : '--muted'; }
@@ -690,14 +824,17 @@ function scheduleDraw() {
   drawPending = true;
   requestAnimationFrame(() => { drawPending = false; drawGraphs(); });
 }
-const GRAPHS = ['cpuC', 'memC', 'gpuC', 'netC', 'vramC'];
+const GRAPHS = ['cpuC', 'memC', 'gpuC', 'netC', 'vramC', 'actC'];
 // What the graphs show: {lines (name -> values), len, span, view (1h, 6h, 24h) or null, endMs (live: the newest second)}.
 function shownLines() {
   const long = isLong(range), span = long ? Math.max(1, rangeData ? rangeData.count : 0) : range === 'live' ? 60 : 900;
   const lines = {};
   for (const n of LINES) lines[n] = long ? (rangeData && rangeData.series[n]) || [] : visibleSlice(hist[n], span);
   const len = long ? (rangeData ? rangeData.count : 0) : lines.cpu.length;
-  return {lines, len, span, view: long && rangeData ? rangeData.view : null, endMs: lastSecMs};
+  const view = long && rangeData ? rangeData.view : null;
+  // mview: the time each point covers, in every range (the readout's view is null in Live and 15m): for the markers and the summary.
+  const mview = view || (!long && len && lastSecMs ? {fromMs: lastSecMs - (len - 1) * 1000, toMs: lastSecMs + 1000, bucketMs: 1000} : null);
+  return {lines, len, span, view, mview, endMs: lastSecMs};
 }
 // The point under the mouse, the same moment on every graph: {i, ms} or null.
 function hoverPoint(sh) {
@@ -708,6 +845,9 @@ function hoverPoint(sh) {
   return {i, ms: sh.endMs - (sh.len - 1 - i) * 1000};
 }
 // On top of a graph (draw clears it first): the hover line at point hoverIndex, and the drag selection {x0, x1} in px.
+const markerXs = {};   // per graph: its marker groups as last drawn, {x (px), sev, titles (escaped)}, for the tooltip
+const MARKER_RADIUS = 5;   // px: markers this close are one, and the tooltip lists everything this close to the mouse
+let mouse = null;          // where the mouse is over a graph: {id, x (px in the graph), cx, cy (window)}; null elsewhere
 function drawOverlay(id, o) {
   const c = $(id), r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight, g = c.getContext('2d');
   g.setTransform(r, 0, 0, r, 0, 0);
@@ -717,9 +857,22 @@ function drawOverlay(id, o) {
     g.strokeStyle = css('--muted'); g.lineWidth = 1;
     for (const x of [a, b]) { g.beginPath(); g.moveTo(Math.round(x) + .5, 0); g.lineTo(Math.round(x) + .5, h); g.stroke(); }
   }
+  const placed = [];
+  if (o.markers && o.view && o.len && o.view.bucketMs > 0) {
+    // Markers within the hover radius of each other are one: the highest severity's colour.
+    const groups = groupMarkers(o.markers, m => Math.round(markerX(o.view, o.len, o.span, w, m.t)) + .5, MARKER_RADIUS);
+    for (const gr of groups) {
+      const col = o.colors[gr.sev], x = gr.x;
+      g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 1; g.globalAlpha = gr.sev === 'info' ? .5 : .85;
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+      g.beginPath(); g.moveTo(x - 4, 0); g.lineTo(x + 4, 0); g.lineTo(x, 6); g.closePath(); g.fill(); g.globalAlpha = 1;
+      placed.push(gr);
+    }
+  }
+  markerXs[id] = placed;
   if (o.hoverIndex != null && o.len) {
     const x = Math.round(w - (o.len - 1 - o.hoverIndex) * w / Math.max(o.span - 1, 1)) + .5;
-    g.strokeStyle = css('--muted'); g.lineWidth = 1; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+    g.strokeStyle = o.colors.info; g.lineWidth = 1; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
   }
 }
 // The line under the header row: the values at the hovered moment (empty when the mouse is elsewhere).
@@ -733,22 +886,69 @@ function showReadout(sh, hp) {
   const text = hp ? readoutText(shown, hp.i, hp.ms, undefined, sh.view) : '';
   $('readout').textContent = text; $('readout').title = text;
 }
+const RANGE_LABEL = {live: 'Live', '15m': 'Last 15 min', '1h': 'Last 1 h', '6h': 'Last 6 h', '24h': 'Last 24 h'};
+const nulls = n => { const a = []; for (let i = 0; i < n; i++) a.push(null); return a; };
+// The summary line for the range on screen, from the points the graphs draw (each line lined up by its end) and the events.
+// Only the four lines it names are lined up. Rebuilt only when its inputs change (the events, the range's data, a new reading,
+// the range or zoom), not on every hover frame; the markers share the same cache.
+const SUMMARY_LINES = ['cpu', 'gpuTemp', 'plexStreams', 'valheimPlayers'];
+let wh = {events: undefined, data: undefined, last: -1, range: '', zoom: undefined, len: -1, from: 0, to: 0, markers: [], text: ''};
+function whatHappened(sh) {
+  const mv = sh.mview;
+  if (wh.events !== events || wh.data !== rangeData || wh.last !== lastSecMs || wh.range !== range || wh.zoom !== zoom || wh.len !== sh.len ||
+      wh.from !== (mv ? mv.fromMs : 0) || wh.to !== (mv ? mv.toMs : 0)) {
+    wh = {events, data: rangeData, last: lastSecMs, range, zoom, len: sh.len, from: mv ? mv.fromMs : 0, to: mv ? mv.toMs : 0, markers: [], text: ''};
+    if (mv && sh.len) {
+      const lines = {};
+      for (const n of SUMMARY_LINES) { const a = sh.lines[n]; if (a.length) lines[n] = nulls(Math.max(0, sh.len - a.length)).concat(a.slice(-sh.len)); }
+      wh.text = summaryText(mv, lines, events, zoom ? null : RANGE_LABEL[range]);
+      wh.markers = markersFor(events, mv.fromMs, mv.toMs);
+    }
+  }
+  return wh;
+}
+function showSummary(text) {
+  const el = $('summary');
+  if (!text) { el.hidden = true; return; }
+  if (el.textContent !== text) el.textContent = text;
+  el.hidden = false;
+}
+// A key line: html (the page's own markup) set only when it changed; hidden when empty.
+function showKey(id, html) {
+  const el = $(id);
+  if (el.dataset.k !== html) { el.dataset.k = html; el.innerHTML = html; }
+  el.hidden = !html;
+}
 function drawGraphs() {
   const sh = shownLines(), span = sh.span, v = n => sh.lines[n];
   draw('cpuC', [{data: v('cpu'), color: css('--cpu'), fill: true}], 100, '', span);
   draw('memC', [{data: v('mem'), color: css('--mem'), fill: true}], 100, '', span);
-  draw('gpuC', [{data: v('gpu'), color: css('--gpu'), fill: true}], 100, '', span);
+  draw('gpuC', [{data: v('gpu'), color: css('--gpu'), fill: true}, {data: v('gpuTemp'), color: css('--warn'), dash: [4, 3]},
+    {data: v('gpuPower').map(w => powerPercent(w, gpuLimit)), color: css('--muted'), dash: [1, 3]}], 100, '', span);
   const netMax = niceMax(Math.max(0, ...v('rx').concat(v('tx')).filter(x => !missing(x))));
   draw('netC', [{data: v('rx'), color: css('--rx'), fill: true}, {data: v('tx'), color: css('--tx'), dash: [4, 3]}], netMax, bits(netMax), span);
   if (vramMax > 0) draw('vramC', [{data: v('vram'), color: css('--gpu'), fill: true}, {data: v('vramShared'), color: css(sharedLineVar(vramSpill)), dash: [4, 3]}], vramMax, '', span);
-  const hp = hoverPoint(sh);
+  const actNames = activityNames(serverLines, lastActivity), act = activityShown(actNames);   // shown while the server watches Plex or Valheim, even when every reading failed
+  $('actCard').hidden = !act;
+  showKey('gpuKey', gpuKeyText(serverLines));
+  if (act) {
+    showKey('actS', activityKeyHtml(actNames));
+    const peak = Math.max(0, ...v('plexStreams').concat(v('plexTranscodes'), v('valheimPlayers')).filter(x => !missing(x))), amax = Math.max(4, peak);
+    draw('actC', [{data: v('plexStreams'), color: css('--rx'), step: true}, {data: v('plexTranscodes'), color: css('--tx'), step: true},
+      {data: v('valheimPlayers'), color: css('--gpu'), step: true}], amax, String(amax), span);
+  }
+  const hp = hoverPoint(sh), what = whatHappened(sh), markers = what.markers;
+  const colors = {flag: css('--bad'), warn: css('--warn'), info: css('--muted')};   // looked up once for all the graphs
+  showSummary(what.text);
   for (const id of GRAPHS) {
     if (id === 'vramC' && !(vramMax > 0)) continue;
+    if (id === 'actC' && !act) continue;
     const w = $(id).clientWidth;
-    drawOverlay(id, {hoverIndex: hp ? hp.i : null, len: sh.len, span: span, view: sh.view,
+    drawOverlay(id, {hoverIndex: hp ? hp.i : null, len: sh.len, span: span, view: sh.mview, markers: markers, colors: colors,
       selection: drag ? {x0: drag.x0 / drag.w * w, x1: drag.x1 / drag.w * w} : null});
   }
   showReadout(sh, hp);
+  showMarkerTip();   // the markers may have moved under a still mouse: the tip follows them, or goes
 }
 // --- The range buttons: Live, 15m, 1h, 6h and 24h.
 function showRange() {
@@ -771,6 +971,7 @@ async function loadRange(nowMs) {
     const j = await resp.json();
     if (!j || j.version !== 2 || !j.lines || typeof j.lines !== 'object') throw new Error('not a version 2 answer');
     if (asked !== rangeAsked) return;
+    serverLines = serverLinesOf(j);
     const series = {};
     for (const n of Object.keys(j.lines || {})) if (Array.isArray(j.lines[n])) series[n] = j.lines[n].slice();
     const count = Math.max(0, ...Object.keys(series).map(n => series[n].length));
@@ -784,21 +985,34 @@ const stale = d => d ? Object.assign({}, d, {stale: true}) : null;   // drawn un
 function chooseRange(r) {
   const keep = r === range ? (zoom ? preZoom : rangeData) : null;   // Back and the same button keep their graphs drawn; another range starts empty
   range = r; zoom = null; preZoom = null; rangeData = stale(keep); rangeFails = 0; rangeAsked++; rangeBusy = false; rangeFetchMs = null;
-  saveRange(store(), range); showRange(); drawGraphs();
+  mouse = null; $('markTip').hidden = true; eventsOpened = true; saveRange(store(), range); showRange(); drawGraphs();   // the next reading fetches the events
   if (rangeFetchDue(rangeState(), lastTs)) loadRange(lastTs || -1);
 }
 // A drag on a graph (1h, 6h, 24h) asks for just that window.
 function startZoom(z) {
   if (!zoom) preZoom = rangeData;
   zoom = z; rangeData = stale(rangeData); rangeFails = 0; rangeAsked++; rangeBusy = false; rangeFetchMs = null;
-  showRange(); drawGraphs(); loadRange(lastTs || -1);
+  mouse = null; $('markTip').hidden = true; showRange(); drawGraphs(); loadRange(lastTs || -1);
 }
 $('zoomBack').onclick = () => chooseRange(range);
+// The one tooltip for the markers: the titles of the markers within 5 px of the mouse (they are escaped when markersFor builds
+// them). Called on a mouse move and after every redraw, so it stays while the mouse is still and its markers are redrawn.
+function showMarkerTip() {
+  const tip = $('markTip'), html = mouse && !drag ? markerTipAt(markerXs[mouse.id], mouse.x, MARKER_RADIUS) : null;
+  if (!html) { tip.hidden = true; return; }
+  if (tip.dataset.h !== html) { tip.dataset.h = html; tip.innerHTML = html; }
+  tip.hidden = false;
+  const pos = tipPosition(mouse.cx, mouse.cy, tip.offsetWidth, tip.offsetHeight, innerWidth, innerHeight);
+  tip.style.left = pos.left + 'px'; tip.style.top = pos.top + 'px';
+}
 // The mouse: hover on every graph, and the drag.
 for (const id of GRAPHS) {
   const c = $(id);
-  c.addEventListener('mousemove', e => { const b = c.getBoundingClientRect(); hover = b.width > 0 ? Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) : null; scheduleDraw(); });
-  c.addEventListener('mouseleave', () => { hover = null; scheduleDraw(); });
+  c.addEventListener('mousemove', e => {
+    const b = c.getBoundingClientRect(); hover = b.width > 0 ? Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) : null;
+    mouse = {id, x: e.clientX - b.left, cx: e.clientX, cy: e.clientY}; showMarkerTip(); scheduleDraw();
+  });
+  c.addEventListener('mouseleave', () => { hover = null; mouse = null; $('markTip').hidden = true; scheduleDraw(); });
   c.addEventListener('mousedown', e => {
     if (e.button !== 0 || !isLong(range) || !rangeData || rangeData.stale || !rangeData.view || !(rangeData.view.toMs > rangeData.view.fromMs)) return;
     const b = c.getBoundingClientRect(), x = Math.max(0, Math.min(b.width, e.clientX - b.left));
@@ -825,7 +1039,8 @@ if (rangeFetchDue(rangeState(), 0)) loadRange(-1);       // a remembered 1h, 6h 
 let lastSecMs = 0, wasDown = false;
 async function loadHistory() {
   try {
-    const h = fillFromHistory(await (await fetch('/history', {cache: 'no-store'})).json());
+    const j = await (await fetch('/history', {cache: 'no-store'})).json(), h = fillFromHistory(j);
+    serverLines = serverLinesOf(j);
     for (const n of LINES) hist[n] = h[n];
     lastSecMs = h.newestMs || 0;
   } catch (e) {}
@@ -863,7 +1078,7 @@ async function tick() {
 loadHistory().then(tick);
 // For tests under Node: the page's pure functions (tests/js). Browsers have no 'module', so this does nothing there.
 if (typeof module !== 'undefined') {
-  module.exports = { bits, niceMax, zoomWindow, pointAt, readoutText, since, size, speed, rangeFromStorage, saveRange, historyUrl, mergeLive, needsRangeRefetch, rangeFetchDue, rangeTick, liveValues, visibleSlice, toSegments, fillFromHistory, shouldRefetchHistory, needsHistory,
+  module.exports = { groupMarkers, markerTipAt, tipPosition, activityNames, activityKeyHtml, gpuKeyText, markerX, markersFor, alertCount, summaryText, eventsDue, stepPath, serverLinesOf, powerPercent, activityShown, bits, niceMax, zoomWindow, pointAt, readoutText, since, size, speed, rangeFromStorage, saveRange, historyUrl, mergeLive, needsRangeRefetch, rangeFetchDue, rangeTick, liveValues, visibleSlice, toSegments, fillFromHistory, shouldRefetchHistory, needsHistory,
     statsUrl, nextSince, shouldBanner, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, fmtTime, bannerLines, bannerTicker,
     flaggedDays, flaggedHtml, flaggedError, soundFromStorage, saveSound, showVersion };
 }
