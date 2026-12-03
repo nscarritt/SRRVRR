@@ -66,7 +66,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         if ($elevated -and -not $env:GITHUB_ACTIONS) { throw 'Run the smoke tests without administrator: an elevated test copy would change the live SRRVRR''s firewall rule.' }
     }
     It 'T48-55 a module the sampler can''t load stops SRRVRR with a crash code, and the log says which' {
-        $port = Get-FreePort
+        $port = Get-FreeTestPort
         $folder = New-Build 'HEAD' $port
         # Main loads Counters too, so break only the copy the sampler loads: an unreadable file would stop both.
         [IO.File]::WriteAllText((Join-Path $folder 'modules\Counters.psm1'), "function Invoke-FastTick { }`r`nthrow 'broken module'")
@@ -82,7 +82,7 @@ Describe 'Test builds' -Tag 'Smoke' {
     }
     It 'T48-25 a settings error exits 2 with one plain line, a log line and the stopped line' {
         foreach ($bad in "@{ ValheimPort = 0 }", "@{ FirewallScope = 'Open' }", "@{ ValheimPort = ", "@{ LogRetentionDays = 3 }") {
-            $port = Get-FreePort
+            $port = Get-FreeTestPort
             $folder = New-Build 'HEAD' $port
             [IO.File]::WriteAllText((Join-Path $folder 'SRRVRR.config.psd1'), $bad)
             $out = Join-Path $folder 'console.txt'
@@ -97,26 +97,67 @@ Describe 'Test builds' -Tag 'Smoke' {
         }
     }
     It 'T48-56 a crash exits 1, with the exception''s type, message, line and stack in the log' {
-        $port = Get-FreePort
+        $port = Get-FreeTestPort
         $folder = New-Build 'HEAD' $port
-        # Take every address SRRVRR could listen on (elevated, it tries http://+ first and falls back to localhost).
-        $taken = New-Object Net.HttpListener; $taken.Prefixes.Add("http://localhost:$port/")
-        if ($elevated) { $taken.Prefixes.Add("http://+:$port/") }
-        $taken.Start()
+        # A module only the main script loads, broken: the error stops startup before anything is served. (A taken
+        # port used to be the crash here; it is a refusal now, T107-05.)
+        [IO.File]::WriteAllText((Join-Path $folder 'modules\Maintenance.psm1'), "throw 'broken main module'")
+        $p = Start-Process $Exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$folder\SRRVRR.ps1`"" -WindowStyle Hidden -PassThru
+        $null = $p.Handle
         try {
-            $p = Start-Process $Exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$folder\SRRVRR.ps1`"" -WindowStyle Hidden -PassThru
-            $null = $p.Handle
             $p.WaitForExit(90000) | Should -BeTrue
             $p.ExitCode | Should -Be 1
             $lines = @(Get-ChildItem (Join-Path $folder 'logs') -Filter 'srrvrr-*.log' | Get-Content)
             ($lines -join "`n") | Should -Match 'ERROR srrvrr: System\.[\w.]+Exception: .+ \| at SRRVRR\.ps1:\d+ \| stack: '
             $lines[-1] | Should -Match 'stopped: crash: System\.[\w.]+ \(exit 1\)$'
+        } finally { Stop-Build $p }
+    }
+    It 'T107-04 a test copy whose Port is outside 8190-8199 exits 2 with one plain line and opens nothing' {
+        foreach ($bad in 8091, 8099, 8189, 8200) {
+            $port = Get-FreeTestPort
+            $folder = New-Build 'HEAD' $port
+            [IO.File]::WriteAllText((Join-Path $folder 'SRRVRR.config.psd1'), "@{ Port = $bad }")
+            $out = Join-Path $folder 'console.txt'
+            $p = Start-Process $Exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$folder\SRRVRR.ps1`"" -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError (Join-Path $folder 'err.txt')
+            $null = $p.Handle
+            $p.WaitForExit(60000) | Should -BeTrue
+            $p.ExitCode | Should -Be 2 -Because "$bad"
+            @(Get-Content $out | Where-Object { $_ -match '^SRRVRR stopped:.*8190 to 8199.*\b' + $bad + '\b' }).Count | Should -Be 1 -Because "$bad"
+            @(Get-ChildItem (Join-Path $folder 'logs') -Filter 'srrvrr-*.log' | Get-Content)[-1] | Should -Match 'stopped: settings error \(exit 2\)$'
+        }
+    }
+    It 'T107-05 a taken port exits 3 with "port N is already in use by another program", for any program holding it' {
+        $port = Get-FreeTestPort
+        $folder = New-Build 'HEAD' $port
+        $taken = New-Object Net.HttpListener; $taken.Prefixes.Add("http://localhost:$port/")
+        $taken.Start()
+        try {
+            $out = Join-Path $folder 'console.txt'
+            $p = Start-Process $Exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$folder\SRRVRR.ps1`"" -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError (Join-Path $folder 'err.txt')
+            $null = $p.Handle
+            $p.WaitForExit(90000) | Should -BeTrue
+            $p.ExitCode | Should -Be 3
+            @(Get-Content $out | Where-Object { $_ -match "^SRRVRR stopped: port $port is already in use by another program" }).Count | Should -Be 1
+            @(Get-ChildItem (Join-Path $folder 'logs') -Filter 'srrvrr-*.log' | Get-Content)[-1] | Should -Match "stopped: refused: port $port is already in use by another program \(exit 3\)`$"
         } finally { $taken.Stop(); $taken.Close() }
+    }
+    It 'T107-06 a second copy on a running copy''s port exits 3, and the first keeps serving' {
+        $port = Get-FreeTestPort
+        $a = New-Build 'HEAD' $port; $b = New-Build 'HEAD' $port
+        $pa = Start-Build $a $port
+        try {
+            $pb = Start-Process $Exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$b\SRRVRR.ps1`"" -WindowStyle Hidden -PassThru
+            $null = $pb.Handle
+            $pb.WaitForExit(90000) | Should -BeTrue
+            $pb.ExitCode | Should -Be 3
+            (Invoke-TestRequest -Url "http://localhost:$port/stats").Status | Should -Be 200
+            @(Get-ChildItem (Join-Path $b 'logs') -Filter 'srrvrr-*.log' | Get-Content)[-1] | Should -Match "stopped: refused: port $port is already in use by another program \(exit 3\)`$"
+        } finally { Stop-Build $pa }
     }
     It 'T48-17 a second copy pointed at a running copy''s data folder exits 3, and the first keeps running' {
         $data = Join-Path (New-TestDataPath) 'shared-data'
         New-Item -ItemType Directory $data | Out-Null
-        $portA = Get-FreePort; $portB = Get-FreePort
+        $portA = Get-FreeTestPort; $portB = Get-FreeTestPort
         $a = Join-Path (New-TestDataPath) 'a'; $b = Join-Path (New-TestDataPath) 'b'
         foreach ($x in @(@($a, $portA), @($b, $portB))) {
             $r = Invoke-InChildPowerShell -File (Join-Path $Root 'tools\New-TestBuild.ps1') -Arguments @('-Ref', 'HEAD', '-Destination', $x[0], '-Port', "$($x[1])", '-DataPath', $data)
@@ -134,7 +175,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         } finally { Stop-Build $pa }
     }
     It 'T48-52 Stop SRRVRR.bat stops the copy cleanly: marker, exit 0 within 10 s, "stopped: requested"' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         $p = Start-Build $folder $port
         $null = $p.Handle
         $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -147,7 +188,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         @(Get-ChildItem (Join-Path $folder 'logs') -Filter 'srrvrr-*.log' | Get-Content)[-1] | Should -Match 'INFO srrvrr: stopped: requested \(exit 0\)$'
     }
     It 'T50-53 a start and a -Stop log "started" and "stopped" (requested) as events, and the crash log ends "stopped: requested (exit 0)"' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         $p = Start-Build $folder $port
         $null = $p.Handle
         Start-Sleep -Seconds 2   # the drain runs once a second
@@ -162,7 +203,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         @(Get-ChildItem (Join-Path $folder 'logs') -Filter 'srrvrr-*.log' | Get-Content)[-1] | Should -Match 'INFO srrvrr: stopped: requested \(exit 0\)$'
     }
     It 'T50-52 Maintenance turned on stays on across a restart, with the same untilMs' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         $p = Start-Build $folder $port
         try {
             $headers = @{ Origin = "http://localhost:$port"; 'X-SRRVRR' = '1' }
@@ -179,7 +220,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         } finally { Stop-Build $p }
     }
     It 'T48-53 one copy''s -Stop never stops another copy' {
-        $pa = Get-FreePort; $pb = Get-FreePort
+        $pa = Get-FreeTestPort; $pb = Get-FreeTestPort
         $a = New-Build 'HEAD' $pa; $b = New-Build 'HEAD' $pb
         $procA = Start-Build $a $pa; $procB = Start-Build $b $pb
         try {
@@ -191,7 +232,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         } finally { Stop-Build $procA; Stop-Build $procB }
     }
     It 'T48-54 a stop sent during the startup takes effect at the next step' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         Import-Module (Join-Path $Root 'modules\Control.psm1') -Force
         $p = Start-Process $Exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$folder\SRRVRR.ps1`"" -WindowStyle Hidden -PassThru
         $null = $p.Handle
@@ -205,7 +246,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         ($lines -join "`n") | Should -Not -Match 'serving at'
     }
     It 'T48-57 Ctrl+C is a clean stop: exit 0 and "stopped: Ctrl+C"' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         $p = Start-Build $folder $port
         $null = $p.Handle
         $sender = Join-Path (New-TestDataPath) 'send-ctrlc.ps1'
@@ -217,7 +258,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         @(Get-ChildItem (Join-Path $folder 'logs') -Filter 'srrvrr-*.log' | Get-Content)[-1] | Should -Match 'stopped: Ctrl\+C \(exit 0\)$'
     }
     It 'T48-58 a forced kill leaves a crash-looking exit code, no "stopped:" line and no marker' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         $p = Start-Build $folder $port
         $null = $p.Handle
         Stop-Process -Id $p.Id -Force
@@ -227,7 +268,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         Test-Path (Join-Path $folder 'state\stop-requested') | Should -BeFalse
     }
     It 'T48-36 a stop event name someone else took first refuses the start (exit 3)' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         Import-Module (Join-Path $Root 'modules\Control.psm1') -Force
         $open = New-Object System.Security.AccessControl.EventWaitHandleSecurity
         $open.AddAccessRule((New-Object System.Security.AccessControl.EventWaitHandleAccessRule((New-Object Security.Principal.SecurityIdentifier 'S-1-1-0'), 'FullControl', 'Allow')))
@@ -242,7 +283,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         } finally { $squat.Dispose() }
     }
     It 'T49-23 the history survives a clean restart, with a gap for the time it was stopped' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         $p = Start-Build $folder $port
         Start-Sleep -Seconds 20
         $null = Invoke-InChildPowerShell -File (Join-Path $folder 'SRRVRR.ps1') -Arguments @('-Stop')
@@ -258,7 +299,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         } finally { Stop-Build $p }
     }
     It 'T49-24 a damaged history.json is renamed .bad, logged once, and the copy serves' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         New-Item -ItemType Directory -Force (Join-Path $folder 'state') | Out-Null
         [IO.File]::WriteAllText((Join-Path $folder 'state\history.json'), '{"version":1,"newe')
         $p = Start-Build $folder $port
@@ -269,7 +310,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         } finally { Stop-Build $p }
     }
     It 'T48-21 the log holds the settings source, every startup step in order and the serving line' {
-        $port = Get-FreePort
+        $port = Get-FreeTestPort
         $folder = New-Build 'HEAD' $port
         $p = Start-Build $folder $port
         try {
@@ -281,7 +322,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         } finally { Stop-Build $p }
     }
     It 'T47-18 v0.6.0 and HEAD side by side: the same /stats shape apart from tickMs and #50''s event fields, and the same headers' {
-        $oldPort = Get-FreePort; $newPort = Get-FreePort
+        $oldPort = Get-FreeTestPort; $newPort = Get-FreeTestPort
         $old = Start-Build (New-Build 'v0.6.0' $oldPort) $oldPort
         try {
             $new = Start-Build (New-Build 'HEAD' $newPort) $newPort
@@ -306,7 +347,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         $canary = Join-Path $decoy 'loaded.txt'
         New-Item -ItemType Directory -Force (Join-Path $decoy 'Counters') | Out-Null
         [IO.File]::WriteAllText((Join-Path $decoy 'Counters\Counters.psm1'), "Set-Content -LiteralPath '$canary' 'loaded'`r`nfunction Invoke-FastTick { }")
-        $port = Get-FreePort
+        $port = Get-FreeTestPort
         $p = Start-Build (New-Build 'HEAD' $port) $port -Environment @{ PSModulePath = "$decoy;$env:PSModulePath" }
         try {
             (Invoke-TestRequest -Url "http://localhost:$port/stats").Status | Should -Be 200
@@ -314,7 +355,7 @@ Describe 'Test builds' -Tag 'Smoke' {
         } finally { Stop-Build $p }
     }
     It 'T47-40 a build whose files carry the downloaded mark still loads every module' {
-        $port = Get-FreePort
+        $port = Get-FreeTestPort
         $folder = New-Build 'HEAD' $port
         Get-ChildItem $folder -Recurse -File | ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3" }
         $p = Start-Build $folder $port
@@ -366,7 +407,7 @@ Describe 'T90-07 to T90-09 roles on a test build' -Tag 'Smoke' {
         function Get-LogText([string]$Folder) { (Get-ChildItem (Join-Path $Folder 'logs') -Filter 'srrvrr-*.log' | Get-Content) -join "`n" }
     }
     It 'T90-07 a Workstation runs no Processes readers and no tracer: no services, no activity, no Valheim, Plex or tracker lines' {
-        $port = Get-FreePort
+        $port = Get-FreeTestPort
         $folder = New-RoleBuild $port "Role = 'Workstation'; Processes = @{ Valheim = `$true; Plex = `$true }"
         $p = Start-LoggedBuild $folder $port
         try {
@@ -397,7 +438,7 @@ Describe 'T90-07 to T90-09 roles on a test build' -Tag 'Smoke' {
         $varies = '^(diskIO\.|(cpu|mem)Temps?$|gpuTemp$)'
         # Sub-keys of these are compared whenever this machine produces any (an empty memSticks, say, has none).
         $subtrees = @('activity.', 'services[].', 'memSticks[].')
-        $port = Get-FreePort
+        $port = Get-FreeTestPort
         $p = Start-Build (New-RoleBuild $port) $port
         try {
             $doc = Get-SettledStats $port
@@ -421,7 +462,7 @@ Describe 'T90-07 to T90-09 roles on a test build' -Tag 'Smoke' {
         } finally { Stop-Build $p }
     }
     It 'T90-09 a Workstation named TEST-PC: hostName TEST-PC, role workstation, /history lines exactly the line set for a Workstation build (T100-01)' {
-        $port = Get-FreePort
+        $port = Get-FreeTestPort
         $folder = New-RoleBuild $port "Role = 'Workstation'; DisplayName = 'TEST-PC'"
         $p = Start-Build $folder $port
         try {
@@ -446,7 +487,7 @@ Describe 'T91 a Workstation test build' -Tag 'Smoke' {
         function Get-Stats([int]$Port) { (Invoke-TestRequest -Url "http://localhost:$Port/stats").Body | ConvertFrom-Json }
     }
     It 'T91-16 /stats has gpuMemTotal, gpuShared and gpuSpill; with nvidia-smi the detail fields and their log line; with a GPU the Video memory line' {
-        $port = Get-FreePort
+        $port = Get-FreeTestPort
         $folder = New-Build 'HEAD' $port
         [IO.File]::WriteAllText((Join-Path $folder 'SRRVRR.config.psd1'), "@{`r`n    Port = $port`r`n    Role = 'Workstation'`r`n}`r`n")
         $p = Start-Build $folder $port
@@ -490,9 +531,9 @@ Describe 'T92-12 memory detail and top programs on test builds' -Tag 'Smoke' {
         $script:CapLine = 'WSL VM: memory cap [\d.]+ GB \((from \.wslconfig|default: half of RAM)\)'
     }
     It 'T92-12 a Workstation build serves memCommit, memCommitLimit, memPageIn, wsl and top and logs the WSL VM cap; a Server build has none of them' {
-        $wsPort = Get-FreePort; $ws = New-Build 'HEAD' $wsPort
+        $wsPort = Get-FreeTestPort; $ws = New-Build 'HEAD' $wsPort
         [IO.File]::WriteAllText((Join-Path $ws 'SRRVRR.config.psd1'), "# Test copy settings (T92-12).`r`n@{`r`n    Port = $wsPort`r`n    Role = 'Workstation'`r`n}`r`n")
-        $svPort = Get-FreePort; $sv = New-Build 'HEAD' $svPort
+        $svPort = Get-FreeTestPort; $sv = New-Build 'HEAD' $svPort
         $pWs = $null; $pSv = $null
         try {
             $pWs = Start-Build $ws $wsPort
@@ -552,7 +593,7 @@ Describe 'T93 the AI server on test builds' -Tag 'Smoke' {
         $fake = Start-FakeComfyUi -Mode answer
         $p = $null
         try {
-            $port = Get-FreePort
+            $port = Get-FreeTestPort
             $folder = New-Build 'HEAD' $port
             Write-BuildConfig $folder @("Port = $port", "ComfyUi = @(@{ Name = 'Main'; Port = $($fake.Port) })")
             $p = Start-Build $folder $port
@@ -567,8 +608,8 @@ Describe 'T93 the AI server on test builds' -Tag 'Smoke' {
     Context 'a Workstation test build with Main on the fake and Second on a closed port' {
         BeforeAll {
             $script:Fake = Start-FakeComfyUi -Mode answer -Queue 0
-            $script:ClosedPort = Get-FreePort
-            $script:WsPort = Get-FreePort
+            $script:ClosedPort = Get-FreeTestPort
+            $script:WsPort = Get-FreeTestPort
             $script:WsData = Join-Path (New-TestDataPath) 'data'
             New-Item -ItemType Directory $WsData | Out-Null
             $script:WsFolder = Join-Path (New-TestDataPath) 'copy'
@@ -625,7 +666,7 @@ Describe 'T93 the AI server on test builds' -Tag 'Smoke' {
     Context 'a Workstation test build whose AI server stops answering during a job' {
         BeforeAll {
             $script:JobFake = Start-FakeComfyUi -Mode answer -Queue 1
-            $script:JobPort = Get-FreePort
+            $script:JobPort = Get-FreeTestPort
             $script:JobData = Join-Path (New-TestDataPath) 'data'
             New-Item -ItemType Directory $JobData | Out-Null
             $script:JobFolder = Join-Path (New-TestDataPath) 'copy'
@@ -689,7 +730,7 @@ Describe 'T100-23 to T100-26 the 24-hour history on test builds' -Tag 'Smoke' {
     }
 
     It 'T100-23 an hour file with a header and rows within 20 s of serving; after a restart, range=1h holds the earlier samples, a gap and new ones; loading goes true then false; /stats p95 under 30 ms while a 24-hour folder loads' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         $dayDir = Join-Path $folder 'state\history24'
         $p = Start-Build $folder $port
         $served = [Diagnostics.Stopwatch]::StartNew()
@@ -831,7 +872,7 @@ Describe 'T100-23 to T100-26 the 24-hour history on test builds' -Tag 'Smoke' {
     }
 
     It 'T100-23 a state\history24 that is a file, not a folder: the copy serves, the log has history errors once, and history-save-failed is an event' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         New-Item -ItemType Directory -Force -Path (Join-Path $folder 'state') | Out-Null
         [IO.File]::WriteAllText((Join-Path $folder 'state\history24'), 'in the way')
         $p = Start-Build $folder $port
@@ -854,7 +895,7 @@ Describe 'T100-23 to T100-26 the 24-hour history on test builds' -Tag 'Smoke' {
     It 'T100-24 /history with no query from a Server and a Workstation build: every v0.10.0 line, plus exactly the build''s new lines' {
         foreach ($role in 'Server', 'Workstation') {
             $ws = $role -eq 'Workstation'
-            $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+            $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
             if ($ws) { [IO.File]::WriteAllText((Join-Path $folder 'SRRVRR.config.psd1'), "@{`r`n    Port = $port`r`n    Role = 'Workstation'`r`n}`r`n") }
             $p = Start-Build $folder $port
             try {
@@ -875,7 +916,7 @@ Describe 'T100-23 to T100-26 the 24-hour history on test builds' -Tag 'Smoke' {
     }
 
     It 'T100-26 a build that runs 30 s and is stopped has its last finished sample in the file, and the log says stopped: requested' {
-        $port = Get-FreePort; $folder = New-Build 'HEAD' $port
+        $port = Get-FreeTestPort; $folder = New-Build 'HEAD' $port
         $p = Start-Build $folder $port
         try {
             Start-Sleep -Seconds 30

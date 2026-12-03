@@ -12,6 +12,22 @@ public class SrrRefusalException : System.Exception { public SrrRefusalException
 
 function New-SettingsError([string]$Message) { New-Object SrrSettingsException $Message }
 
+# Test copies (the folder has TESTBUILD.txt, see Get-SrrCopyKind) keep to ports 8190 to 8199, so one started by hand
+# never takes a production port (8090 to 8099) or knocks over the copy that runs there (#107).
+function Test-SrrCopyPort {
+    param([Parameter(Mandatory)][string]$Kind, [Parameter(Mandatory)][int]$Port)
+    if ($Kind -eq 'test' -and ($Port -lt 8190 -or $Port -gt 8199)) {
+        throw (New-SettingsError "This is a test copy, so its Port must be from 8190 to 8199 (it is $Port). 8090 to 8099 are for the production copy.")
+    }
+}
+
+# A port something already listens on (Listening: every port with a listener, on any address) is a refusal to start
+# (exit 3): the copy stops with this message instead of failing later or picking another port.
+function Assert-SrrPortFree {
+    param([Parameter(Mandatory)][int]$Port, [AllowEmptyCollection()][int[]]$Listening = @())
+    if ($Listening -contains $Port) { throw (New-Object SrrRefusalException "port $Port is already in use by another program") }
+}
+
 # Defaults, replaced by anything set in SRRVRR.config.psd1.
 function Get-SrrDefaultSettings {
     @{
@@ -243,4 +259,4 @@ function Import-SrrSettings {
 }
 
 Export-ModuleMember -Function Get-SrrDefaultSettings, Get-SrrRetiredSettings, Test-PrivateAddress, Test-SingleAddress,
-    Test-SrrSettings, Import-SrrSettings, Get-SrrExitCode, Get-SrrStopReason, Format-StopLine
+    Test-SrrSettings, Import-SrrSettings, Get-SrrExitCode, Get-SrrStopReason, Format-StopLine, Test-SrrCopyPort, Assert-SrrPortFree

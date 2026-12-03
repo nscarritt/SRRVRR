@@ -174,7 +174,7 @@ replace `SRRVRR.ps1`, `Start SRRVRR.bat`, `Stop SRRVRR.bat`, `SRRVRR.config.exam
 
 | Setting | Default | Values |
 |---------|---------|--------|
-| `Port` | `8099` | Port the dashboard is served on. The monitor always listens on this machine's own addresses (its name, its network IP and `localhost`). |
+| `Port` | `8099` | Port the dashboard is served on. The monitor always listens on this machine's own addresses (its name, its network IP and `localhost`). Ports 8090 to 8099 are for production copies; a test copy built by `tools\New-TestBuild.ps1` must use 8190 to 8199 (default 8199, the shadow of 8099) and stops with a settings error on any other port. A port something already listens on is refused at start (see below). |
 | `FirewallScope` | `'LocalSubnet'` | The firewall rule is always set up, since other PCs can't reach the page without it. This chooses who it lets in: `'LocalSubnet'` = devices on the same local network. `'Allowlist'` = only `FirewallAddresses`. `'Blocklist'` = the local network, except `FirewallAddresses`. |
 | `FirewallAddresses` | `@()` | Addresses for `Allowlist`/`Blocklist`: single IPs, ranges or subnets, e.g. `@('192.168.1.20', '192.168.1.100-192.168.1.120', '10.0.0.0/24')`. Private addresses only: `192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`, `169.254.x.x`, `127.x.x.x`, IPv6 `fe80::/10` and `fc00::/7`; anything else stops the monitor with a message (but see `AllowPublicAddresses`). |
 | `AllowPublicAddresses` | `$false` | **Security risk, at your own risk.** `$true` lets an `Allowlist` also contain specific public (internet) IPs, single addresses only. Read [Security warning: public IP addresses](#security-warning-public-ip-addresses) first. |
@@ -240,6 +240,10 @@ It creates those two, never `DataPath` itself.
   drive, or is already used by another copy of SRRVRR. That includes a folder on a drive you share as
   a whole (a share of `E:\` covers everything on E:), and a drive root with a shared folder below it.
   Windows' own hidden drive shares (`C$` and the like) don't count. Pick a folder no share covers.
+- **It refuses to start** (exit code 3) if its `Port` is already in use by another program (including another
+  copy of SRRVRR): it stops at once with "port 8199 is already in use by another program" and never takes a
+  different port. A test copy (a folder with `TESTBUILD.txt`) also stops, with a settings error (exit code 2), if
+  its `Port` isn't from 8190 to 8199, so one started by hand can't take a production port (8090 to 8099).
 - **When run as administrator**, it makes sure only SYSTEM and Administrators can change `state` and
   `logs`; everyone who could read them before still can.
 
@@ -427,7 +431,7 @@ that knows a new SRRVRR version's files before you install that version, or the 
 |---|---|---|
 | `0` | A clean stop (requested, or Ctrl+C) | No |
 | `2` | A settings error (the log says which) | No: it would fail again the same way |
-| `3` | Refused to start: the data folder is shared or on a network drive, its permissions can't be set, or another copy is using it | No |
+| `3` | Refused to start: the data folder is shared or on a network drive, its permissions can't be set, another copy is using it, or the port is already in use by another program | No |
 | Anything else | A crash | Yes, up to 3 times in 10 minutes; then stop trying and log it |
 
 **Stopping it.** Run `SRRVRR.ps1 -Stop` (what `Stop SRRVRR.bat` does) from SRRVRR's own folder. It stops
@@ -642,7 +646,7 @@ Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Forc
 ```
 
 To try a branch without touching a running SRRVRR, build a test copy in its own folder and start it there
-(it listens on port 8091): `.\tools\New-TestBuild.ps1 -Ref <branch> -Destination <folder>`. A test copy
+(it listens on port 8199, and a test copy may use only ports 8190 to 8199): `.\tools\New-TestBuild.ps1 -Ref <branch> -Destination <folder>`. A test copy
 writes its own `VERSION`, `test-<ref>+<first 7 of the commit>`, so its page shows that in amber. Then
 `.\tools\Measure-SRRVRR.ps1 -Folder <folder>` measures its CPU, memory and response times against the
 budgets in `tools\budgets.psd1`. None of `tests\`, `tools\` or `docs\` is part of a release.

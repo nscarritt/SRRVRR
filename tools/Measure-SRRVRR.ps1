@@ -2,7 +2,7 @@
 # Prints a markdown table (for the PR description) with the budget and the v0.6.0 baseline beside each number.
 # Exit code: 0 within budget (always 0 with -Informational), 1 over budget.
 param(
-    [string]$BaseUrl = 'http://localhost:8091',
+    [string]$BaseUrl = 'http://localhost:8199',
     [Parameter(Mandatory)][string]$Folder,
     [int]$Seconds = 60,
     [string]$Budgets,

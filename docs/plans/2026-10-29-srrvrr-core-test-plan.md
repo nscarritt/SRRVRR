@@ -304,7 +304,7 @@ letters in fixtures are arbitrary.
 
 | Path | Does |
 |---|---|
-| `tools\New-TestBuild.ps1` | `-Ref <branch or tag> -Destination <folder> [-Port 8091] [-DataPath <folder>] [-LiveFolder <folder>] [-Force]`. Runs `git archive --format=zip <ref>` (so only runtime files, by `export-ignore`) and expands it into `Destination`; writes a test config (`Port`, `DataPath`, `Processes` as in the example); marks the folder as a test copy (OQ2); writes `TESTBUILD.txt` with the ref, commit and time. Refuses: a destination inside `-LiveFolder` (or `$env:SRRVRR_LIVE_FOLDER`), a non-empty destination without `-Force`, `-Force` on a folder without `TESTBUILD.txt`, paths that `Test-PathLength.ps1` rejects. Never reads or copies the live config |
+| `tools\New-TestBuild.ps1` | `-Ref <branch or tag> -Destination <folder> [-Port 8199] [-DataPath <folder>] [-LiveFolder <folder>] [-Force]`. Runs `git archive --format=zip <ref>` (so only runtime files, by `export-ignore`) and expands it into `Destination`; writes a test config (`Port`, `DataPath`, `Processes` as in the example); marks the folder as a test copy (OQ2); writes `TESTBUILD.txt` with the ref, commit and time. Refuses: a destination inside `-LiveFolder` (or `$env:SRRVRR_LIVE_FOLDER`), a non-empty destination without `-Force`, `-Force` on a folder without `TESTBUILD.txt`, paths that `Test-PathLength.ps1` rejects. Never reads or copies the live config |
 | `tools\Measure-SRRVRR.ps1` | `-BaseUrl -Folder [-Seconds 60] [-SoakMinutes 0] [-Budgets tools\budgets.psd1] [-OutFile]`. Read-only: SRRVRR's own CPU as a percentage of the whole machine over the window (process found by folder; `% Processor Time` of that process / logical CPUs), its private bytes (at start, at the end, and after 60 minutes with `-SoakMinutes 60`), `/stats` median and p95 over 120 requests both idle and while a second thread requests `/history` and `/events` in a loop, `/history` and `/events?days=31` times, `/stats` size, page load (`/` plus its assets), `tickMs` median and max from `/stats` (compared with the baseline: within 10% or 5 ms), startup time (when given `-StartedAt`, or read from the crash log's first and "serving" lines), disk writes (growth of `state\` and `logs\` over the window, scaled to a day; process write bytes as an upper bound). Prints a markdown table with the budget and the baseline beside each number, for the PR description; exit 1 if a budget is exceeded (exit 0 with `-Informational`) |
 | `tools\Invoke-UatChecks.ps1` | `-Story 47..51 -BaseUrl -Folder`. Runs the read-only checks for one story's checklist (fields in `/stats`, the history file's age and size, the last lines of today's logs, the newest events, the Maintenance state, the drives card's entries) and prints pass / fail / "look" lines matching the checklist's numbers |
 | `docs\uat\47-foundation.md` ... `docs\uat\51-readme.md` | One checklist per story: setup (build the test copy), numbered steps, what to look for, which steps `Invoke-UatChecks.ps1` checks for you, and a results block to paste into the PR. About 15 minutes each |
@@ -934,6 +934,19 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T103-02 | B1, B2, B3, B7 | P | Measure and a 10-minute soak on ALEXANDRIA, beside an unelevated v0.10.0 test copy | Within the budgets; memory within 25 MB of v0.10.0 | MS |
 | T103-03 | B8 | A | The combined UAT, signed off | The owner's OK in the release PR | - |
 
+### 6.18 #107 Test copies keep to ports 8190-8199 (v0.11.0 follow-up)
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T107-01 | PT1 | U | `Test-SrrCopyPort` for a test copy with 8190 to 8199, then 8091, 8099, 8189, 8200 and 80; for a live copy with 8090, 8091, 8099 and 9000; `Get-SrrCopyKind` for a folder with and without `TESTBUILD.txt` | 8190 to 8199 pass; the others are a settings error (exit 2) naming "8190 to 8199" and the port; a live copy is never limited; `TESTBUILD.txt` makes it a test copy | - |
+| T107-02 | PT2 | U | `Assert-SrrPortFree` with the port in the listener list, not in it, an empty list, and a real `TcpListener`'s port | A refusal (exit 3) "port N is already in use by another program" with the stop reason `refused: ...`; no error otherwise | - |
+| T107-03 | PT1, PT2 | S | `SRRVRR.ps1` source | Both checks come after the settings and before the data folder is resolved, so a refused copy opens nothing | - |
+| T107-04 | PT1 | K | Test builds with `Port` 8091, 8099, 8189 and 8200 in the config | Each exits 2 with one plain `SRRVRR stopped:` line naming the range and the port; the last log line is `stopped: settings error (exit 2)` | NTB |
+| T107-05 | PT2 | K | A test build whose port another program (an `HttpListener`) holds | Exit 3; one plain line "port N is already in use by another program"; the last log line is `stopped: refused: port N is already in use by another program (exit 3)` | NTB |
+| T107-06 | PT2 | K | Two test builds on one port, the first running | The second exits 3 with that line; the first still answers `/stats` | NTB |
+| T107-07 | PT3 | S | README's `Port` row and exit-code table | The row names 8190 to 8199 (test) and 8090 to 8099 (production); the table's exit 3 names a taken port; the range matches the check's message | - |
+| T107-08 | PT1 | I | `New-TestBuild.ps1` with `-Port` 8091, 8099 and 8200, and with no `-Port`; `Get-FreeTestPort` | The first three exit 1 naming 8190 to 8199 and write nothing; the default is 8199; the helper gives ports from 8190 to 8199, never the same one twice in a row, skipping a taken one | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1132,8 +1145,11 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | DW2 | 0.11 s4 | The summary line | T102-02, T102-03, T102-04 |
 | DW3 | 0.11 s1, s4 | The new lines and the Activity graph | T102-05, T102-06, T102-08, T102-10 |
 | DR1 | 0.11 s5 | The rollback | T103-01 |
+| PT1 | 0.11 (#107) | A test copy uses only ports 8190 to 8199 | T107-01, T107-03, T107-04, T107-08 |
+| PT2 | 0.11 (#107) | A taken port is a refusal: exit 3 and a plain line | T107-02, T107-03, T107-05, T107-06 |
+| PT3 | 0.11 (#107) | The port ranges are documented | T107-07 |
 
-**Coverage of this table:** 190 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 15 for v0.11.0); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 193 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

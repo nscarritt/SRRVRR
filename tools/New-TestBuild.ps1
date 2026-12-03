@@ -4,7 +4,7 @@
 param(
     [Parameter(Mandatory)][string]$Ref,
     [Parameter(Mandatory)][string]$Destination,
-    [int]$Port = 8091,
+    [int]$Port = 8199,
     [string]$DataPath = '',
     [string]$LiveFolder = $env:SRRVRR_LIVE_FOLDER,
     [switch]$Force
@@ -12,6 +12,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'SRRVRR.Tools.psm1') -Force
+if ($Port -lt 8190 -or $Port -gt 8199) {
+    Write-Output "Refused: a test copy uses a port from 8190 to 8199 (not $Port); 8090 to 8099 are for the production copy."; exit 1
+}
 $dest = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
 
 if ($LiveFolder) {

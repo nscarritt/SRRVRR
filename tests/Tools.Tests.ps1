@@ -222,18 +222,18 @@ Describe 'New-TestBuild.ps1 refusals' -Tag 'Integration' {
     }
     It 'T48-50 builds only runtime files, writes TESTBUILD.txt and a test config, never the live config' {
         $dest = Join-Path (New-TestDataPath) 'copy'
-        $r = Invoke-InChildPowerShell -File (Join-Path $Root 'tools\New-TestBuild.ps1') -Arguments @('-Ref', 'HEAD', '-Destination', $dest, '-Port', '8093')
+        $r = Invoke-InChildPowerShell -File (Join-Path $Root 'tools\New-TestBuild.ps1') -Arguments @('-Ref', 'HEAD', '-Destination', $dest, '-Port', '8193')
         $r.ExitCode | Should -Be 0 -Because $r.Output
         Test-Path (Join-Path $dest 'SRRVRR.ps1') | Should -BeTrue
         Test-Path (Join-Path $dest 'modules\Counters.psm1') | Should -BeTrue
         Test-Path (Join-Path $dest 'web\index.html') | Should -BeTrue
         Test-Path (Join-Path $dest 'tests') | Should -BeFalse
         [IO.File]::ReadAllText((Join-Path $dest 'TESTBUILD.txt')) | Should -Match 'commit [0-9a-f]{40}'
-        (Import-PowerShellDataFile (Join-Path $dest 'SRRVRR.config.psd1')).Port | Should -Be 8093
+        (Import-PowerShellDataFile (Join-Path $dest 'SRRVRR.config.psd1')).Port | Should -Be 8193
     }
     It 'T62-05 writes VERSION as test-REF+COMMIT7, one ASCII line with no BOM' {
         $dest = Join-Path (New-TestDataPath) 'copy'
-        $r = Invoke-InChildPowerShell -File (Join-Path $Root 'tools\New-TestBuild.ps1') -Arguments @('-Ref', 'HEAD', '-Destination', $dest, '-Port', '8093')
+        $r = Invoke-InChildPowerShell -File (Join-Path $Root 'tools\New-TestBuild.ps1') -Arguments @('-Ref', 'HEAD', '-Destination', $dest, '-Port', '8193')
         $r.ExitCode | Should -Be 0 -Because $r.Output
         $bytes = [IO.File]::ReadAllBytes((Join-Path $dest 'VERSION'))
         @($bytes | Where-Object { $_ -lt 0x20 -or $_ -gt 0x7E }) | Should -BeNullOrEmpty   # ASCII, no BOM, no line break

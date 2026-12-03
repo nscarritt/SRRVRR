@@ -9,6 +9,14 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Changed
+- (#107) **Test copies keep to ports 8190-8199, and a taken port is refused.** A copy built by `tools\New-TestBuild.ps1`
+  (its folder has `TESTBUILD.txt`) now stops with a settings error (exit 2) if its `Port` is not from 8190 to 8199, so one
+  started by hand can't take a production port (8090-8099); the build tool's default is 8199 and it refuses other ports.
+  Any copy whose `Port` already has a listener now stops at once with "port N is already in use by another program" and
+  exit 3 (a refusal), where it used to fail later with exit 1. The production copy, with no `TESTBUILD.txt`, is unchanged.
+  README: the `Port` setting and the exit-code table.
+
 ## [0.11.0] - 2026-12-03
 
 ### Added

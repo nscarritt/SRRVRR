@@ -1,7 +1,7 @@
 # Read-only checks for one story's UAT checklist (docs\uat\<story>-*.md), against a running test copy. Prints one
 # PASS / FAIL line per check, numbered like the checklist's steps. Exit code: 0 all passed, 1 any failed.
 param(
-    [Parameter(Mandatory)][ValidateSet(47, 48)][int]$Story, [string]$BaseUrl = 'http://localhost:8091',
+    [Parameter(Mandatory)][ValidateSet(47, 48)][int]$Story, [string]$BaseUrl = 'http://localhost:8199',
     [string]$Folder,       # the test copy's folder (#48)
     [string]$DataFolder    # its DataPath (#48)
 )

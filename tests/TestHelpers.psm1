@@ -56,6 +56,18 @@ function Get-FreePort {
     $port
 }
 
+# A free port for a test copy: 8190 to 8199, the only ports a test copy may use (#107). Each call hands out the next
+# port after the last one, skipping any with a listener, so two calls in a row never give the same port.
+$script:NextTestPort = 8190
+function Get-FreeTestPort {
+    $listening = @([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { [int]$_.Port })
+    foreach ($i in 0..9) {
+        $port = 8190 + (($script:NextTestPort - 8190 + $i) % 10)
+        if ($listening -notcontains $port) { $script:NextTestPort = 8190 + (($port - 8190 + 1) % 10); return $port }
+    }
+    throw 'No port from 8190 to 8199 is free: stop the test copies that are running.'
+}
+
 # The production router (modules\Web.psm1) behind a real HttpListener, in a background runspace.
 # Scriptblocks in -Context are re-created inside that runspace, since a scriptblock runs on the runspace that made
 # it and the test's runspace is busy waiting for the response. LogError appends to $Context.Errors.
@@ -185,4 +197,4 @@ function Get-CardIndex($Cards, [string]$Id) {
     -1
 }
 Export-ModuleMember -Function Get-OpenTag, Get-PageCards, Get-CardIndex, Get-RepoRoot, New-TestDataPath, Remove-TestDataPath, Get-ScriptAst, Invoke-InChildPowerShell,
-    Get-FreePort, Start-TestServer, Stop-TestServer, Invoke-TestRequest, Get-JsonPaths, New-StateFromPaths, Get-CanaryWords, Assert-NoCanary
+    Get-FreePort, Get-FreeTestPort, Start-TestServer, Stop-TestServer, Invoke-TestRequest, Get-JsonPaths, New-StateFromPaths, Get-CanaryWords, Assert-NoCanary
