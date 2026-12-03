@@ -54,16 +54,18 @@ test('T49-26 a reconnect (a failed poll, then a good one) asks for /history agai
   assert.strictEqual(app.shouldRefetchHistory(true, false), false);
 });
 
-test('T49-27 rangeFromStorage: 60 unless 900 is stored; storage that throws gives 60; choosing writes it', () => {
-  assert.strictEqual(app.rangeFromStorage(memoryStorage()), 60);
-  assert.strictEqual(app.rangeFromStorage(memoryStorage({ 'srrvrr.range': '60' })), 60);
-  assert.strictEqual(app.rangeFromStorage(memoryStorage({ 'srrvrr.range': '900' })), 900);
-  assert.strictEqual(app.rangeFromStorage(memoryStorage({ 'srrvrr.range': 'abc' })), 60);
-  assert.strictEqual(app.rangeFromStorage({ getItem: () => { throw new Error('blocked'); } }), 60);
+// #101 changed the values: the ranges are 'live', '15m', '1h', '6h' and '24h', and the old '60' and '900' carry over.
+test('T49-27 rangeFromStorage: live unless 15m (the old 900) or a longer range is stored; storage that throws gives live; choosing writes it', () => {
+  assert.strictEqual(app.rangeFromStorage(memoryStorage()), 'live');
+  assert.strictEqual(app.rangeFromStorage(memoryStorage({ 'srrvrr.range': '60' })), 'live');
+  assert.strictEqual(app.rangeFromStorage(memoryStorage({ 'srrvrr.range': '900' })), '15m');
+  assert.strictEqual(app.rangeFromStorage(memoryStorage({ 'srrvrr.range': 'abc' })), 'live');
+  assert.strictEqual(app.rangeFromStorage({ getItem: () => { throw new Error('blocked'); } }), 'live');
+  for (const r of ['1h', '6h', '24h']) assert.strictEqual(app.rangeFromStorage(memoryStorage({ 'srrvrr.range': r })), r);
   const s = memoryStorage();
-  app.saveRange(s, 900);
-  assert.strictEqual(s.map.get('srrvrr.range'), '900');
-  assert.doesNotThrow(() => app.saveRange({ setItem: () => { throw new Error('blocked'); } }, 60));
+  app.saveRange(s, '15m');
+  assert.strictEqual(s.map.get('srrvrr.range'), '15m');
+  assert.doesNotThrow(() => app.saveRange({ setItem: () => { throw new Error('blocked'); } }, 'live'));
 });
 
 test('T49-28 visibleSlice shows the last 60 or 900 values', () => {
@@ -83,9 +85,9 @@ test('T49-28 toSegments splits the line at missing values (a gap, not a drop to 
   assert.deepStrictEqual(plain(app.toSegments([null, null])), []);
 });
 
-test('T49-27 site data blocked (no localStorage at all): 60, and saving does nothing', () => {
-  assert.strictEqual(app.rangeFromStorage(null), 60);
-  assert.doesNotThrow(() => app.saveRange(null, 900));
+test('T49-27 site data blocked (no localStorage at all): live, and saving does nothing', () => {
+  assert.strictEqual(app.rangeFromStorage(null), 'live');
+  assert.doesNotThrow(() => app.saveRange(null, '15m'));
 });
 
 test('T49-26 a gap of more than 5 s (a throttled background tab) fetches /history again', () => {

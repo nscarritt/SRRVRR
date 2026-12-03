@@ -1,14 +1,120 @@
-// The graphs keep 15 minutes (900 seconds) and show the last 60 s or all 15 min, as chosen (remembered per browser).
-const N = 900, LINES = ['cpu', 'mem', 'gpu', 'rx', 'tx', 'vram', 'vramShared'];
-let hist = {cpu: [], mem: [], gpu: [], rx: [], tx: [], vram: [], vramShared: []};
+// Live and 15m draw the page's own 15 minutes of seconds (900 values); 1h, 6h and 24h draw what /history?range= answers.
+const N = 900, LINES = ['cpu', 'mem', 'gpu', 'gpuTemp', 'rx', 'tx', 'plexStreams', 'plexTranscodes', 'valheimPlayers', 'vram', 'vramShared', 'gpuPower'];
+let hist = {};
+for (const n of LINES) hist[n] = [];
 let vramMax = 0;                    // the card's dedicated memory in GiB, kept from the last reading that had it
 let vramSpill = false;                 // whether the last reading was spilling; the shared line is amber only then
-let lastTs = 0, range = 60;
+let lastTs = 0, range = 'live';
 const missing = v => v == null || Number.isNaN(v);
+const RANGES = ['live', '15m', '1h', '6h', '24h'];
 function rangeFromStorage(storage) {
-  try { return storage.getItem('srrvrr.range') === '900' ? 900 : 60; } catch (e) { return 60; }
+  try {
+    const v = storage.getItem('srrvrr.range');
+    if (v === '900') return '15m';        // the values before v0.11.0
+    return RANGES.indexOf(v) >= 0 ? v : 'live';
+  } catch (e) { return 'live'; }
+}
+const historyUrl = (r, zoom) => zoom ? '/history?from=' + zoom.from + '&to=' + zoom.to : (r === '1h' || r === '6h' || r === '24h') ? '/history?range=' + r : '/history';
+const isLong = r => r === '1h' || r === '6h' || r === '24h';
+const needsRangeRefetch = (lastFetchMs, nowMs, view) => nowMs >= view.toMs && nowMs - lastFetchMs >= 10000;
+// Whether to ask the server for the chosen long range now. st: {range, hasData, inFlight, lastFetchMs (null: never asked),
+// loading, view}. One decision for the page load, a retry after a failure, the wait while the server is still loading,
+// and the refresh once the view's end has passed.
+function rangeFetchDue(st, nowMs) {
+  if (!isLong(st.range) || st.inFlight) return false;
+  if (!st.hasData) return st.lastFetchMs == null || nowMs - st.lastFetchMs >= 5000;
+  if (st.loading && nowMs - st.lastFetchMs >= 3000) return true;
+  return needsRangeRefetch(st.lastFetchMs, nowMs, st.view);
+}
+// What rangeFetchDue is given for the page's state {range, zoom, data, inFlight, lastFetchMs}. The end it compares is the
+// SERVER's own end from the last answer (data.serverToMs), not the view mergeLive has moved on: the merged end is always
+// past now, so it would never say the bucket has closed. Zoomed: never refetched when its end passes.
+const rangeFetchState = st => ({range: st.range, hasData: !!st.data && !st.data.stale, inFlight: !!st.inFlight, lastFetchMs: st.lastFetchMs,
+  loading: !!(st.data && st.data.loading && !st.data.stale),
+  view: st.zoom ? {toMs: Infinity} : st.data ? {toMs: st.data.serverToMs != null ? st.data.serverToMs : st.data.view.toMs} : null});
+// One page tick for the ranges: a new live reading (fresh) is merged into the shown range, then the fetch is decided from
+// the state as the page keeps it. Returns {data, lastFetchMs, fetch}.
+function rangeTick(st, s, fresh) {
+  let data = st.data;
+  if (fresh && isLong(st.range) && data && !data.stale && !st.zoom && data.view.bucketMs > 0 && data.count > 0) {
+    const m = mergeLive(data.view, data.series, s);
+    data = Object.assign({}, data, {view: m.view, series: m.series});
+  }
+  const lastFetchMs = st.lastFetchMs === -1 ? s.ts : st.lastFetchMs;
+  return {data, lastFetchMs, fetch: rangeFetchDue(rangeFetchState({range: st.range, zoom: st.zoom, data, inFlight: st.inFlight, lastFetchMs}), s.ts)};
+}
+// A number, or null: a missing source is a gap, never 0 (the same values the server stores).
+const numOrNull = v => typeof v === 'number' && isFinite(v) ? v : null;
+const roundTo = (v, d) => v == null ? null : Math.round(v * Math.pow(10, d)) / Math.pow(10, d);
+function liveValues(s) {
+  const act = s.activity || {}, plex = act.Plex || {}, val = act.Valheim || {};
+  const used = numOrNull(s.memUsed), total = numOrNull(s.memTotal), mem = used != null && total != null && total > 0 ? 100 * used / total : null;
+  const mx = numOrNull(s.gpuMem), sh = numOrNull(s.gpuShared), ws = sh != null && mx != null;   // only the Workstation has video memory
+  return {cpu: numOrNull(s.cpu), mem: roundTo(mem, 1), gpu: numOrNull(s.gpu), gpuTemp: numOrNull(s.gpuTemp), rx: numOrNull(s.rx), tx: numOrNull(s.tx),
+    plexStreams: numOrNull(plex.streams), plexTranscodes: numOrNull(plex.transcoding), valheimPlayers: numOrNull(val.players),
+    vram: ws ? roundTo(mx / 1073741824, 2) : null, vramShared: ws ? roundTo(sh / 1073741824, 2) : null, gpuPower: numOrNull(s.gpuPower)};
+}
+// A live reading folded into a range's newest bucket (the max), or into new buckets when it is past the view's end.
+function mergeLive(view, series, s) {
+  const live = liveValues(s), names = Object.keys(series);
+  const out = {}; let next = {fromMs: view.fromMs, toMs: view.toMs, bucketMs: view.bucketMs};
+  const len = names.length ? series[names[0]].length : 0;
+  if (!(view.bucketMs > 0) || !len) { for (const n of names) out[n] = series[n].slice(); return {view: next, series: out}; }
+  const kTrue = s.ts >= view.toMs ? Math.floor((s.ts - view.toMs) / view.bucketMs) + 1 : 0, k = Math.min(len, kTrue);
+  for (const n of names) {
+    const a = series[n].slice(), v = live[n] == null ? null : live[n];
+    if (k === 0) { if (v != null) a[a.length - 1] = a[a.length - 1] == null ? v : Math.max(a[a.length - 1], v); }
+    else { for (let i = 1; i < k; i++) a.push(null); a.push(v); a.splice(0, k); }
+    out[n] = a;
+  }
+  if (k) next = {fromMs: view.fromMs + kTrue * view.bucketMs, toMs: view.toMs + kTrue * view.bucketMs, bucketMs: view.bucketMs};
+  return {view: next, series: out};
 }
 function saveRange(storage, r) { try { storage.setItem('srrvrr.range', String(r)); } catch (e) {} }
+// A drag from x0 to x1 (px, over a graph `width` px wide) -> the {from, to} ms it covers, whole, in order and inside the
+// view; null under 5 px. A window under 60,000 ms is widened to 60,000 around its middle and kept inside the view.
+function zoomWindow(view, x0, x1, width) {
+  const cl = x => Math.max(0, Math.min(width, x)), a = cl(Math.min(x0, x1)), b = cl(Math.max(x0, x1));
+  if (!(width > 0) || b - a < 5) return null;
+  const span = view.toMs - (view.bucketMs > 0 ? view.bucketMs : 0) - view.fromMs, ms = x => Math.round(view.fromMs + x / width * span);   // the newest point (x = width) starts at toMs - bucketMs
+  let from = ms(a), to = ms(b);
+  if (to - from < 60000) {
+    from = Math.round((from + to) / 2 - 30000); to = from + 60000;
+    if (to > view.toMs) { to = view.toMs; from = to - 60000; }
+    if (from < view.fromMs) { from = view.fromMs; to = from + 60000; }
+  }
+  return {from, to};
+}
+// The point index under x (0 to count - 1), over a graph `width` px wide: the nearest point, as drawn (point i sits at
+// i * width / (count - 1)), so the hover line is under the mouse.
+const pointAt = (view, count, x, width) => Math.max(0, Math.min(count - 1, Math.round(x / width * (count - 1))));
+// The hover line: the time, then each recorded line's value at point i (n/a where that point has none, in the place the
+// value would be: "Temp n/a", "Plex 3 streams, transcodes n/a", "+ shared n/a"). `lines` is keyed by line name; a line
+// that isn't there leaves its part out. view ({fromMs, toMs}, optional): when it spans more than one calendar day in
+// timeZone, the time carries its weekday ("Sat 2:14 AM").
+function readoutText(lines, i, timeMs, timeZone, view) {
+  const has = n => Array.isArray(lines[n]), val = n => has(n) && !missing(lines[n][i]) ? lines[n][i] : null;
+  const num = (n, f) => val(n) == null ? 'n/a' : f(val(n));
+  const pct = v => Math.round(v) + '%', one = v => v.toFixed(1);
+  const multiDay = !!view && typeof view.fromMs === 'number' && typeof view.toMs === 'number' && fmtTime(view.fromMs, timeZone, 'day') !== fmtTime(view.toMs - 1, timeZone, 'day');
+  let when = fmtTime(timeMs, timeZone);
+  if (multiDay && when) when = fmtTime(timeMs, timeZone, 'weekday') + ' ' + when;
+  const parts = [when];
+  if (has('cpu')) parts.push('CPU ' + num('cpu', pct));
+  if (has('mem')) parts.push('Memory ' + num('mem', pct));
+  if (has('gpu')) parts.push('GPU ' + num('gpu', pct));
+  if (has('gpuTemp')) parts.push(val('gpuTemp') == null ? 'Temp n/a' : Math.round(val('gpuTemp')) + ' ' + String.fromCharCode(176) + 'C');
+  if (has('rx') || has('tx')) parts.push('\u2193 ' + num('rx', bits) + ' \u2191 ' + num('tx', bits));
+  if (has('plexStreams')) {
+    parts.push(val('plexStreams') == null ? 'Plex n/a' : 'Plex ' + plural(val('plexStreams'), 'stream') +
+      (has('plexTranscodes') ? ', ' + (val('plexTranscodes') == null ? 'transcodes n/a' : plural(val('plexTranscodes'), 'transcode')) : ''));
+  }
+  if (has('valheimPlayers')) parts.push(val('valheimPlayers') == null ? 'Valheim n/a' : 'Valheim ' + plural(val('valheimPlayers'), 'player'));
+  if (has('vram')) parts.push(val('vram') == null ? 'Video memory n/a' : 'Video memory ' + one(val('vram')) + ' GB' +
+    (has('vramShared') ? ' + ' + (val('vramShared') == null ? 'shared n/a' : one(val('vramShared')) + ' GB shared') : ''));
+  if (has('gpuPower')) parts.push(num('gpuPower', v => Math.round(v) + ' W'));
+  return parts.filter(Boolean).join(' ' + String.fromCharCode(183) + ' ');
+}
 const visibleSlice = (buffer, r) => buffer.slice(-r);
 // [1, 2, null, 5] -> [[{i:0,v:1}, {i:1,v:2}], [{i:3,v:5}]]: a missing second is a gap in the line.
 function toSegments(values) {
@@ -56,7 +162,7 @@ function draw(id, series, max, scaleLabel, span) {
   for (let i = 0; i <= 4; i++) { const y = Math.round((h - 1) * i / 4) + .5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
   for (const s of series) {
     const d = s.data; if (!d.length) continue;
-    const x = i => w - (d.length - 1 - i) * w / (span - 1), y = v => h - 1 - Math.min(v / max, 1) * (h - 2);
+    const x = i => w - (d.length - 1 - i) * w / Math.max(span - 1, 1), y = v => h - 1 - Math.min(v / max, 1) * (h - 2);
     for (const seg of toSegments(d)) {
       g.beginPath();
       seg.forEach((p, k) => k ? g.lineTo(x(p.i), y(p.v)) : g.moveTo(x(p.i), y(p.v)));
@@ -406,7 +512,9 @@ const SPACES = new RegExp('[\\u202f\\u00a0]', 'g');
 function fmtTime(ms, timeZone, withDate) {
   if (typeof ms !== 'number') return '';
   const o = {hour: 'numeric', minute: '2-digit', hour12: true, timeZone: timeZone};
-  if (withDate) { o.month = 'short'; o.day = 'numeric'; }
+  if (withDate === 'weekday') { delete o.hour; delete o.minute; delete o.hour12; o.weekday = 'short'; }   // "Sun"
+  else if (withDate === 'day') { delete o.hour; delete o.minute; delete o.hour12; o.year = 'numeric'; o.month = 'numeric'; o.day = 'numeric'; }   // the calendar day, to compare
+  else if (withDate) { o.month = 'short'; o.day = 'numeric'; }
   try { return new Intl.DateTimeFormat('en-US', o).format(ms).replace(SPACES, ' '); } catch (e) { return ''; }
 }
 // A banner's lines with the time it happened as the last one.
@@ -570,24 +678,148 @@ function showEvents(s) {
 }
 // The shared-memory line is amber only while spilling (spec section 3), the secondary colour otherwise.
 function sharedLineVar(spilling) { return spilling ? '--warn' : '--muted'; }
+let rangeData = null, rangeFetchMs = null, rangeAsked = 0, rangeBusy = false;   // 1h, 6h and 24h: {view, series, count, loading} from /history?range=
+// Zoom: the {from, to} dragged out, or null. While it is set the view is that fixed window: live readings aren't merged
+// into it and it isn't refetched when its end passes (tick, rangeState). Back and the range buttons clear it.
+// hover: where the mouse is over a graph, as a fraction of its width. drag: {id, w, x0, x1, view} while selecting.
+let zoom = null, hover = null, drag = null, preZoom = null, rangeFails = 0;   // preZoom: the range's data as it was before a zoom, drawn again (until the new answer) by Back
+let drawPending = false;
+// Mouse moves redraw at most once a frame.
+function scheduleDraw() {
+  if (drawPending) return;
+  drawPending = true;
+  requestAnimationFrame(() => { drawPending = false; drawGraphs(); });
+}
+const GRAPHS = ['cpuC', 'memC', 'gpuC', 'netC', 'vramC'];
+// What the graphs show: {lines (name -> values), len, span, view (1h, 6h, 24h) or null, endMs (live: the newest second)}.
+function shownLines() {
+  const long = isLong(range), span = long ? Math.max(1, rangeData ? rangeData.count : 0) : range === 'live' ? 60 : 900;
+  const lines = {};
+  for (const n of LINES) lines[n] = long ? (rangeData && rangeData.series[n]) || [] : visibleSlice(hist[n], span);
+  const len = long ? (rangeData ? rangeData.count : 0) : lines.cpu.length;
+  return {lines, len, span, view: long && rangeData ? rangeData.view : null, endMs: lastSecMs};
+}
+// The point under the mouse, the same moment on every graph: {i, ms} or null.
+function hoverPoint(sh) {
+  if (hover == null || !sh.len) return null;
+  if (sh.view) { const i = pointAt(sh.view, sh.len, hover, 1); return {i, ms: sh.view.fromMs + i * sh.view.bucketMs}; }
+  if (!sh.endMs) return null;
+  const i = Math.max(0, Math.min(sh.len - 1, sh.len - 1 - Math.round((1 - hover) * (sh.span - 1))));
+  return {i, ms: sh.endMs - (sh.len - 1 - i) * 1000};
+}
+// On top of a graph (draw clears it first): the hover line at point hoverIndex, and the drag selection {x0, x1} in px.
+function drawOverlay(id, o) {
+  const c = $(id), r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight, g = c.getContext('2d');
+  g.setTransform(r, 0, 0, r, 0, 0);
+  if (o.selection) {
+    const a = Math.min(o.selection.x0, o.selection.x1), b = Math.max(o.selection.x0, o.selection.x1);
+    g.globalAlpha = .15; g.fillStyle = css('--text'); g.fillRect(a, 0, b - a, h); g.globalAlpha = 1;
+    g.strokeStyle = css('--muted'); g.lineWidth = 1;
+    for (const x of [a, b]) { g.beginPath(); g.moveTo(Math.round(x) + .5, 0); g.lineTo(Math.round(x) + .5, h); g.stroke(); }
+  }
+  if (o.hoverIndex != null && o.len) {
+    const x = Math.round(w - (o.len - 1 - o.hoverIndex) * w / Math.max(o.span - 1, 1)) + .5;
+    g.strokeStyle = css('--muted'); g.lineWidth = 1; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+  }
+}
+// The line under the header row: the values at the hovered moment (empty when the mouse is elsewhere).
+function showReadout(sh, hp) {
+  const shown = {};
+  // Each line is lined up by its end (the buffers can differ in length), and a line with no data at all isn't recorded here.
+  for (const n of LINES) {
+    const a = sh.lines[n];
+    if (a.some(v => !missing(v))) { const al = []; for (let k = 0; k < sh.len; k++) al.push(a[a.length - (sh.len - k)]); shown[n] = al; }
+  }
+  const text = hp ? readoutText(shown, hp.i, hp.ms, undefined, sh.view) : '';
+  $('readout').textContent = text; $('readout').title = text;
+}
 function drawGraphs() {
-  const v = n => visibleSlice(hist[n], range);
-  draw('cpuC', [{data: v('cpu'), color: css('--cpu'), fill: true}], 100, '', range);
-  draw('memC', [{data: v('mem'), color: css('--mem'), fill: true}], 100, '', range);
-  draw('gpuC', [{data: v('gpu'), color: css('--gpu'), fill: true}], 100, '', range);
+  const sh = shownLines(), span = sh.span, v = n => sh.lines[n];
+  draw('cpuC', [{data: v('cpu'), color: css('--cpu'), fill: true}], 100, '', span);
+  draw('memC', [{data: v('mem'), color: css('--mem'), fill: true}], 100, '', span);
+  draw('gpuC', [{data: v('gpu'), color: css('--gpu'), fill: true}], 100, '', span);
   const netMax = niceMax(Math.max(0, ...v('rx').concat(v('tx')).filter(x => !missing(x))));
-  draw('netC', [{data: v('rx'), color: css('--rx'), fill: true}, {data: v('tx'), color: css('--tx'), dash: [4, 3]}], netMax, bits(netMax), range);
-  if (vramMax > 0) draw('vramC', [{data: v('vram'), color: css('--gpu'), fill: true}, {data: v('vramShared'), color: css(sharedLineVar(vramSpill)), dash: [4, 3]}], vramMax, '', range);
+  draw('netC', [{data: v('rx'), color: css('--rx'), fill: true}, {data: v('tx'), color: css('--tx'), dash: [4, 3]}], netMax, bits(netMax), span);
+  if (vramMax > 0) draw('vramC', [{data: v('vram'), color: css('--gpu'), fill: true}, {data: v('vramShared'), color: css(sharedLineVar(vramSpill)), dash: [4, 3]}], vramMax, '', span);
+  const hp = hoverPoint(sh);
+  for (const id of GRAPHS) {
+    if (id === 'vramC' && !(vramMax > 0)) continue;
+    const w = $(id).clientWidth;
+    drawOverlay(id, {hoverIndex: hp ? hp.i : null, len: sh.len, span: span, view: sh.view,
+      selection: drag ? {x0: drag.x0 / drag.w * w, x1: drag.x1 / drag.w * w} : null});
+  }
+  showReadout(sh, hp);
 }
-// --- The 60 s / 15 min buttons.
+// --- The range buttons: Live, 15m, 1h, 6h and 24h.
 function showRange() {
-  for (const b of document.querySelectorAll('#range button')) b.setAttribute('aria-pressed', String(+b.dataset.r === range));
+  for (const b of document.querySelectorAll('#range button')) b.setAttribute('aria-pressed', String(b.dataset.r === range));
+  const failing = isLong(range) && rangeFails >= 2;
+  $('rangeNote').textContent = failing ? 'Couldn\'t load the ' + range + ' history, retrying' : 'Loading earlier history...';
+  $('rangeNote').hidden = !(failing || (isLong(range) && rangeData && rangeData.loading));
+  document.body.classList.toggle('zoomable', isLong(range));
+  $('zoomBack').hidden = !zoom; $('zoomBack').textContent = 'Back to ' + range;
 }
+// Asks the server for the chosen long range; an answer for a range no longer chosen is dropped.
+// nowMs -1: the page has no server time yet; the first reading fills it in.
+async function loadRange(nowMs) {
+  const asked = rangeAsked, r = range;
+  if (!isLong(r)) return;
+  rangeFetchMs = nowMs; rangeBusy = true;
+  try {
+    const resp = await fetch(historyUrl(r, zoom), {cache: 'no-store'});
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const j = await resp.json();
+    if (!j || j.version !== 2 || !j.lines || typeof j.lines !== 'object') throw new Error('not a version 2 answer');
+    if (asked !== rangeAsked) return;
+    const series = {};
+    for (const n of Object.keys(j.lines || {})) if (Array.isArray(j.lines[n])) series[n] = j.lines[n].slice();
+    const count = Math.max(0, ...Object.keys(series).map(n => series[n].length));
+    rangeData = {view: {fromMs: j.fromMs, toMs: j.toMs, bucketMs: j.bucketMs}, serverToMs: j.toMs, series, count, loading: !!j.loading};
+    rangeFails = 0; showRange(); drawGraphs();
+  } catch (e) { if (asked === rangeAsked) { rangeFails++; showRange(); } }
+  finally { if (asked === rangeAsked) rangeBusy = false; }
+}
+const rangeState = () => rangeFetchState({range, zoom, data: rangeData, inFlight: rangeBusy, lastFetchMs: rangeFetchMs});
+const stale = d => d ? Object.assign({}, d, {stale: true}) : null;   // drawn until the new answer comes, then replaced
+function chooseRange(r) {
+  const keep = r === range ? (zoom ? preZoom : rangeData) : null;   // Back and the same button keep their graphs drawn; another range starts empty
+  range = r; zoom = null; preZoom = null; rangeData = stale(keep); rangeFails = 0; rangeAsked++; rangeBusy = false; rangeFetchMs = null;
+  saveRange(store(), range); showRange(); drawGraphs();
+  if (rangeFetchDue(rangeState(), lastTs)) loadRange(lastTs || -1);
+}
+// A drag on a graph (1h, 6h, 24h) asks for just that window.
+function startZoom(z) {
+  if (!zoom) preZoom = rangeData;
+  zoom = z; rangeData = stale(rangeData); rangeFails = 0; rangeAsked++; rangeBusy = false; rangeFetchMs = null;
+  showRange(); drawGraphs(); loadRange(lastTs || -1);
+}
+$('zoomBack').onclick = () => chooseRange(range);
+// The mouse: hover on every graph, and the drag.
+for (const id of GRAPHS) {
+  const c = $(id);
+  c.addEventListener('mousemove', e => { const b = c.getBoundingClientRect(); hover = b.width > 0 ? Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) : null; scheduleDraw(); });
+  c.addEventListener('mouseleave', () => { hover = null; scheduleDraw(); });
+  c.addEventListener('mousedown', e => {
+    if (e.button !== 0 || !isLong(range) || !rangeData || rangeData.stale || !rangeData.view || !(rangeData.view.toMs > rangeData.view.fromMs)) return;
+    const b = c.getBoundingClientRect(), x = Math.max(0, Math.min(b.width, e.clientX - b.left));
+    drag = {id, w: b.width, x0: x, x1: x, view: rangeData.view}; e.preventDefault(); drawGraphs();
+  });
+}
+document.addEventListener('mousemove', e => {
+  if (!drag) return;
+  if (e.buttons === 0) { drag = null; scheduleDraw(); return; }   // released outside the window: no mouseup came, so cancel
+  drag.x1 = Math.max(0, Math.min(drag.w, e.clientX - $(drag.id).getBoundingClientRect().left)); scheduleDraw();
+});
+document.addEventListener('mouseup', () => {
+  if (!drag) return;
+  const d = drag, z = zoomWindow(d.view, d.x0, d.x1, d.w);
+  drag = null;
+  if (z) startZoom(z); else drawGraphs();
+});
 range = rangeFromStorage(store());
-for (const b of document.querySelectorAll('#range button')) {
-  b.onclick = () => { range = +b.dataset.r; saveRange(store(), range); showRange(); drawGraphs(); };
-}
+for (const b of document.querySelectorAll('#range button')) b.onclick = () => chooseRange(b.dataset.r);
 showRange();
+if (rangeFetchDue(rangeState(), 0)) loadRange(-1);       // a remembered 1h, 6h or 24h is fetched on load
 // --- The server keeps 15 minutes of readings, so a new page (or one coming back after a lost connection) starts
 // with full graphs. A second with no reading (SRRVRR stopped, or the page lost touch) is a gap in the line.
 let lastSecMs = 0, wasDown = false;
@@ -603,10 +835,8 @@ function pushReading(s) {
   if (lastSecMs && sec <= lastSecMs) return;                       // already in the history
   const skipped = lastSecMs ? Math.min(N, Math.round((sec - lastSecMs) / 1000) - 1) : 0;
   for (let i = 0; i < skipped; i++) for (const n of LINES) push(hist[n], null);
-  push(hist.cpu, s.cpu); push(hist.mem, 100 * s.memUsed / s.memTotal); push(hist.gpu, s.gpu || 0);
-  push(hist.rx, s.rx); push(hist.tx, s.tx);
-  const wsMem = s.gpuShared != null;   // the Workstation sends gpuShared; the Server does not
-  push(hist.vram, wsMem ? s.gpuMem / 1073741824 : null); push(hist.vramShared, wsMem ? s.gpuShared / 1073741824 : null);
+  const lv = liveValues(s);
+  for (const n of LINES) push(hist[n], lv[n]);
   lastSecMs = sec;
 }
 async function tick() {
@@ -614,11 +844,12 @@ async function tick() {
     const s = await (await fetch(statsUrl(eventSince), {cache: 'no-store'})).json();
     if (shouldRefetchHistory(wasDown, true) || needsHistory(lastSecMs, s.ts)) await loadHistory();
     wasDown = false;
-    if (s.ready && s.ts !== lastTs) {
-      lastTs = s.ts;
-      pushReading(s);
-      render(s);
-    }
+    const fresh = !!s.ready && s.ts !== lastTs;
+    if (fresh) { lastTs = s.ts; pushReading(s); }
+    const rt = rangeTick({range, zoom, data: rangeData, inFlight: rangeBusy, lastFetchMs: rangeFetchMs}, s, fresh);
+    rangeData = rt.data; rangeFetchMs = rt.lastFetchMs;
+    if (fresh) render(s);
+    if (rt.fetch) loadRange(s.ts);
     showEvents(s);
     $('status').className = s.error ? 'bad' : '';
     $('status').textContent = s.error ? 'Counter error: ' + s.error : (s.ready ? 'Live \u00b7 updates every second' : 'Starting\u2026');
@@ -632,7 +863,7 @@ async function tick() {
 loadHistory().then(tick);
 // For tests under Node: the page's pure functions (tests/js). Browsers have no 'module', so this does nothing there.
 if (typeof module !== 'undefined') {
-  module.exports = { bits, niceMax, since, size, speed, rangeFromStorage, saveRange, visibleSlice, toSegments, fillFromHistory, shouldRefetchHistory, needsHistory,
+  module.exports = { bits, niceMax, zoomWindow, pointAt, readoutText, since, size, speed, rangeFromStorage, saveRange, historyUrl, mergeLive, needsRangeRefetch, rangeFetchDue, rangeTick, liveValues, visibleSlice, toSegments, fillFromHistory, shouldRefetchHistory, needsHistory,
     statsUrl, nextSince, shouldBanner, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, fmtTime, bannerLines, bannerTicker,
     flaggedDays, flaggedHtml, flaggedError, soundFromStorage, saveSound, showVersion };
 }
