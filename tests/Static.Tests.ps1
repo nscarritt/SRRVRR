@@ -231,3 +231,211 @@ Describe 'T93-05 the AI server boundary in the code' {
     }
 }
 #endregion 93
+#region 100 The 24-hour history: one list of lines, numbers only, files only under the history folder (#100, test plan 6.14)
+Describe 'T100-22 the history lines and the 24-hour files in the code' {
+    BeforeAll {
+        $script:DayPath = Join-Path (Get-RepoRoot) 'modules\DayHistory.psm1'
+        $script:CountersPath = Join-Path (Get-RepoRoot) 'modules\Counters.psm1'
+        Import-Module $DayPath -Force
+        Import-Module $CountersPath -Force
+        $script:Twelve = @('cpu', 'mem', 'gpu', 'gpuTemp', 'rx', 'tx', 'plexStreams', 'plexTranscodes', 'valheimPlayers', 'vram', 'vramShared', 'gpuPower')
+
+        # The names of the variables an AST uses, without a scope prefix.
+        function Get-VarNames($Ast) {
+            if ($null -eq $Ast) { return }
+            @($Ast.FindAll({ param($n) $n -is [Management.Automation.Language.VariableExpressionAst] }, $true) |
+                ForEach-Object { $_.VariablePath.UserPath -replace '^(script|local|private|global):', '' })
+        }
+        # The variable an assignment (or a method call such as .Add) changes: $x, [type]$x, $x.y and $x[k] all change $x.
+        function Get-TargetName($Ast) {
+            $a = $Ast
+            while ($true) {
+                if ($a -is [Management.Automation.Language.AttributedExpressionAst]) { $a = $a.Child }   # [type]$x, as ConvertExpressionAst
+                elseif ($a -is [Management.Automation.Language.MemberExpressionAst]) { $a = $a.Expression }
+                elseif ($a -is [Management.Automation.Language.IndexExpressionAst]) { $a = $a.Target }
+                else { break }
+            }
+            if ($a -is [Management.Automation.Language.VariableExpressionAst]) { $a.VariablePath.UserPath -replace '^(script|local|private|global):', '' }
+        }
+        # Every file-system write in a script that may not land under its function's $Folder, as "line N: what".
+        #
+        # The check is about where a path comes from, not what it is at run time: inside each function, $Folder (a
+        # parameter of that name) counts as "from the folder", and so does every variable assigned from an expression
+        # that uses one (.Add on a list, and a foreach over such a list, count too), until nothing new is added.
+        # A write must then take its path (its target object, for an instance method) from such a variable or from an
+        # expression that uses one. Writes are: [IO.File] and [IO.Directory] calls other than the read-only ones;
+        # .Delete, .MoveTo, .CopyTo, .Create, .CreateText, .AppendText, .OpenWrite and .Replace on any object; the
+        # cmdlets that create, change, move or remove items; New-Object or ::new of a StreamWriter, BinaryWriter or a
+        # FileStream not opened for Read; and a redirection to anything but $null. Code outside a function has no
+        # $Folder, so any write there counts. It is lenient on purpose about what else a variable holds (an expression
+        # using $Folder and something else passes): the aim is that no write path comes from anywhere but $Folder.
+        function Find-WriteOutsideFolder($Ast) {
+            $found = New-Object System.Collections.Generic.List[string]
+            $sets = @{}
+            foreach ($f in @($Ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $true))) {
+                $set = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+                $params = @($f.Parameters) + @(if ($f.Body.ParamBlock) { $f.Body.ParamBlock.Parameters })
+                if (@($params | Where-Object { $_ -and $_.Name.VariablePath.UserPath -eq 'Folder' }).Count) { [void]$set.Add('Folder') }
+                $assigns = @($f.Body.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] }, $true))
+                $loops = @($f.Body.FindAll({ param($n) $n -is [Management.Automation.Language.ForEachStatementAst] }, $true))
+                $adds = @($f.Body.FindAll({ param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst] -and -not $n.Static -and
+                    $n.Member.Extent.Text -in 'Add', 'AddRange', 'Enqueue', 'Push', 'Insert' }, $true))
+                do {
+                    $before = $set.Count
+                    foreach ($a in $assigns) { $t = Get-TargetName $a.Left; if ($t -and @(Get-VarNames $a.Right | Where-Object { $set.Contains($_) }).Count) { [void]$set.Add($t) } }
+                    foreach ($l in $loops) { if (@(Get-VarNames $l.Condition | Where-Object { $set.Contains($_) }).Count) { [void]$set.Add($l.Variable.VariablePath.UserPath) } }
+                    foreach ($m in $adds) {
+                        $t = Get-TargetName $m.Expression
+                        $argVars = @(foreach ($x in @($m.Arguments)) { Get-VarNames $x })
+                        if ($t -and @($argVars | Where-Object { $set.Contains($_) }).Count) { [void]$set.Add($t) }
+                    }
+                } while ($set.Count -ne $before)
+                $sets[$f.Extent.StartOffset] = $set
+            }
+            # True when every one of Exprs uses a variable from the folder of the function around Node.
+            $fromFolder = {
+                param($Node, [object[]]$Exprs)
+                $p = $Node.Parent
+                while ($p -and $p -isnot [Management.Automation.Language.FunctionDefinitionAst]) { $p = $p.Parent }
+                if (-not $p) { return $false }
+                $set = $sets[$p.Extent.StartOffset]
+                if (-not @($Exprs).Count) { return $false }
+                foreach ($e in $Exprs) { if (-not @(Get-VarNames $e | Where-Object { $set.Contains($_) }).Count) { return $false } }
+                $true
+            }
+            $readOnly = 'Exists', 'ReadAllText', 'ReadAllLines', 'ReadAllBytes', 'ReadLines', 'OpenRead', 'OpenText', 'GetAttributes',
+                'GetCreationTime', 'GetCreationTimeUtc', 'GetLastAccessTime', 'GetLastAccessTimeUtc', 'GetLastWriteTime', 'GetLastWriteTimeUtc',
+                'GetFiles', 'GetDirectories', 'GetFileSystemEntries', 'EnumerateFiles', 'EnumerateDirectories', 'EnumerateFileSystemEntries',
+                'GetCurrentDirectory', 'GetParent', 'GetDirectoryRoot', 'GetLogicalDrives'
+            $writers = '(?i)^(System\.)?IO\.(StreamWriter|BinaryWriter|FileStream)$'
+            $readAccess = 'FileAccess\]::Read\b(?!Write)'
+            foreach ($m in @($Ast.FindAll({ param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst] }, $true))) {
+                $name = $m.Member.Extent.Text.Trim("'", '"')
+                $where = "line $($m.Extent.StartLineNumber): $($m.Extent.Text)"
+                if ($m.Static -and $m.Expression -is [Management.Automation.Language.TypeExpressionAst]) {
+                    $type = $m.Expression.TypeName.FullName
+                    if ($type -match '(?i)^(System\.)?IO\.(File|Directory)$' -and $readOnly -notcontains $name) {
+                        $paths = @($m.Arguments | Select-Object -First $(if ($name -in 'Move', 'Copy', 'Replace') { 2 } else { 1 }))
+                        if (-not (& $fromFolder $m $paths)) { $found.Add($where) }
+                    } elseif ($type -match $writers -and $name -eq 'new' -and $m.Extent.Text -notmatch $readAccess) {
+                        if (-not (& $fromFolder $m @($m.Arguments | Select-Object -First 1))) { $found.Add($where) }
+                    }
+                } elseif (-not $m.Static -and $name -in 'Delete', 'MoveTo', 'CopyTo', 'Create', 'CreateText', 'AppendText', 'OpenWrite', 'Replace') {
+                    if (-not (& $fromFolder $m @($m.Expression))) { $found.Add($where) }
+                }
+            }
+            $writeCommands = 'Set-Content', 'Add-Content', 'Clear-Content', 'Out-File', 'Tee-Object', 'New-Item', 'Remove-Item', 'Move-Item',
+                'Copy-Item', 'Rename-Item', 'Set-Item', 'Export-Clixml', 'Export-Csv', 'sc', 'ac', 'clc', 'ni', 'ri', 'rm', 'rmdir', 'del',
+                'erase', 'rd', 'mi', 'move', 'mv', 'cpi', 'copy', 'cp', 'rni', 'ren', 'si', 'md', 'mkdir', 'epcsv', 'tee'
+            foreach ($c in @($Ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true))) {
+                $name = $c.GetCommandName()
+                $where = "line $($c.Extent.StartLineNumber): $($c.Extent.Text)"
+                $rest = @($c.CommandElements | Select-Object -Skip 1)
+                if ($name -and $writeCommands -contains $name) {
+                    $vars = @(foreach ($x in $rest) { Get-VarNames $x })
+                    if (-not $vars.Count -or -not (& $fromFolder $c @($rest | Where-Object { @(Get-VarNames $_).Count } | Select-Object -First 1))) { $found.Add($where) }
+                }
+                if ($name -eq 'New-Object' -and $c.Extent.Text -match '(?i)\bNew-Object\s+(-TypeName\s+)?(System\.)?IO\.(StreamWriter|BinaryWriter|FileStream)\b' -and $c.Extent.Text -notmatch $readAccess) {
+                    $ctorArgs = @($rest | Where-Object { $_ -isnot [Management.Automation.Language.CommandParameterAst] -and $_.Extent.Text -notmatch '(?i)^(System\.)?IO\.' })
+                    if (-not (& $fromFolder $c @($ctorArgs | Select-Object -First 1))) { $found.Add($where) }
+                }
+            }
+            foreach ($r in @($Ast.FindAll({ param($n) $n -is [Management.Automation.Language.FileRedirectionAst] }, $true))) {
+                if ($r.Location.Extent.Text -eq '$null') { continue }
+                if (-not (& $fromFolder $r @($r.Location))) { $found.Add("line $($r.Extent.StartLineNumber): $($r.Extent.Text)") }
+            }
+            $found.ToArray()   # unrolled: nothing when every write is under $Folder
+        }
+        function Get-Ast([string]$Text) { [Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$null) }
+    }
+    It 'T100-22 $script:AllHistoryLines is exactly the 12 names, and no other script lists them all' {
+        & (Get-Module DayHistory) { $script:AllHistoryLines } | Should -BeExactly $Twelve
+        $files = @(Get-ChildItem (Join-Path (Get-RepoRoot) 'modules') -Filter '*.psm1') + @(Get-Item (Join-Path (Get-RepoRoot) 'SRRVRR.ps1'))
+        $lists = foreach ($f in $files) {
+            foreach ($a in (Get-ScriptAst $f.FullName).FindAll({ param($n) $n -is [Management.Automation.Language.ArrayLiteralAst] }, $true)) {
+                $values = @($a.Elements | Where-Object { $_ -is [Management.Automation.Language.StringConstantExpressionAst] } | ForEach-Object { $_.Value })
+                if (@($Twelve | Where-Object { $values -ccontains $_ }).Count -eq $Twelve.Count) { "$($f.Name):$($a.Extent.StartLineNumber)" }
+            }
+        }
+        @($lists).Count | Should -Be 1 -Because "the 12 names are listed once ($(@($lists) -join ', '))"
+        @($lists)[0] | Should -Match '^DayHistory\.psm1:'
+    }
+    It 'T100-22 Get-HistoryLineSet returns only those names, once each, in their order, for every combination of its inputs' {
+        $subsets = @(@(), @('Plex'), @('Valheim'), @('Plex', 'Valheim'), @('Valheim', 'Plex'))
+        $n = 0
+        foreach ($ws in $true, $false) { foreach ($svc in $subsets) { foreach ($gpu in $true, $false) { foreach ($smi in $true, $false) { foreach ($prefix in 'none', 'clocks_event_reasons') {
+            $why = "Workstation $ws, Services [$($svc -join ',')], Gpu $gpu, Smi $smi, SmiPrefix $prefix"
+            $set = @(Get-HistoryLineSet -Plan @{ Workstation = $ws } -Services $svc -Gpu $gpu -Smi $smi -SmiPrefix $prefix)
+            @($set | Where-Object { $Twelve -cnotcontains $_ }) | Should -BeNullOrEmpty -Because $why
+            @($set | Select-Object -Unique).Count | Should -Be $set.Count -Because "$why (no name twice)"
+            $set | Should -BeExactly @($Twelve | Where-Object { $set -ccontains $_ }) -Because "$why (in the order of the 12)"
+            foreach ($always in 'cpu', 'mem', 'gpu', 'rx', 'tx') { $set | Should -Contain $always -Because $why }
+            $n++
+        } } } } }
+        $n | Should -Be 80
+    }
+    It 'T100-22 Get-HistoryReadings handles each of the 12 names: a number from a full state' {
+        $state = @{ cpu = 12.5; memUsed = 3337; gpu = 40; gpuTemp = 65; rx = 1500.5; tx = 200; gpuPower = 180.25
+                    gpuMem = 2.5 * 1GB; gpuShared = 0.5 * 1GB
+                    activity = @{ Plex = @{ streams = 3; transcoding = 1; items = @() }; Valheim = @{ players = 4; maxPlayers = 10; names = @() } } }
+        foreach ($name in $Twelve) {
+            $r = @(Get-HistoryReadings -State $state -TotalRam 10000 -Lines @($name))
+            $r.Count | Should -Be 1 -Because $name
+            $r[0] | Should -BeOfType [double]
+            [double]::IsNaN($r[0]) | Should -BeFalse -Because "$name has a reading in a full state"
+        }
+    }
+    It 'T100-22 no *-Csv cmdlet is used in DayHistory.psm1 or Counters.psm1' {
+        foreach ($p in $DayPath, $CountersPath) {
+            $names = @((Get-ScriptAst $p).FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+            @($names | Where-Object { $_ -match '(?i)-Csv$|^(epcsv|ipcsv)$' }) | Should -BeNullOrEmpty -Because (Split-Path -Leaf $p)
+        }
+    }
+    It 'T100-22 the write check finds writes that don''t come from $Folder in sample code, and passes ones that do' {
+        $bad = @(
+            'function F { param([string]$Folder) [IO.File]::WriteAllText(''C:\x.txt'', ''a'') }'
+            'function F { param([string]$Folder) $p = Join-Path $env:TEMP ''x''; [IO.File]::AppendAllText($p, ''a'') }'
+            'function F { param([string]$Folder) [System.IO.File]::Delete($env:TEMP + ''\x'') }'
+            'function F { param([string]$Folder) [IO.File]::Move([IO.Path]::Combine($Folder, ''a''), ''C:\b'') }'
+            'function F { param([string]$Path) [IO.File]::Delete($Path) }'
+            'function F { param([string]$Folder) [IO.Directory]::CreateDirectory(''C:\elsewhere'') }'
+            'function F { param([string]$Folder) Set-Content -LiteralPath "$env:TEMP\x" -Value 1 }'
+            'function F { param([string]$Folder) ''x'' | Out-File C:\out.txt }'
+            'function F { param([string]$Folder) ''x'' > C:\out.txt }'
+            'function F { param([string]$Folder) $w = New-Object IO.StreamWriter ''C:\x''; $w.Dispose() }'
+            'function F { param([string]$Folder) $s = New-Object IO.FileStream -ArgumentList ''C:\x'', ([IO.FileMode]::Create) }'
+            'function F { param([string]$Folder) (New-Object IO.FileInfo ''C:\x'').Delete() }'
+            '[IO.File]::WriteAllText([IO.Path]::Combine($Folder, ''x''), ''a'')'
+        )
+        foreach ($code in $bad) { @(Find-WriteOutsideFolder (Get-Ast $code)).Count | Should -BeGreaterThan 0 -Because "[$code] writes outside `$Folder" }
+        $good = @(
+            'function F { param([string]$Folder) $p = [IO.Path]::Combine($Folder, ''a.csv''); [IO.File]::AppendAllText($p, ''x'') }'
+            'function F { param([string]$Folder) [void][IO.Directory]::CreateDirectory($Folder); $b = $Folder + ''\a.bad''; [IO.File]::Move([IO.Path]::Combine($Folder, ''a''), $b) }'
+            'function F { param([string]$Folder) foreach ($fi in (New-Object IO.DirectoryInfo -ArgumentList $Folder).GetFiles()) { $fi.Delete() } }'
+            'function F { param([string]$Folder) $k = New-Object System.Collections.Generic.List[object]; foreach ($fi in [IO.Directory]::GetFiles($Folder)) { $k.Add(@{ I = $fi }) }; foreach ($x in $k) { [IO.File]::Delete($x.I) } }'
+            'function F { param([string]$Path) [IO.File]::ReadAllText($Path); $s = New-Object IO.FileStream -ArgumentList $Path, ([IO.FileMode]::Open), ([IO.FileAccess]::Read); [IO.File]::Exists(''C:\x'') }'
+        )
+        foreach ($code in $good) { @(Find-WriteOutsideFolder (Get-Ast $code)) | Should -BeNullOrEmpty -Because "[$code] writes only under `$Folder" }
+    }
+    It 'T100-22 DayHistory.psm1 writes only under its $Folder, and its C# touches no files' {
+        $ast = Get-ScriptAst $DayPath
+        Find-WriteOutsideFolder $ast | Should -BeNullOrEmpty
+        # The check means something only on the module's real writes: it finds them.
+        $writes = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static -and
+            $n.Expression -is [Management.Automation.Language.TypeExpressionAst] -and $n.Expression.TypeName.FullName -match '^(System\.)?IO\.(File|Directory)$' -and
+            $n.Member.Extent.Text -in 'AppendAllText', 'Move', 'Delete', 'CreateDirectory' }, $true))
+        $writes.Count | Should -BeGreaterOrEqual 4
+        $csharp = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-Type' }, $true) |
+            ForEach-Object { $_.CommandElements } | Where-Object { $_ -is [Management.Automation.Language.StringConstantExpressionAst] -and $_.Value.Length -gt 200 } | ForEach-Object { $_.Value })
+        $csharp.Count | Should -BeGreaterThan 0 -Because 'DayHistory.psm1 compiles the store and the CSV lines'
+        foreach ($code in $csharp) { $code | Should -Not -Match '\bSystem\.IO\b|\bFile\s*\.|\bDirectory\s*\.|FileStream|StreamWriter|FileInfo|DirectoryInfo|\bPath\s*\.' }
+    }
+    It 'T100-22 DayHistory.psm1 and Counters.psm1 are ASCII' {
+        foreach ($p in $DayPath, $CountersPath) {
+            $bytes = [IO.File]::ReadAllBytes($p)
+            $at = [Array]::FindIndex($bytes, [Predicate[byte]] { param($b) $b -gt 127 })
+            $at | Should -Be -1 -Because "$(Split-Path -Leaf $p) is ASCII (first other byte at offset $at)"
+        }
+    }
+}
+#endregion 100

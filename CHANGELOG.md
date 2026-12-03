@@ -9,6 +9,15 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Added
+- (#100) **The 24-hour history, in the server.** SRRVRR keeps one sample every 10 seconds of each graph line, the highest
+  reading in that window, for 24 hours: 8,640 samples a line in memory, and hourly files in `state\history24\`
+  (numbers only; files over 25 hours old are deleted, the folder stays under 10 MB; older versions ignore it). After a
+  restart the files are read back, and the time it was stopped is a gap. `/history?range=1h|6h|24h` and
+  `/history?from=<ms>&to=<ms>` return at most 900 points a line, each the peak of its bucket, with `loading`; `/history`
+  with no query is unchanged. `tools\Measure-SRRVRR.ps1` now times `/history?range=24h` (budget 50 ms p95 and 100 KB).
+  README: "24-hour history".
+
 ## [0.10.0] - 2026-12-02
 
 There is no 0.9.0: the transfer monitor planned for it was shelved before release.

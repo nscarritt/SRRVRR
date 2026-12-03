@@ -5,6 +5,9 @@
     MemoryVsPreviousReleaseMBMax  = 25
     StatsP95MsMax                 = 30
     HistoryMsMax                  = 50
+    # The 24-hour history (the v0.11.0 spec, section 6): /history?range=24h, p95 and size.
+    HistoryRangeMsMax             = 50
+    HistoryRangeKBMax             = 100
     EventsMsMax                   = 50
     PageLoadMsMax                 = 150
     StartupSecondsMax             = 20

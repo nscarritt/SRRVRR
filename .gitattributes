@@ -8,3 +8,6 @@ docs/ export-ignore
 
 # Batch files need CRLF to run reliably in cmd.exe.
 *.bat text eol=crlf
+
+# History fixtures are compared as they are; leave their line endings alone.
+tests/fixtures/history24/** -text

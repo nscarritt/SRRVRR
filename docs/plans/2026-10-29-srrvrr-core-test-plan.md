@@ -3,7 +3,9 @@
 Status: draft for the owner's review. Covers stories #47 to #51 (milestone v0.7.0) against the design spec
 `docs/specs/2026-10-28-srrvrr-core-design.md`. Extended for v0.8.0 (#62, #63, #65, #66): sections 6.6 to 6.9
 and their rows in section 7, against `docs/specs/2026-11-06-srrvrr-v0.8.0-design.md`; and for v0.10.0 (#90 to
-#93): sections 6.10 to 6.13 and their rows in section 7, against `docs/specs/2026-11-26-srrvrr-workstation-design.md`.
+#93): sections 6.10 to 6.13 and their rows in section 7, against `docs/specs/2026-11-26-srrvrr-workstation-design.md`;
+and for v0.11.0 (#100 to #103): sections 6.14 to 6.17 and their rows in section 7, against
+`docs/specs/2026-11-29-srrvrr-v0.11.0-history-design.md`.
 
 ## Contents
 - [1. Scope and coverage goals](#1-scope-and-coverage-goals)
@@ -775,7 +777,7 @@ Files: `tests\Workstation.Tests.ps1` (region 90), `tests\Settings.Tests.ps1`, `t
 | T90-06 | RL2, AD1 | U | `Format-RoleLines` for both plans | Server: exactly `Role: Server`; Workstation: exactly the two lines in Shared interfaces | - |
 | T90-07 | RL2 | K | A Workstation test build (unelevated) | `/stats` `services` is empty and has no `activity`; the console and the log have no Valheim, Plex or "network tracking is on" lines, and have "Per-program network tracking: not used on a workstation" | NTB |
 | T90-08 | RL4 | K | A test build with no `Role` | `/stats` key paths are `v0.8.0-shape.json`'s plus `hostName` and `role`; `hostName` `SRRVRR`, `role` `server` | NTB, FX |
-| T90-09 | RL4 | K | A test build with `Role = 'Workstation'`, `DisplayName = 'TEST-PC'` | `hostName` `TEST-PC`, `role` `workstation`; `/history` lines exactly cpu, mem, gpu, rx, tx, vram, vramShared | NTB |
+| T90-09 | RL4 | K | A test build with `Role = 'Workstation'`, `DisplayName = 'TEST-PC'` | `hostName` `TEST-PC`, `role` `workstation`; `/history` lines exactly the line set for a Workstation build (T100-01); v0.10.0's cpu, mem, gpu, rx, tx, vram, vramShared are a subset | NTB |
 | T90-10 | RL2 | U X | A Workstation settings table with every server-only setting valid; then with `ValheimPort` 0 | Loads; then the usual `ValheimPort` error (validated, then ignored) | - |
 | T90-11 | RL5 | J | `cardsFor('server')`, `cardsFor('workstation')`, `cardsFor(undefined)` | `{proc:true, vram:false, ai:false, top:false}`; `{proc:false, vram:true, ai:true, top:true}`; the server's | - |
 | T90-12 | RL3 | J | `hostTitle({hostName:'DEV-PC'})`, `hostTitle({})` | `DEV-PC`; `SRRVRR` | - |
@@ -858,6 +860,80 @@ Files: `tests\Settings.Tests.ps1`, `tests\Workstation.Tests.ps1` (region 93, and
 | T93-18 | WB1 | P | `Measure-SRRVRR.ps1 -Budgets tools\budgets.workstation.psd1` with the fake off, idle and slow | Within the workstation budgets; the slow sampler's worst pass for each, recorded | MS, FCU |
 | T93-19 | B8, AS6 | A | `docs\uat\v0.10.0-workstation.md` part A | The spec's story 4 row | - |
 
+### 6.14 #100 The 24-hour store and `/history` ranges (v0.11.0)
+
+Files: `tests\DayHistory.Tests.ps1`, `tests\Counters.Tests.ps1`, `tests\Web.Tests.ps1`, `tests\Static.Tests.ps1`, `tests\Smoke.Tests.ps1`, `tests\Tools.Tests.ps1`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T100-01 | DH1 | U | `Get-HistoryLineSet` for: Server with Plex, Valheim, a GPU and nvidia-smi; Server with no services and no nvidia-smi; Workstation with prefix `clocks_event_reasons`; Workstation with prefix `none`; Workstation with no GPU | Exactly: `cpu, mem, gpu, gpuTemp, rx, tx, plexStreams, plexTranscodes, valheimPlayers`; `cpu, mem, gpu, rx, tx`; `cpu, mem, gpu, gpuTemp, rx, tx, vram, vramShared, gpuPower`; the same without `gpuPower`; `cpu, mem, gpu, rx, tx, vram, vramShared` | - |
+| T100-02 | DH1, DH2 | U | `Get-HistoryReadings` with a full state; with `activity.Plex = @{ error = ... }`, Valheim missing, `gpuTemp` `$null`; with `streams = 0`; with `TotalRam` 0; with a string in `cpu` | The values, with mem rounded to 1 decimal; NaN for the error, missing and `$null` readings; 0 for the real 0; NaN for mem; NaN for the string | - |
+| T100-03 | DH1 | U | `Offer` readings at t0 to t0+9 s, with cpu 5, 9, 3 and NaN; then one at t0+10 s | One stored sample at `T` = t0 with cpu 9; a column that was NaN all window is NaN; `Pending` holds one sample; `Copy()` before t0+10 s holds nothing | CLK |
+| T100-04 | DH3 | U X | Offers at t0+0 to 25 s, then at t0+5 s (the clock stepped back), then onward to t0+40 s; then a jump to t0+120 s | The window open at the step is dropped; no sample has a `T` at or before one already stored; `Pending` `T`s are strictly increasing; the jump leaves NaN slots, not copies | CLK |
+| T100-05 | DH3 | U | A store of 5 slots; 7 finished windows | `Copy()` holds the last 5, oldest first; `NewestT` is the 7th's `T`; the default `New-DayStore` has 8,640 slots of 10,000 ms | - |
+| T100-06 | DH3 | U | `Merge` into a store with live samples: an older missing slot; a slot holding a live sample; a `T` older than the ring; a `T` after `NewestT`; a `T` after now; a `T` not on a step; into an empty store | Written; kept live (returns false); ignored for each of the next four; written, with `NewestT` set | - |
+| T100-07 | DH3 | I | Two runspaces: one offers 100,000 readings, the other loops `Copy()` and `RangeJson` | No exception; every copy is in time order | TH |
+| T100-08 | DH6 | U | A full store; `RangeJson` for 24 h, 6 h, 1 h and a 9-minute window; a bucket with samples 3, 9 and NaN; an empty bucket | `bucketMs` 100000, 30000, 10000 and 10000; at most 900 points per line (24 h: at most 865); `fromMs % bucketMs` is 0; `toMs` is the end of the last bucket; 9; `null` | - |
+| T100-09 | DH6 | U | `RangeJson` for a window before the store, one after it, and `to == from`; with `Loading` true; under `de-DE`; a value of -0.04 | Empty arrays with every column present, `bucketMs` 10000; `"loading":true`; `.` as the decimal point; `0`, not `-0` | - |
+| T100-10 | DH6, B10 | U | A full store of 12 lines; `RangeJson` for 24 h, 20 times | The body is at most 100 KB; the median time is printed (informational on CI) | - |
+| T100-11 | DH4 | U | `Get-DayFileName` for 2026-11-01 05:30 UTC and 06:30 UTC (US clocks fall back at 06:00 UTC); 2026-11-29 23:59:59.999 UTC | `2026-11-01T05.csv`, `2026-11-01T06.csv`, `2026-11-29T23.csv`; no local time is used | - |
+| T100-12 | DH4 | U | `Write-DaySamples`: into an empty folder; samples across an hour boundary; into an existing file whose header lacks `gpuTemp` and has `fanRpm`; under `de-DE` | Header, then rows, with NaN as an empty field; two files; rows in that file's columns (`fanRpm` empty, `gpuTemp` not written); `.` decimals; UTF-8 with no BOM and `\n` endings | TH |
+| T100-13 | DH4 | U X | `Write-DaySamples` into a read-only folder; into a missing folder; to a `$Folder` changed between calls (a switch to the fallback folder) | `Ok = $false` with a message, never a throw; the folder is created; the second call writes to the new folder | TH |
+| T100-14 | DH3, DH4 | U X | `SrrDayCsv.Parse` over `mixed\` and `bad-header\` | The extra column is ignored; `gpuTemp` is NaN; the damaged row counts once in `BadRows`; an empty last line is skipped without counting; the out-of-order and future rows are skipped; `bad-header` gives `BadHeader` | FX |
+| T100-15 | DH5 | U | `Import-DayHistory` over `good\` plus a generated 2 MB + 1 byte file and `bad-header\`, into a store holding one live sample | Merged oldest first; the live sample kept; the big file in `Skipped` and never opened (the test holds it open with `FileShare.None`, and no error is reported for it); the bad one renamed `.bad`; `Loading` false afterwards, also when a file throws | FX, TH |
+| T100-16 | DH4 | U | `Remove-OldDayFiles` at a fixed `NowMs`, with hours that ended 25 h 30 min, 24 h 30 min and 23 h 30 min before it, `notes.txt`, a subfolder, an old `.bad`, and 12 MB of generated hours | The first hour and `notes.txt` deleted; the other two kept; the subfolder kept; the old `.bad` deleted by age; the oldest hours deleted until the folder is at most 10 MB | FX, TH |
+| T100-17 | DH7 | I | GET `/history` with no query from the test server, with a Server line set that includes the new lines | 200; `version` 1; `stepMs` 1000; every line at 900 values; the v0.10.0 lines and the new ones | TH |
+| T100-18 | DH6 | I | GET `/history?range=1h`, `6h` and `24h` | 200; `application/json; charset=utf-8`; `Cache-Control: no-store`; `version` 2 with `stepMs`, `fromMs`, `toMs`, `bucketMs`, `loading` and `lines` | TH |
+| T100-19 | DH6 | I X | `range=2h`, `range=`, `range=1h&range=24h`, `range=1h&from=1`, only `from`, only `to`, `from=abc`, `from=-5`, `from=1e309`, 16 digits, `to < from`; then `to == from` | 400 with a plain message for each, never 500; 200 with empty arrays | TH |
+| T100-20 | DH6, B3, B10 | I | 50 GETs of `range=24h` on a full store, with `/stats` requested between them | p95 under 50 ms for `range=24h` and under 30 ms for `/stats` | TH |
+| T100-21 | DH1, DH7, DH8 | I | `Invoke-FastTick` with the fake reader and a Server state whose activity holds canary player, title and process names, 12 ticks across a 10-second mark; then `Write-DaySamples` and `Save-History` into `TestDrive:\state` | The 15-minute store gets every line on each tick; the 24-hour store gets one sample with each line's maximum; `Pending` holds one; `Assert-NoCanary` over `state\` finds nothing | FCR, FPS, TH |
+| T100-22 | DH8 | S | `DayHistory.psm1`, `Counters.psm1` | `$script:AllHistoryLines` is exactly the 12 names; `Get-HistoryLineSet` returns only those names for every combination of its inputs; `Get-HistoryReadings` handles each of them; no `*-Csv` cmdlet is used; the only path DayHistory writes is under its `$Folder`; ASCII | - |
+| T100-23 | DH4, DH5 | K | A test build; wait up to 20 s after it serves; restart it; then request `/stats` 20 times while it loads a generated 24-hour folder | `state\history24\<hour>.csv` exists within 20 s of serving, with a header and rows; after the restart, `/history?range=1h` holds the earlier samples, a gap, then new ones; `loading` goes from true to false; `/stats` p95 is under 30 ms while loading | NTB |
+| T100-24 | DH7 | K | `/history` with no query from a Server test build and from a Workstation test build | Every v0.10.0 line, plus exactly the build's new lines (T90-09 as changed in Task 4) | NTB |
+| T100-25 | B3, B10 | U | `Measure-SRRVRR.ps1` against a fake server; budgets with `HistoryRangeMsMax` and `HistoryRangeKBMax` | It prints the `range=24h` p95 and size; it fails with a line naming the budget when either is over | TH |
+| T100-26 | DH4 | K | A test build runs 30 s, then `-Stop` | The last finished samples are in the file (the stop saver drained `Pending`); `stopped: requested` | NTB |
+| T100-27 | B8, DH4, DH5 | A | `docs\uat\v0.11.0-history.md`, the store steps | The night is in the files; the restart gap is about a minute | - |
+
+### 6.15 #101 The page, ranges, zoom and the hover readout (v0.11.0)
+
+Files: `tests\js\ranges.test.js`, `tests\js\history.test.js`, `tests\Page.Tests.ps1`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T101-01 | DG1 | J | `rangeFromStorage` with nothing, `'60'`, `'900'`, `'1h'`, `'6h'`, `'24h'`, `'abc'`, and storage that throws; then `saveRange(s, '6h')` | `live`, `live`, `15m`, `1h`, `6h`, `24h`, `live`, `live`; `'6h'` written | tests\js |
+| T101-02 | DG1 | J | `historyUrl('live')`, `('15m')`, `('1h')`, `('24h', {from: 1000, to: 2000})` | `/history`, `/history`, `/history?range=1h`, `/history?from=1000&to=2000` | tests\js |
+| T101-03 | DG2 | J | `zoomWindow` over a 24 h view of 900 px: a drag from 100 to 400 px; from 400 to 100 px; 3 px; 0.5 px wide at the end of the view | The same `{from, to}` for both, whole ms; `null`; a 60,000 ms window inside the view | tests\js |
+| T101-04 | DG2 | J | `pointAt` at x 0, the middle, and width; `readoutText` for a Server point with all lines; with a `null` CPU; for a Workstation point | 0, the middle index, `count - 1`; the exact text in line order; `CPU n/a`; `GB` and `W` parts, and no counts | tests\js |
+| T101-05 | DG3 | J | `mergeLive` with a live reading inside the newest bucket (higher, then lower); one at `view.toMs`; one with `gpuTemp` `null` | The bucket becomes the higher value and stays there; a new bucket is appended and the oldest dropped, with `toMs` moved by `bucketMs`; `null` doesn't lower the bucket | tests\js |
+| T101-06 | DG3 | J | `needsRangeRefetch` before `toMs`; after `toMs` but 5 s since the last fetch; after both | `false`, `false`, `true` | tests\js |
+| T101-07 | DG1 | S | `web\index.html` | `#range` has exactly five buttons, `data-r` `live`, `15m`, `1h`, `6h`, `24h`, in that order; `#zoomBack` and `#rangeNote` exist and are `hidden` | - |
+| T101-08 | B8, DG1, DG2 | A | The UAT's page steps | Ranges, zoom, Back and hover work as the spec says; the choice is remembered | - |
+
+### 6.16 #102 What happened, markers, the summary line and the new lines (v0.11.0)
+
+Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T102-01 | DW1 | J | `markersFor` with events before, inside and at the end of the range, and severities `flag`, `warn`, `info` and `odd` | Only the ones inside, with `fromMs <= time < toMs`, oldest first; `sev` `flag`, `warn`, `info`, `info`; `title` from `bannerFor` | tests\js |
+| T102-02 | DW2 | J | `alertCount` with 2 warn, 1 flag and 3 info in range; with 1,000 events whose oldest is after `fromMs` | `{n: 3, atLeast: false}`; `atLeast: true` | tests\js |
+| T102-03 | DW2 | J | `summaryText` for a 24 h view built in the test, `timeZone` `'UTC'` | Exactly the spec's line: `Last 24 h: 2 alerts · restarted at 3:02 AM · CPU peak 93% at 2:14 AM · GPU 71 °C at 2:15 AM · Plex 3 streams at 9:40 PM · Valheim 4 players at 8:05 PM` | tests\js |
+| T102-04 | DW2, DH2 | J | `summaryText` with no events; 1 warn; 2 `started`; no `gpuTemp` line; Plex peak 0; Plex all `null`; peak 1 stream and 1 player; a zoom view | `No alerts`; `1 alert`; `restarted 2 times`; no GPU part; no Plex part (either case); `1 stream`, `1 player`; a label of `2:00 AM to 3:00 AM` | tests\js |
+| T102-05 | DW3 | J | `powerPercent(225, 450)`, `(500, 450)`, `(100, 0)`, `(null, 450)`, `(100, null)` | 50, 100, `null`, `null`, `null` | tests\js |
+| T102-06 | DW3 | J | `activityShown` with `plexStreams`, with `valheimPlayers`, with neither | `true`, `true`, `false` | tests\js |
+| T102-07 | DW1 | J | `eventsDue` when opened; when a new event arrives 5 s after the last fetch; when one arrives 12 s after | `true`, `false`, `true` | tests\js |
+| T102-08 | DW3 | S | `web\index.html` | `#actCard` exists, is `hidden`, holds `canvas#actC`, and sits after the Network tile and before `#aiCard`; `#summary` exists and is `hidden` | - |
+| T102-09 | DW1 | J | `markersFor` and the summary with an event whose data holds `<img src=x onerror=alert(1)>` | It shows as text: the tooltip and summary strings come through `esc` | tests\js |
+| T102-10 | B8, DW1 to DW3 | A | The UAT's overnight steps | The summary and markers match what happened overnight; the Activity graph and GPU lines show | - |
+
+### 6.17 #103 Release v0.11.0
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T103-01 | DR1, DH7 | K | `tests\Smoke.Tests.ps1` with the `Rollback` tag: v0.11.0, then v0.10.0 (`feature/93-ai-server` or the tag), then `v0.8.0`, then v0.11.0, on one `-DataPath` | Each starts and serves; v0.10.0 and v0.8.0 each show their 15 minutes from `history.json`; `history24\`'s file hashes are unchanged by them; v0.11.0 shows its earlier samples plus a gap | NTB |
+| T103-02 | B1, B2, B3, B7 | P | Measure and a 10-minute soak on ALEXANDRIA, beside an unelevated v0.10.0 test copy | Within the budgets; memory within 25 MB of v0.10.0 | MS |
+| T103-03 | B8 | A | The combined UAT, signed off | The owner's OK in the release PR | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -866,16 +942,16 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 
 | Req | Spec section | Requirement (short) | Tests |
 |---|---|---|---|
-| B1 | Budgets | SRRVRR's own CPU at most 1% of the machine over 60 s | T47-28, T48-69, T49-29, T50-54, T65-11, T90-15 |
-| B2 | Budgets | Private bytes after 60 min within 25 MB of the previous release | T50-56 (soak before the release; the per-PR runs record the 60 s figure) |
-| B3 | Budgets | `/stats` p95 30 ms, also while `/history` and `/events` are requested | T47-28, T49-07, T49-29, T50-43, T50-54, T50-58, T65-11, T90-15 |
+| B1 | Budgets | SRRVRR's own CPU at most 1% of the machine over 60 s | T47-28, T48-69, T49-29, T50-54, T65-11, T90-15, T103-02 |
+| B2 | Budgets | Private bytes after 60 min within 25 MB of the previous release | T50-56 (soak before the release; the per-PR runs record the 60 s figure), T103-02 |
+| B3 | Budgets | `/stats` p95 30 ms, also while `/history` and `/events` are requested | T47-28, T49-07, T49-29, T50-43, T50-54, T50-58, T65-11, T90-15, T100-20, T100-25, T103-02 |
 | B4 | Budgets | Page load 150 ms | T47-28 |
 | B5 | Budgets | Startup to serving 20 s | T47-28, T48-51, T65-11, T90-15 |
 | B6 | Budgets | Tick median within 10% (or 5 ms) of PR 1's | T47-16, T47-28, T48-69, T49-29, T50-54, T90-15 |
-| B7 | Budgets | Disk writes up to 100 MB a day | T48-69, T49-29, T50-54 |
-| B8 | Budgets | UAT about 15 minutes per PR | UAT only (a duration, timed by the owner): T47-35, T48-70, T49-30, T50-55, T51-10, T90-17, T91-18, T92-14, T93-19 |
+| B7 | Budgets | Disk writes up to 100 MB a day | T48-69, T49-29, T50-54, T103-02 |
+| B8 | Budgets | UAT about 15 minutes per PR | UAT only (a duration, timed by the owner): T47-35, T48-70, T49-30, T50-55, T51-10, T90-17, T91-18, T92-14, T93-19, T100-27, T101-08, T102-10, T103-03 |
 | B9 | Budgets | `tickMs` in `/stats`; `tools\Measure-SRRVRR.ps1`, read-only | T47-16, T47-26, T47-27 |
-| B10 | Budgets | `/history` and `/events` 50 ms each | T49-20, T50-43 |
+| B10 | Budgets | `/history` and `/events` 50 ms each | T49-20, T50-43, T100-10, T100-20, T100-25 |
 | B11 | Budgets | Slow new work after serving; share list via CIM | T48-10, T48-51 (plus a `Static.Tests.ps1` check that no module calls `Get-SmbShare`, part of T50-06's AST pass) |
 | F1 | 1 | The files and modules in the spec's table | T47-01, T47-07, T47-09, T47-11 to T47-15, T47-19, T47-31 |
 | F2 | 1 | Same entry path and command line | T47-04, T47-30 |
@@ -1041,8 +1117,23 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | SB1 | 0.10 s8 | New cards render from one host's `/stats` passed in, into the element given | T92-10, T93-15 |
 | WB1 | 0.10 s13 | The Workstation budgets against #90's workstation baseline | T90-16, T91-17, T92-13, T93-18 |
 | AD1 | 0.10 s12 | The new startup log lines | T90-06, T90-14, T91-16, T92-12, T93-02, T93-17 |
+| DH1 | 0.11 s1 | The lines, and the 10-second maximum | T100-01, T100-02, T100-03, T100-21 |
+| DH2 | 0.11 s1 | A failed source is a gap, never 0 | T100-02, T102-04 |
+| DH3 | 0.11 s2 | The store, the merge and the clock | T100-04, T100-05, T100-06, T100-07, T100-14 |
+| DH4 | 0.11 s2 | The hourly files and their bounds | T100-11, T100-12, T100-13, T100-14, T100-16, T100-23, T100-26, T100-27 |
+| DH5 | 0.11 s2 | Loading after serving | T100-15, T100-23, T100-27 |
+| DH6 | 0.11 s3 | `/history` ranges | T100-08, T100-09, T100-10, T100-18, T100-19, T100-20 |
+| DH7 | 0.11 s1, s5 | The 15-minute store gains the lines, and rollback stays safe | T100-17, T100-21, T100-24, T103-01 |
+| DH8 | 0.11 s1, s2 | No names on disk | T100-21, T100-22 |
+| DG1 | 0.11 s4 | The range buttons | T101-01, T101-02, T101-07, T101-08 |
+| DG2 | 0.11 s4 | Zoom and the hover readout | T101-03, T101-04, T101-08 |
+| DG3 | 0.11 s4 | Live updates in a range | T101-05, T101-06 |
+| DW1 | 0.11 s4 | The markers | T102-01, T102-07, T102-09, T102-10 |
+| DW2 | 0.11 s4 | The summary line | T102-02, T102-03, T102-04 |
+| DW3 | 0.11 s1, s4 | The new lines and the Activity graph | T102-05, T102-06, T102-08, T102-10 |
+| DR1 | 0.11 s5 | The rollback | T103-01 |
 
-**Coverage of this table:** 175 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 190 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 15 for v0.11.0); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

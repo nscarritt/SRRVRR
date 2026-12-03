@@ -170,13 +170,15 @@ function New-FastTickContext {
     param(
         [scriptblock]$Reader, [scriptblock]$Processes, [scriptblock]$Tracer, [object[]]$Services, [double]$TotalRam,
         [string]$GpuLuid, [int]$Cores, [string[]]$CpuCounter, $TickStopwatch, $IntervalStopwatch, $History,
-        [bool]$Workstation = $false, [double]$GpuTotal = 0
+        [bool]$Workstation = $false, [double]$GpuTotal = 0, $Day = $null, [string[]]$Lines = $null
     )
+    # Without -Lines the history lines are what v0.10.0 kept (the 15-minute store ignores names it doesn't hold).
+    if (-not $Lines) { $Lines = @('cpu', 'mem', 'gpu', 'rx', 'tx') + $(if ($Workstation) { @('vram', 'vramShared') } else { @() }) }
     @{
         Reader = $Reader; Processes = $Processes; Tracer = $Tracer; Services = $Services; TotalRam = $TotalRam
         GpuLuid = $GpuLuid; Cores = $Cores; CpuCounter = $CpuCounter; TickStopwatch = $TickStopwatch
         IntervalStopwatch = $IntervalStopwatch; CpuTimes = @{}; History = $History
-        Workstation = $Workstation; GpuTotal = $GpuTotal; Spill = (New-SpillWatch)
+        Workstation = $Workstation; GpuTotal = $GpuTotal; Spill = (New-SpillWatch); Day = $Day; Lines = $Lines
     }
 }
 
@@ -218,13 +220,10 @@ function Invoke-FastTick {
             # The graph history (modules\History.psm1): memory as a percent of the total, like the page draws it.
             if ($Context.History) {
                 $ms = $Now.ToUnixTimeMilliseconds(); $h = $Context.History
-                $h.Append('cpu', $State.cpu, $ms); $h.Append('gpu', $State.gpu, $ms)
-                $h.Append('mem', $(if ($Context.TotalRam) { [math]::Round(100 * $State.memUsed / $Context.TotalRam, 1) }), $ms)
-                $h.Append('rx', $State.rx, $ms); $h.Append('tx', $State.tx, $ms)
-                if ($Context.Workstation) {
-                    $h.Append('vram', [math]::Round($State.gpuMem / 1GB, 2), $ms)
-                    $h.Append('vramShared', [math]::Round($State.gpuShared / 1GB, 2), $ms)
-                }
+                $lines = $Context.Lines
+                $readings = [double[]]@(Get-HistoryReadings -State $State -TotalRam $Context.TotalRam -Lines $lines)
+                for ($i = 0; $i -lt $lines.Count; $i++) { $h.Append($lines[$i], $readings[$i], $ms) }
+                if ($Context.Day) { $Context.Day.Offer($ms, $readings) }   # the 24-hour store, same readings (modules\DayHistory.psm1)
             }
         }
         return $cur
@@ -242,5 +241,50 @@ function Get-TickWait([DateTime]$Now) {
     $wait
 }
 
+# One history reading as a double: only real numbers count (a string, even '12', and infinity are missing).
+function ConvertTo-HistoryNumber($Value) {
+    if ($null -eq $Value) { return [double]::NaN }
+    if ($Value -is [System.Management.Automation.PSObject]) { $Value = $Value.BaseObject }
+    if ($Value -is [double] -or $Value -is [float] -or $Value -is [int] -or $Value -is [long] -or $Value -is [int16] -or
+        $Value -is [byte] -or $Value -is [decimal] -or $Value -is [uint32] -or $Value -is [uint64] -or
+        $Value -is [uint16] -or $Value -is [sbyte]) {
+        $d = [double]$Value
+        if ([double]::IsInfinity($d)) { return [double]::NaN }
+        return $d
+    }
+    [double]::NaN
+}
+
+# A key of a hashtable (or object), or $null when there is no such key.
+function Get-HistoryField($Table, [string]$Key) {
+    if ($null -eq $Table) { return $null }
+    if ($Table -is [System.Collections.IDictionary]) { if ($Table.Contains($Key)) { return $Table[$Key] }; return $null }
+    $p = $Table.PSObject.Properties[$Key]
+    if ($p) { return $p.Value }
+    $null
+}
+
+# The history readings for $Lines, in that order ([double[]]; NaN where a reading is missing, never 0) (T100-02).
+function Get-HistoryReadings {
+    param([hashtable]$State, [double]$TotalRam, [string[]]$Lines)
+    $activity = Get-HistoryField $State 'activity'
+    foreach ($name in $Lines) {
+        $v = [double]::NaN
+        switch ($name) {
+            { $_ -in 'cpu', 'gpu', 'rx', 'tx', 'gpuTemp', 'gpuPower' } { $v = ConvertTo-HistoryNumber (Get-HistoryField $State $name) }
+            'mem' {
+                $used = ConvertTo-HistoryNumber (Get-HistoryField $State 'memUsed')
+                if ($TotalRam -ne 0 -and -not [double]::IsNaN($used)) { $v = [math]::Round(100 * $used / $TotalRam, 1) }
+            }
+            'plexStreams'    { $v = ConvertTo-HistoryNumber (Get-HistoryField (Get-HistoryField $activity 'Plex') 'streams') }
+            'plexTranscodes' { $v = ConvertTo-HistoryNumber (Get-HistoryField (Get-HistoryField $activity 'Plex') 'transcoding') }
+            'valheimPlayers' { $v = ConvertTo-HistoryNumber (Get-HistoryField (Get-HistoryField $activity 'Valheim') 'players') }
+            'vram'       { $g = ConvertTo-HistoryNumber (Get-HistoryField $State 'gpuMem'); if (-not [double]::IsNaN($g)) { $v = [math]::Round($g / 1GB, 2) } }
+            'vramShared' { $g = ConvertTo-HistoryNumber (Get-HistoryField $State 'gpuShared'); if (-not [double]::IsNaN($g)) { $v = [math]::Round($g / 1GB, 2) } }
+        }
+        [double]$v
+    }
+}
+
 Export-ModuleMember -Function Get-TickWait, Get-CounterDelta, Get-CounterSum, Get-CpuTotal, Get-GpuUsage, Get-GpuMemory, Get-DiskIO,
-    Get-PrivateMemory, Get-ServiceRows, Get-TracerLogEntry, New-FastTickContext, Invoke-FastTick, New-SpillWatch, Update-SpillWatch
+    Get-PrivateMemory, Get-ServiceRows, Get-TracerLogEntry, New-FastTickContext, Invoke-FastTick, New-SpillWatch, Update-SpillWatch, Get-HistoryReadings
