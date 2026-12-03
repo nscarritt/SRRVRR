@@ -228,6 +228,13 @@ Import-Module -Name (Join-Path $PSScriptRoot 'modules\Control.psm1') -Force
 $srrVersion = Get-SrrVersion -Folder $PSScriptRoot
 if ($srrVersion.Note) { Write-Status -Warning $srrVersion.Note }
 
+# A test copy keeps to ports 8190-8199 (settings error, exit 2), and no copy starts on a port something already
+# listens on (refusal, exit 3). Both are checked before anything is opened, so a refused copy leaves nothing behind (#107).
+$copyKind = Get-SrrCopyKind -Folder $PSScriptRoot
+Test-SrrCopyPort -Kind $copyKind -Port $settings.Port
+$listening = try { @([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { [int]$_.Port }) } catch { @() }
+Assert-SrrPortFree -Port $settings.Port -Listening $listening
+
 # The data folder: DataPath if it's there and writable, else this folder; never inside a network share, one copy
 # at a time (the lock stays open while SRRVRR runs), and when elevated only SYSTEM and Administrators can write.
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\DataFolder.psm1') -Force
@@ -1175,7 +1182,11 @@ try {
 } catch {
     $listener = New-Object System.Net.HttpListener
     $listener.Prefixes.Add("http://localhost:$($settings.Port)/")
-    $listener.Start()
+    try { $listener.Start() }
+    catch [System.Net.HttpListenerException] {   # lost a race for the port after the check at startup
+        if ($_.Exception.ErrorCode -in 32, 183) { throw (New-Object SrrRefusalException "port $($settings.Port) is already in use by another program") }
+        throw
+    }
     $url = "http://localhost:$($settings.Port)"
     Write-Status -Warning 'Not running as administrator, so only this machine can open the page.'
 }

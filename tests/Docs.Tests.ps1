@@ -114,6 +114,19 @@ Describe 'T65-10 the drive space settings are documented' {
         }
     }
 }
+Describe 'T107-07 the test copy ports are documented' {
+    It 'T107-07 the README Port row names 8190 to 8199 as the test range and 8090 to 8099 as production, and the exit-code table names a taken port' {
+        $row = [regex]::Match($Readme, '(?m)^\| `Port` \| `8099` \| (.*)\|\s*$').Groups[1].Value
+        $row | Should -Match '8190 to 8199'
+        $row | Should -Match '8090 to 8099'
+        $Readme | Should -Match '(?m)^\| `3` \|.*already in use by another program'
+        $Readme | Should -Match 'is already in use by another program'
+    }
+    It 'T107-07 the range the README names is the one the check enforces' {
+        $e = try { Test-SrrCopyPort -Kind test -Port 8091; $null } catch { $_.Exception }
+        $e.Message | Should -Match '8190 to 8199'
+    }
+}
 Describe 'T51-08 links in the docs' {
     It 'T51-08 every relative link in README.md and docs\*.md reaches a file, and every #anchor a heading' {
         $files = @(Get-Item (Join-Path $Root 'README.md')) + @(Get-ChildItem (Join-Path $Root 'docs') -Filter '*.md' -Recurse)
