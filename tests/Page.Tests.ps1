@@ -145,3 +145,54 @@ Describe 'T90-13 the page''s markup for the roles' {
     }
 }
 #endregion 90
+
+#region 101 Ranges, zoom and the hover readout (#101)
+Describe 'T101-07 the range buttons, Back and the loading note' {
+    BeforeAll {
+        $script:Html = [IO.File]::ReadAllText((Join-Path $Web 'index.html'))
+        # The opening tag of the element with this id (empty when there is none).
+        function Get-OpenTag([string]$Id) { [regex]::Match($Html, '<(\w+)\b[^>]*\bid="' + [regex]::Escape($Id) + '"[^>]*>').Value }
+        # The inner HTML of the element with this id, up to its own closing tag (same-name tags inside are counted).
+        function Get-Inner([string]$Id) {
+            $open = [regex]::Match($Html, '<(\w+)\b[^>]*\bid="' + [regex]::Escape($Id) + '"[^>]*>')
+            if (-not $open.Success) { return $null }
+            $tag = $open.Groups[1].Value
+            $start = $open.Index + $open.Length
+            $depth = 1
+            foreach ($m in [regex]::Matches($Html.Substring($start), '<(/?)' + $tag + '\b[^>]*>')) {
+                if ($m.Groups[1].Value -eq '/') { $depth-- } else { $depth++ }
+                if ($depth -eq 0) { return $Html.Substring($start, $m.Index) }
+            }
+            $null
+        }
+    }
+    It 'T101-07 #range has exactly five buttons: data-r live, 15m, 1h, 6h, 24h in that order, with the text Live, 15m, 1h, 6h, 24h' {
+        $inner = Get-Inner 'range'
+        $inner | Should -Not -BeNullOrEmpty -Because 'index.html has the #range group'
+        $buttons = @([regex]::Matches($inner, '(?s)<button\b([^>]*)>(.*?)</button>'))
+        $buttons.Count | Should -Be 5
+        ([regex]::Matches($inner, '<button\b')).Count | Should -Be 5 -Because 'no other button is inside #range'
+        $r = @($buttons | ForEach-Object { [regex]::Match($_.Groups[1].Value, '\bdata-r="([^"]*)"').Groups[1].Value })
+        ($r -join ',') | Should -BeExactly 'live,15m,1h,6h,24h'
+        $text = @($buttons | ForEach-Object { ($_.Groups[2].Value -replace '<[^>]*>', '').Trim() })
+        ($text -join ',') | Should -BeExactly 'Live,15m,1h,6h,24h'
+        foreach ($b in $buttons) { $b.Groups[1].Value | Should -Match '\btype="button"' }
+    }
+    It 'T101-07 #zoomBack is a hidden button after #range' {
+        $open = Get-OpenTag 'zoomBack'
+        $open | Should -Not -BeNullOrEmpty -Because 'index.html has the Back button'
+        $open | Should -Match '^<button\b'
+        $open | Should -Match '\btype="button"'
+        $open | Should -Match '\shidden(?=[\s/>=])' -Because 'Back shows only while zoomed'
+        $Html.IndexOf('id="zoomBack"') | Should -BeGreaterThan $Html.IndexOf('id="range"')
+    }
+    It 'T101-07 #rangeNote is a hidden div.sub that says Loading earlier history...' {
+        $open = Get-OpenTag 'rangeNote'
+        $open | Should -Not -BeNullOrEmpty -Because 'index.html has the loading note'
+        $open | Should -Match '^<div\b'
+        $open | Should -Match '\bclass="sub"'
+        $open | Should -Match '\shidden(?=[\s/>=])' -Because 'the note shows only while a range loads'
+        Get-Inner 'rangeNote' | Should -Match '^\s*Loading earlier history(\.\.\.|&hellip;|\u2026)\s*$'
+    }
+}
+#endregion 101

@@ -38,8 +38,8 @@ Current version: **0.10.0**. See the [changelog](CHANGELOG.md) for what changed 
 
 ## What it shows
 
-Updated every second, each with a graph of the last 60 seconds or, with the **15 min** button at the
-top, the last 15 minutes (each browser remembers its choice). SRRVRR keeps those 15 minutes itself, so
+Updated every second, each with a graph: Live (the last 60 seconds), 15m, 1h, 6h or 24h, chosen with the buttons at the
+top (each browser remembers its choice; see below). SRRVRR keeps those 15 minutes itself, so
 a page you open, or one that comes back after losing its connection, starts with full graphs. A
 second with no reading (SRRVRR stopped, or the page lost touch) shows as a gap in the line.
 
@@ -581,6 +581,13 @@ line holding the highest reading in that window, so a spike is kept. The samples
 2 MB is never read). The files hold numbers only, never a name, a title or an address. After a restart the files are
 read again (without delaying the start), so the history survives it; the time SRRVRR was stopped is a gap, not zeros.
 A version older than 0.11.0 ignores the folder.
+
+The buttons beside the header (Live, 15m, 1h, 6h, 24h) choose how much the graphs show, and the choice is remembered in
+that browser. Live is the last minute and 15m the last 15 minutes, as before; 1h, 6h and 24h come from the history
+above, and the newest point keeps growing with the live readings. On 1h, 6h and 24h, drag across any graph to zoom to
+that part (a drag under 5 px does nothing, and the smallest window is a minute); a Back button then returns to the
+range, and so does any range button. Moving the mouse over a graph shows a line under the header with the time and
+the values at that moment for every graph (`n/a` where a reading is missing); it works in Live and 15m too.
 
 The code is `SRRVRR.ps1` plus modules in `modules\` (the counter math, settings, and the web server's
 request handling), always loaded from SRRVRR's own folder, never by name. The page is plain files in
