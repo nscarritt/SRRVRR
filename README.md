@@ -10,7 +10,7 @@ browser on your network.
 
 A PowerShell script and its modules. Nothing to install.
 
-Current version: **0.11.0**. See the [changelog](CHANGELOG.md) for what changed in each version.
+Current version: **0.11.1**. See the [changelog](CHANGELOG.md) for what changed in each version.
 
 ## Contents
 
