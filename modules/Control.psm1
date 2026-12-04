@@ -156,6 +156,8 @@ function Get-SrrVersion {
         if ($b -lt 0x20 -or $b -eq 0x7F) { return (& $bad 'has a control character') }
     }
     $text = [Text.Encoding]::ASCII.GetString($line.ToArray())
+    # A checkout of the repository still holds git's unreplaced placeholder; only a release zip has the tag in it.
+    if ($text.StartsWith('$Format:')) { return @{ Version = 'dev'; Note = $null } }
     if (-not $text.Trim()) { return (& $bad 'is empty') }
     if ($text.Length -gt 64) { return (& $bad 'is longer than 64 characters') }
     @{ Version = $text; Note = $null }
