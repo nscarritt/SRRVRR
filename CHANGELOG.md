@@ -9,6 +9,8 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-03
+
 ### Fixed
 - A copy installed from GitHub's release zip showed no version (`dev`, or `unknown` once a test copy's `VERSION` was removed): the zip had no `VERSION` file. The repository now has one holding a placeholder (`export-subst` in `.gitattributes`) that GitHub fills in with the release tag, so the page shows `v0.11.2` and so on. A checkout shows `dev`.
 
@@ -460,7 +462,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/nscarritt/SRRVRR/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/nscarritt/SRRVRR/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/nscarritt/SRRVRR/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/nscarritt/SRRVRR/compare/v0.8.0...v0.10.0
