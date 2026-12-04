@@ -33,6 +33,11 @@ Describe 'T62-01 to T62-03 Get-SrrVersion reads VERSION' {
         $r.Version | Should -Be 'dev'
         $r.Note | Should -BeNullOrEmpty
     }
+    It 'T62-04 says dev, with no note, for the placeholder git archive has not replaced' {
+        $r = Get-SrrVersion -Folder (New-VersionFolder (Get-Ascii "`$Format:%(describe:tags)`$`n"))
+        $r.Version | Should -Be 'dev'
+        $r.Note | Should -BeNullOrEmpty
+    }
     It 'T62-03 says unknown, with a note naming the problem, for <Name>' -ForEach @(
         @{ Name = 'two lines';        Bytes = [Text.Encoding]::ASCII.GetBytes("v0.8.0`nv0.9.0`n"); Match = 'more than one line' }
         @{ Name = '65 characters';    Bytes = [Text.Encoding]::ASCII.GetBytes('x' * 65);         Match = 'longer than 64' }

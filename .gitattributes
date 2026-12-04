@@ -6,6 +6,9 @@ docs/ export-ignore
 .gitattributes export-ignore
 .gitignore export-ignore
 
+# VERSION holds a placeholder that git archive (and GitHub's release zip) replaces with the tag, such as v0.11.1.
+VERSION export-subst text eol=lf
+
 # Batch files need CRLF to run reliably in cmd.exe.
 *.bat text eol=crlf
 

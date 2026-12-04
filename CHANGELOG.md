@@ -9,6 +9,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Fixed
+- A copy installed from GitHub's release zip showed no version (`dev`, or `unknown` once a test copy's `VERSION` was removed): the zip had no `VERSION` file. The repository now has one holding a placeholder (`export-subst` in `.gitattributes`) that GitHub fills in with the release tag, so the page shows `v0.11.2` and so on. A checkout shows `dev`.
+
 ## [0.11.1] - 2026-12-03
 
 ### Changed
