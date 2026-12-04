@@ -119,6 +119,7 @@ something doesn't show up on another language, please open an issue.
    - `Install Temperature Sensors.bat` and `Install-TemperatureSensors.ps1` (optional, for CPU
      and memory temperatures)
    - `Stop SRRVRR.bat` (optional, to stop it cleanly)
+   - `VERSION` (optional, so the page shows the release's version)
 2. Copy `SRRVRR.config.example.psd1` to `SRRVRR.config.psd1` and edit it
    (see [Settings](#settings)). Without it, the defaults below are used.
 3. Optional: double-click `Install Temperature Sensors.bat` once (see
@@ -169,7 +170,7 @@ When updating, replace the code folders and files and nothing else. Stop SRRVRR 
 `modules` and `web` folders and copy in the new ones whole (so no old file is left behind), then
 replace `SRRVRR.ps1`, `Start SRRVRR.bat`, `Stop SRRVRR.bat`, `SRRVRR.config.example.psd1`,
 `Install Temperature Sensors.bat`, `Install-TemperatureSensors.ps1`, `README.md`, `CHANGELOG.md`,
-`SECURITY.md` and `LICENSE`. Never replace your `SRRVRR.config.psd1`, or the `state`, `logs` and
+`SECURITY.md`, `VERSION` and `LICENSE`. Never replace your `SRRVRR.config.psd1`, or the `state`, `logs` and
 `lib` folders: they hold your settings, your data and the temperature sensor library.
 
 | Setting | Default | Values |
