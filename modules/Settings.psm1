@@ -50,6 +50,7 @@ function Get-SrrDefaultSettings {
         ValheimControlToken  = ''
         ServerAppsFolder     = 'C:\ServerApps'
         DiscordWebhookUrl    = ''
+        DiscordNoticeWebhookUrl = ''
     }
 }
 
@@ -180,9 +181,11 @@ function Test-ValheimControlSetting([hashtable]$Settings) {
     if ($t -isnot [string] -or ($t -ne '' -and $t -cnotmatch '^[A-Za-z0-9_-]{24,128}\z')) {
         throw (New-SettingsError 'ValheimControlToken must be empty (the Valheim Start and Stop buttons are off) or 24 to 128 characters: letters, digits, - and _.')
     }
-    $w = $Settings.DiscordWebhookUrl
-    if ($w -isnot [string] -or ($w -ne '' -and $w -cnotmatch '^https://(discord|discordapp)\.com/api/webhooks/\d{15,25}/[A-Za-z0-9_-]{20,120}\z')) {
-        throw (New-SettingsError 'DiscordWebhookUrl must be empty (no Discord messages) or a Discord webhook address like https://discord.com/api/webhooks/<number>/<token>.')
+    foreach ($name in 'DiscordWebhookUrl', 'DiscordNoticeWebhookUrl') {
+        $w = $Settings[$name]
+        if ($w -isnot [string] -or ($w -ne '' -and $w -cnotmatch '^https://(discord|discordapp)\.com/api/webhooks/\d{15,25}/[A-Za-z0-9_-]{20,120}\z')) {
+            throw (New-SettingsError "$name must be empty (no Discord messages) or a Discord webhook address like https://discord.com/api/webhooks/<number>/<token>.")
+        }
     }
     $f = $Settings.ServerAppsFolder
     if ($f -isnot [string] -or $f -cnotmatch '^[A-Za-z]:\\') {

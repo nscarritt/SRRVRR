@@ -963,6 +963,10 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T110-10 | VP3 | U | `New-DiscordPayload` for a leave with a 100-character name | Says left; the name is cut to 40 characters | - |
 | T110-11 | VP4 | U | `Test-SrrSettings` with `DiscordWebhookUrl` empty, a discord.com webhook address, and another host | The first two pass; the last is refused naming `DiscordWebhookUrl` | - |
 | T110-12 | VP3 | S | `modules\ValheimPlayers.psm1` source | No AI-server reader or 127.0.0.1 address; the only address in the code is the Steam profile link | - |
+| T110-13 | VP5 | U | `Get-NoticeRoute` for Valheim, Plex, drive, start and info events | Valheim events to the Valheim channel; other warnings, flags, start and stop to the general one; other info to none | - |
+| T110-14 | VP5 | U | `Get-NoticeRoute` with Maintenance on | No route | - |
+| T110-15 | VP5 | U | `New-NoticePayload` with `@everyone` and back-ticks in the data | Title names the machine; no mentions parsed; back-ticks removed | - |
+| T110-16 | VP5 | U | `Test-SrrSettings` with `DiscordNoticeWebhookUrl` valid and on another host | Valid passes; the other is refused naming the setting | - |
 
 ## 7. Traceability
 
@@ -1169,6 +1173,7 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | VP2 | Valheim players (post-0.11) | The log is followed from its end, whole lines only, and survives a restart of Valheim | T110-06, T110-07, T110-08 |
 | VP3 | Valheim players (post-0.11) | The Discord message shows name, Steam ID and time, and cannot ping anyone | T110-09, T110-10, T110-12 |
 | VP4 | Valheim players (post-0.11) | `DiscordWebhookUrl` is validated and empty means off | T110-11 |
+| VP5 | General Discord notices (post-0.12) | Warnings and flags go to the general channel, Valheim ones to the Valheim channel, none during Maintenance | T110-13 to T110-16 |
 
 **Coverage of this table:** 197 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit

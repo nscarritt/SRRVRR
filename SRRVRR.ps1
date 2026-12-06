@@ -281,7 +281,7 @@ $eventLogWriter = New-EventLogWriter -Log $eventLog
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\EventLog.psm1') -Force
 $eventIndex = $null
 $eventWriters = @{
-    Event = { param($e) & $eventLogWriter $e; if ($script:eventIndex) { [void]$script:eventIndex.Add((ConvertTo-LoggedEvent $e)) } }
+    Event = { param($e) & $eventLogWriter $e; if ($script:eventIndex) { [void]$script:eventIndex.Add((ConvertTo-LoggedEvent $e)) }; Send-EventNotice $e }
     Error = { param($source, $message) Write-SrrError $source $message }
 }
 if ($data.IsFallback) { Add-SrrEvent 'data-fallback' @{ reason = "DataPath $($settings.DataPath) is $($data.Reason)" } }
@@ -348,15 +348,24 @@ if ($settings.DiscordWebhookUrl) {
         Write-Status "Discord notices for Valheim players are on (watching $valheimLog)."
     }
 }
+# A logged event's notice (Get-NoticeRoute): Valheim ones to DiscordWebhookUrl (server only), other warnings and flags to DiscordNoticeWebhookUrl.
+function Send-EventNotice($Event) {
+    try {
+        $url = switch (Get-NoticeRoute $Event) { 'valheim' { if (-not $rolePlan.Workstation) { $settings.DiscordWebhookUrl } } 'general' { $settings.DiscordNoticeWebhookUrl } }
+        if ($url) { $script:discordTasks.Add((Send-DiscordWebhook $url (New-NoticePayload -Event $Event -Machine $env:COMPUTERNAME))) }
+    }
+    catch { Write-SrrError 'discord' "couldn't send the Discord notice: $($_.Exception.Message)" }
+}
 function Invoke-PlayerWatch {
-    if (-not $script:playerTail) { return }
-    $lines = @($script:playerTail.Poll())
-    if ($script:playerTail.WasReset) { $script:playerTail.WasReset = $false; $script:playerTracker.Forget() }   # Valheim restarted
-    foreach ($line in $lines) {
-        foreach ($n in @($script:playerTracker.Apply((ConvertFrom-ValheimLogLine $line)))) {
-            $now = [DateTimeOffset]::Now
-            try { $script:discordTasks.Add((Send-DiscordWebhook $settings.DiscordWebhookUrl (New-DiscordPayload -Type $n.Type -Name $n.Name -Id $n.Id -Time $now))) }
-            catch { Write-SrrError 'discord' "couldn't send the Discord message: $($_.Exception.Message)" }
+    if ($script:playerTail) {
+        $lines = @($script:playerTail.Poll())
+        if ($script:playerTail.WasReset) { $script:playerTail.WasReset = $false; $script:playerTracker.Forget() }   # Valheim restarted
+        foreach ($line in $lines) {
+            foreach ($n in @($script:playerTracker.Apply((ConvertFrom-ValheimLogLine $line)))) {
+                $now = [DateTimeOffset]::Now
+                try { $script:discordTasks.Add((Send-DiscordWebhook $settings.DiscordWebhookUrl (New-DiscordPayload -Type $n.Type -Name $n.Name -Id $n.Id -Time $now))) }
+                catch { Write-SrrError 'discord' "couldn't send the Discord message: $($_.Exception.Message)" }
+            }
         }
     }
     # Finished sends: a problem is logged (at most once a minute, never with the address in it).

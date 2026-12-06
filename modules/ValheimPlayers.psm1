@@ -128,4 +128,30 @@ function Get-DiscordTaskProblem($Task) {
     "Discord refused the message (HTTP $code)."
 }
 
-Export-ModuleMember -Function ConvertFrom-ValheimLogLine, New-LogTail, New-PlayerTracker, Get-SafePlayerName, New-DiscordPayload, Send-DiscordWebhook, Get-DiscordTaskProblem
+# Where a logged event's Discord notice goes: 'valheim' (anything about Valheim, info included), 'general' (other warnings
+# and flags, and SRRVRR starting or stopping) or $null (nothing: other info, or Maintenance is on, as it silences banners).
+function Get-NoticeRoute($Event) {
+    if ($Event.maintenance) { return $null }
+    $data = $Event.data
+    $name = if ($data -is [Collections.IDictionary] -and $data.Contains('name')) { [string]$data['name'] } else { '' }
+    if ($Event.type -like 'valheim-*' -or $name -eq 'Valheim') { return 'valheim' }
+    if ($Event.severity -in 'warn', 'flag' -or $Event.type -in 'started', 'stopped') { return 'general' }
+    $null
+}
+
+# The JSON body for an event's notice: the machine and type as the title, the details as text, no pings.
+function New-NoticePayload {
+    param([Parameter(Mandatory)]$Event, [Parameter(Mandatory)][string]$Machine)
+    $details = New-Object System.Collections.Generic.List[string]
+    if ($Event.data -is [Collections.IDictionary]) { foreach ($k in $Event.data.Keys) { $details.Add("${k}: $($Event.data[$k])") } }
+    $text = ($details -join "`n") -replace '[\x00-\x09\x0b-\x1f`*_~|>\\]', ''
+    if ($text.Length -gt 1000) { $text = $text.Substring(0, 1000) }
+    $color = switch ($Event.severity) { 'flag' { 15548997 } 'warn' { 16705372 } default { 9807270 } }
+    $embed = [ordered]@{
+        title = "${Machine}: $($Event.type)"; description = $text; color = $color
+        timestamp = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$Event.time).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+    }
+    ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; allowed_mentions = @{ parse = @() }; embeds = @($embed) })
+}
+
+Export-ModuleMember -Function ConvertFrom-ValheimLogLine, New-LogTail, New-PlayerTracker, Get-SafePlayerName, New-DiscordPayload, Send-DiscordWebhook, Get-DiscordTaskProblem, Get-NoticeRoute, New-NoticePayload

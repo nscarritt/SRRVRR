@@ -97,3 +97,37 @@ Describe 'DiscordWebhookUrl setting' {
         { Test-SrrSettings $s } | Should -Throw '*DiscordWebhookUrl*'
     }
 }
+
+Describe 'General Discord notices' {
+    BeforeAll {
+        Import-Module (Join-Path (Get-RepoRoot) 'modules\ValheimPlayers.psm1') -Force
+        Import-Module (Join-Path (Get-RepoRoot) 'modules\Settings.psm1') -Force
+        function New-TestEvent($Type, $Severity, $Data = @{}, $Maintenance = $false) {
+            [pscustomobject]@{ type = $Type; severity = $Severity; data = $Data; maintenance = $Maintenance; time = 1700000000000 }
+        }
+    }
+    It 'T110-13 sends Valheim events to the Valheim channel and other warnings and flags to the general one' {
+        Get-NoticeRoute (New-TestEvent 'service-offline' 'warn' @{ name = 'Valheim' }) | Should -Be 'valheim'
+        Get-NoticeRoute (New-TestEvent 'valheim-start' 'info') | Should -Be 'valheim'
+        Get-NoticeRoute (New-TestEvent 'service-offline' 'warn' @{ name = 'Plex' }) | Should -Be 'general'
+        Get-NoticeRoute (New-TestEvent 'drive-full' 'flag') | Should -Be 'general'
+        Get-NoticeRoute (New-TestEvent 'started' 'info') | Should -Be 'general'
+        Get-NoticeRoute (New-TestEvent 'drive-space-ok' 'info') | Should -BeNullOrEmpty
+    }
+    It 'T110-14 sends nothing while Maintenance is on' {
+        Get-NoticeRoute (New-TestEvent 'drive-full' 'flag' @{} $true) | Should -BeNullOrEmpty
+    }
+    It 'T110-15 builds a notice that names the machine and cannot ping anyone' {
+        $o = New-NoticePayload -Event (New-TestEvent 'drive-full' 'flag' @{ drive = '@everyone `C`' }) -Machine 'ALEXANDRIA' | ConvertFrom-Json
+        $o.allowed_mentions.parse.Count | Should -Be 0
+        $o.embeds[0].title | Should -Be 'ALEXANDRIA: drive-full'
+        $o.embeds[0].description | Should -Not -Match '`'
+    }
+    It 'T110-16 validates DiscordNoticeWebhookUrl like the Valheim one' {
+        $s = Get-SrrDefaultSettings
+        $s.DiscordNoticeWebhookUrl = 'https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_-ABC'
+        { Test-SrrSettings $s } | Should -Not -Throw
+        $s.DiscordNoticeWebhookUrl = 'https://example.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz'
+        { Test-SrrSettings $s } | Should -Throw '*DiscordNoticeWebhookUrl*'
+    }
+}

@@ -134,6 +134,12 @@
     # Steam names, so the character name stands in; the Steam ID links to the profile.
     DiscordWebhookUrl = ''
 
+    # '' = off. Otherwise a second webhook address for this machine's general notices:
+    # warnings and flags (a service offline, a drive filling, SRRVRR started or stopped).
+    # Anything about Valheim goes to DiscordWebhookUrl instead. Works on a server or a
+    # workstation. Keep it in your own SRRVRR.config.psd1, which is never committed.
+    DiscordNoticeWebhookUrl = ''
+
     # The folder with Start-ServerApps.ps1 and Stop-ServerApps.ps1 (and the Logs folder).
     ServerAppsFolder = 'C:\ServerApps'
 }
