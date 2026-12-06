@@ -190,6 +190,8 @@ replace `SRRVRR.ps1`, `Start SRRVRR.bat`, `Stop SRRVRR.bat`, `SRRVRR.config.exam
 | `Role` | `'Server'` | What this copy is for: `'Server'` (a home server, as before) or `'Workstation'` (a PC; see [Running on a workstation](#running-on-a-workstation)). Not case-sensitive. |
 | `DisplayName` | `''` | The name in the page header and the browser tab. `''` = SRRVRR on a Server, or the computer's name on a Workstation; otherwise 1 to 32 characters: letters, digits, spaces, `-`, `_` and `.`. |
 | `ComfyUi` | `@()` | The ComfyUI servers the AI server card watches (Workstation only; a Server ignores it, with a line at startup). Up to 4 entries like `@{ Name = 'Main'; Port = 8188 }`: a name of 1 to 20 characters (letters, digits, spaces, `-`, `_` and `.`) and a port from 1024 to 65535, each different, and not SRRVRR's own `Port`. The host is always this PC (127.0.0.1). See [The AI server card](#the-ai-server-card). |
+| `DiscordWebhookUrl` | `''` | Server only. `''` = off. A Discord webhook address (channel settings, Integrations, Webhooks): SRRVRR then watches Valheim's console log (`<ServerAppsFolder>\Logs\Valheim-console.log`) and posts the character name, Steam ID (linked to the Steam profile) and the time when a player joins or leaves. Valheim's log has no Steam names, so the name is the one the player chose in game. Names can't ping anyone. Keep the address secret: anyone who has it can post to that channel. A failed post is logged (at most once a minute) and never stops SRRVRR. |
+| `ServerAppsFolder` | `'C:\ServerApps'` | Server only. The server apps folder: its `Logs` folder holds Valheim's console log. |
 
 Example:
 

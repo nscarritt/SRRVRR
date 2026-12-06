@@ -311,6 +311,66 @@ function Invoke-MaintenanceRequest($Headers, [string]$Body, [string]$Address) {
     $r
 }
 
+# Valheim Start and Stop buttons (modules\ValheimControl.psm1): Server only, and only with ValheimControlToken set.
+# They run the server apps' Start-ServerApps.ps1 / Stop-ServerApps.ps1 with -App Valheim, which need administrator.
+Import-Module -Name (Join-Path $PSScriptRoot 'modules\ValheimControl.psm1') -Force
+$valheimToken = ''
+if ($settings.ValheimControlToken) {
+    if ($rolePlan.Workstation) { Write-Status 'ValheimControlToken is used only on a server; ignored.' }
+    elseif (-not (Test-Elevated)) { Write-Status -Warning 'ValheimControlToken is set, but SRRVRR is not running as administrator, so the Valheim buttons are off.' }
+    else { $valheimToken = $settings.ValheimControlToken; Write-Status 'The Valheim Start and Stop buttons are on.' }
+}
+$valheimLimiter = New-RateLimiter -Clock { [DateTimeOffset]::Now } -PerAddressSeconds 20 -PerDay 40
+$script:valheimProcess = $null
+function Invoke-ValheimRequest($Headers, [string]$Body, [string]$Address) {
+    $r = Invoke-ValheimControl -Headers $Headers -Body $Body -Address $Address -Token $valheimToken -Folder $settings.ServerAppsFolder `
+        -Identity $webContext.Identity -Port $settings.Port -Limiter $valheimLimiter `
+        -Busy { $script:valheimProcess -and -not $script:valheimProcess.HasExited } `
+        -Launch { param($command) $script:valheimProcess = Start-Process -FilePath 'powershell.exe' -ArgumentList $command.Arguments -WindowStyle Hidden -PassThru }
+    if ($r.Run) {
+        $type = if ($r.Run.action -eq 'refused') { 'valheim-control-refused' } else { "valheim-$($r.Run.action)" }
+        Add-SrrEvent $type @{ address = $r.Run.address } "$type|$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())"
+    }
+    $r
+}
+
+# Discord notices for Valheim players joining and leaving (modules\ValheimPlayers.psm1): Server only, and only with
+# DiscordWebhookUrl set. Follows Valheim's console log once a second (the page's own join and leave banners come from the status query; this adds the Steam ID).
+Import-Module -Name (Join-Path $PSScriptRoot 'modules\ValheimPlayers.psm1') -Force
+$script:playerTail = $null; $script:playerTracker = $null; $script:discordTasks = New-Object System.Collections.Generic.List[object]
+$script:discordProblemAt = [DateTime]::MinValue
+if ($settings.DiscordWebhookUrl) {
+    if ($rolePlan.Workstation) { Write-Status 'DiscordWebhookUrl is used only on a server; ignored.' }
+    else {
+        $valheimLog = Join-Path (Join-Path $settings.ServerAppsFolder 'Logs') 'Valheim-console.log'
+        $script:playerTail = New-LogTail -Path $valheimLog
+        $script:playerTracker = New-PlayerTracker
+        Write-Status "Discord notices for Valheim players are on (watching $valheimLog)."
+    }
+}
+function Invoke-PlayerWatch {
+    if (-not $script:playerTail) { return }
+    $lines = @($script:playerTail.Poll())
+    if ($script:playerTail.WasReset) { $script:playerTail.WasReset = $false; $script:playerTracker.Forget() }   # Valheim restarted
+    foreach ($line in $lines) {
+        foreach ($n in @($script:playerTracker.Apply((ConvertFrom-ValheimLogLine $line)))) {
+            $now = [DateTimeOffset]::Now
+            try { $script:discordTasks.Add((Send-DiscordWebhook $settings.DiscordWebhookUrl (New-DiscordPayload -Type $n.Type -Name $n.Name -Id $n.Id -Time $now))) }
+            catch { Write-SrrError 'discord' "couldn't send the Discord message: $($_.Exception.Message)" }
+        }
+    }
+    # Finished sends: a problem is logged (at most once a minute, never with the address in it).
+    foreach ($task in @($script:discordTasks)) {
+        $problem = Get-DiscordTaskProblem $task
+        if ($problem -is [bool]) { continue }   # still running
+        $script:discordTasks.Remove($task) | Out-Null
+        if ($problem -and ([DateTime]::UtcNow - $script:discordProblemAt).TotalSeconds -ge 60) {
+            $script:discordProblemAt = [DateTime]::UtcNow
+            Write-SrrLog 'WARN' 'discord' $problem
+        }
+    }
+}
+
 # 15 minutes of graph history (modules\History.psm1): the fast sampler adds a reading a second; it's saved every
 # 5 minutes and on a clean stop, and loaded at the start when its newest reading is under 15 minutes old.
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\History.psm1') -Force
@@ -1279,6 +1339,8 @@ $webContext = @{
     Maintenance = $maintenance
     ReadEvents = { param($days) if ($script:eventIndex) { Get-IndexedEvents -Index $script:eventIndex -Days $days -Now ([DateTimeOffset]::Now) } else { @() } }
     HandleMaintenance = { param($headers, $body, $address) Invoke-MaintenanceRequest $headers $body $address }
+    ValheimControl = [bool]$valheimToken
+    HandleValheim = { param($headers, $body, $address) Invoke-ValheimRequest $headers $body $address }
 }
 $identityRead = [DateTime]::UtcNow
 
@@ -1375,6 +1437,7 @@ function Invoke-Watch {
         if ($refused) { Write-SrrLog 'WARN' 'maintenance' "$refused Maintenance changes refused by the rate limit in the last minute" }
     }
     if (Test-CleanupDue -LastRun $script:cleanedAt -Now ([DateTimeOffset]::Now)) { Invoke-LogCleanup }
+    try { Invoke-PlayerWatch } catch { Write-SrrError 'discord' "couldn't watch the Valheim log: $($_.Exception.Message)" }
     Invoke-EventDrain
     if ($netPerProcess) {
         $now = @{ ErrorText = [ProcessNetTrace]::LastErrorText; ErrorType = [ProcessNetTrace]::LastErrorType; ErrorCount = [ProcessNetTrace]::ErrorCount; Alive = [ProcessNetTrace]::Alive }
