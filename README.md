@@ -119,6 +119,7 @@ something doesn't show up on another language, please open an issue.
    - `Install Temperature Sensors.bat` and `Install-TemperatureSensors.ps1` (optional, for CPU
      and memory temperatures)
    - `Stop SRRVRR.bat` (optional, to stop it cleanly)
+   - `VERSION` (optional, so the page shows the release's version)
 2. Copy `SRRVRR.config.example.psd1` to `SRRVRR.config.psd1` and edit it
    (see [Settings](#settings)). Without it, the defaults below are used.
 3. Optional: double-click `Install Temperature Sensors.bat` once (see
@@ -169,7 +170,7 @@ When updating, replace the code folders and files and nothing else. Stop SRRVRR 
 `modules` and `web` folders and copy in the new ones whole (so no old file is left behind), then
 replace `SRRVRR.ps1`, `Start SRRVRR.bat`, `Stop SRRVRR.bat`, `SRRVRR.config.example.psd1`,
 `Install Temperature Sensors.bat`, `Install-TemperatureSensors.ps1`, `README.md`, `CHANGELOG.md`,
-`SECURITY.md` and `LICENSE`. Never replace your `SRRVRR.config.psd1`, or the `state`, `logs` and
+`SECURITY.md`, `VERSION` and `LICENSE`. Never replace your `SRRVRR.config.psd1`, or the `state`, `logs` and
 `lib` folders: they hold your settings, your data and the temperature sensor library.
 
 | Setting | Default | Values |
@@ -564,7 +565,8 @@ serves the dashboard page at `/` and the latest readings as JSON at `/stats`, wh
 `/stats` also reports `tickMs`, the time each reading takes, so SRRVRR's own cost stays visible, and `version`,
 which the page shows in its header. The version is the one line in the `VERSION` file in SRRVRR's folder, read
 once at startup (`dev` when there is no file, `unknown` with a note in the startup log when the file isn't one
-line of 1 to 64 printable ASCII characters). A release carries `VERSION` holding its tag (such as `v0.8.0`);
+line of 1 to 64 printable ASCII characters). A release carries `VERSION` holding its tag (such as `v0.8.0`): the file in the repository holds a placeholder that
+`git archive` (so GitHub's release zip) replaces with the tag, and a checkout, which still has the placeholder, shows `dev`;
 anything else shows in amber on the page.
 `/stats?since=<id>` adds the events after that id (at most 50), `/events?days=n` returns the logged
 events of the last n days, newest first, and `POST /maintenance` (with an `X-SRRVRR: 1` header, a JSON

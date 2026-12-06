@@ -24,6 +24,11 @@ called out under **Changed** or **Removed** with upgrade notes.
   administrator or SYSTEM. The page buttons are not built yet. New events `valheim-start`, `valheim-stop` and
   `valheim-control-refused`.
 
+## [0.11.2] - 2026-12-03
+
+### Fixed
+- A copy installed from GitHub's release zip showed no version (`dev`, or `unknown` once a test copy's `VERSION` was removed): the zip had no `VERSION` file. The repository now has one holding a placeholder (`export-subst` in `.gitattributes`) that GitHub fills in with the release tag, so the page shows `v0.11.2` and so on. A checkout shows `dev`.
+
 ## [0.11.1] - 2026-12-03
 
 ### Changed
@@ -473,7 +478,8 @@ First version, as "System Monitor".
 - README with setup and troubleshooting.
 
 [Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v0.12.0...HEAD
-[0.12.0]: https://github.com/nscarritt/SRRVRR/compare/v0.11.1...v0.12.0
+[0.12.0]: https://github.com/nscarritt/SRRVRR/compare/v0.11.2...v0.12.0
+[0.11.2]: https://github.com/nscarritt/SRRVRR/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/nscarritt/SRRVRR/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/nscarritt/SRRVRR/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/nscarritt/SRRVRR/compare/v0.8.0...v0.10.0
