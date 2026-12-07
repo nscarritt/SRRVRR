@@ -225,7 +225,8 @@ Describe 'T93-05 the AI server boundary in the code' {
         foreach ($f in Get-ChildItem (Join-Path (Get-RepoRoot) 'modules') -Filter '*.psm1') {
             Find-WslUse (Get-CodeView $f.FullName) | Should -BeNullOrEmpty -Because "$($f.Name) starts no wsl, bash or distro"
         }
-        foreach ($f in Get-ChildItem (Join-Path (Get-RepoRoot) 'modules') -Filter '*.psm1' | Where-Object { $_.Name -ne 'Workstation.psm1' }) {
+        # ValheimPlayers.psm1 is the one other module that talks out: it posts joins and leaves to a Discord webhook (never the AI server).
+        foreach ($f in Get-ChildItem (Join-Path (Get-RepoRoot) 'modules') -Filter '*.psm1' | Where-Object { $_.Name -notin 'Workstation.psm1', 'ValheimPlayers.psm1' }) {
             (Get-CodeView $f.FullName).Code | Should -Not -Match "(?i)Read-LocalHttp|Invoke-WorkstationTick|$($NetworkApis.Substring(4))" -Because "$($f.Name) never reaches the AI server"
         }
     }
@@ -439,3 +440,11 @@ Describe 'T100-22 the history lines and the 24-hour files in the code' {
     }
 }
 #endregion 100
+
+Describe 'T110-12 the Discord module talks only to Discord' {
+    It 'T110-12 ValheimPlayers.psm1 never reaches the AI server, and its only address is the setting' {
+        $code = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'modules\ValheimPlayers.psm1'))
+        $code | Should -Not -Match '(?i)Read-LocalHttp|Invoke-WorkstationTick|127\.0\.0\.1|localhost'
+        foreach ($m in [regex]::Matches($code, '(?i)\b[a-z][a-z0-9+.-]*://[^\s''"`]*')) { $m.Value | Should -Match '^https://steamcommunity\.com/' }
+    }
+}

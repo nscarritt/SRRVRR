@@ -9,6 +9,24 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-05
+
+### Added
+- **Discord notices for Valheim players.** With `DiscordWebhookUrl` set (Server only; off by default), SRRVRR follows
+  Valheim's console log (`<ServerAppsFolder>\Logs\Valheim-console.log`) and posts the player's character name, Steam ID
+  (linked to the Steam profile) and the time when someone joins or leaves. Valheim's log has no Steam names, so the name is
+  the one chosen in game. Names cannot ping anyone, and a failed post is logged without the address and never stops SRRVRR.
+  New settings `DiscordWebhookUrl` and `ServerAppsFolder` (default `C:\ServerApps`). This is the first outbound connection
+  SRRVRR makes: the test that kept network code out of every module but the Workstation one now allows this module too.
+- **General Discord notices.** With `DiscordNoticeWebhookUrl` set (a server or a workstation; off by default), warnings
+  and flags (a service offline, a drive filling, SRRVRR started or stopped) go to a second webhook, and nothing is sent
+  while Maintenance is on. Anything about Valheim goes to `DiscordWebhookUrl` instead.
+- **Valheim control backend.** `POST /valheim` with `{"action":"start"}` or `{"action":"stop"}` runs the server apps'
+  `Start-ServerApps.ps1` or `Stop-ServerApps.ps1` with `-App Valheim` (never SRRVRR or Plex), behind `ValheimControlToken`
+  (24 to 128 characters; off when empty) and the same header and origin checks as Maintenance. SRRVRR must run as
+  administrator or SYSTEM. The page buttons are not built yet. New events `valheim-start`, `valheim-stop` and
+  `valheim-control-refused`.
+
 ## [0.11.2] - 2026-12-03
 
 ### Fixed
@@ -462,7 +480,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/nscarritt/SRRVRR/compare/v0.11.2...v0.12.0
 [0.11.2]: https://github.com/nscarritt/SRRVRR/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/nscarritt/SRRVRR/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/nscarritt/SRRVRR/compare/v0.10.0...v0.11.0

@@ -947,6 +947,27 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T107-07 | PT3 | S | README's `Port` row and exit-code table | The row names 8190 to 8199 (test) and 8090 to 8099 (production); the table's exit 3 names a taken port; the range matches the check's message | - |
 | T107-08 | PT1 | I | `New-TestBuild.ps1` with `-Port` 8091, 8099 and 8200, and with no `-Port`; `Get-FreeTestPort` | The first three exit 1 naming 8190 to 8199 and write nothing; the default is 8199; the helper gives ports from 8190 to 8199, never the same one twice in a row, skipping a taken one | - |
 
+### 6.19 Valheim joins and leaves in Discord (after v0.11.0)
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T110-01 | VP1 | U | `ConvertFrom-ValheimLogLine` for a connection, a character name and a leave line, then an unrelated and an empty line | Kind connect, name and leave with the Steam ID and name; the others give nothing | - |
+| T110-02 | VP1 | U | A connection, then a character name, then the socket closing | One join with the name and Steam ID when the name arrives, one leave with the same name | - |
+| T110-03 | VP1 | U | The character name line again after a join (a respawn) | Nothing announced | - |
+| T110-04 | VP1 | U | A connection that closes without a character name | Nothing announced | - |
+| T110-05 | VP1 | U | Two connections, each followed by a name; then `Forget` | Each name goes to the newest unnamed connection; after `Forget` a leave announces nothing | - |
+| T110-06 | VP2 | U | `New-LogTail` on a file with old lines, then lines appended with a half line | The first poll gives nothing; later polls give whole new lines only, the half line when it is finished | - |
+| T110-07 | VP2 | U | The file emptied and rewritten shorter | Read from the start; `WasReset` is set | - |
+| T110-08 | VP2 | U | `New-LogTail` on a missing file | No lines, no error | - |
+| T110-09 | VP3 | U | `New-DiscordPayload` for a join with a name holding `@everyone`, back-ticks and an asterisk | The title has the cleaned name; the description has the Steam ID and the time; `allowed_mentions.parse` is empty; the timestamp is ISO UTC | - |
+| T110-10 | VP3 | U | `New-DiscordPayload` for a leave with a 100-character name | Says left; the name is cut to 40 characters | - |
+| T110-11 | VP4 | U | `Test-SrrSettings` with `DiscordWebhookUrl` empty, a discord.com webhook address, and another host | The first two pass; the last is refused naming `DiscordWebhookUrl` | - |
+| T110-12 | VP3 | S | `modules\ValheimPlayers.psm1` source | No AI-server reader or 127.0.0.1 address; the only address in the code is the Steam profile link | - |
+| T110-13 | VP5 | U | `Get-NoticeRoute` for Valheim, Plex, drive, start and info events | Valheim events to the Valheim channel; other warnings, flags, start and stop to the general one; other info to none | - |
+| T110-14 | VP5 | U | `Get-NoticeRoute` with Maintenance on | No route | - |
+| T110-15 | VP5 | U | `New-NoticePayload` with `@everyone` and back-ticks in the data | Title names the machine; no mentions parsed; back-ticks removed | - |
+| T110-16 | VP5 | U | `Test-SrrSettings` with `DiscordNoticeWebhookUrl` valid and on another host | Valid passes; the other is refused naming the setting | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1148,8 +1169,13 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | PT1 | 0.11 (#107) | A test copy uses only ports 8190 to 8199 | T107-01, T107-03, T107-04, T107-08 |
 | PT2 | 0.11 (#107) | A taken port is a refusal: exit 3 and a plain line | T107-02, T107-03, T107-05, T107-06 |
 | PT3 | 0.11 (#107) | The port ranges are documented | T107-07 |
+| VP1 | Valheim players (post-0.11) | A join and a leave are found in Valheim's console log, with the character name and Steam ID | T110-01, T110-02, T110-03, T110-04, T110-05 |
+| VP2 | Valheim players (post-0.11) | The log is followed from its end, whole lines only, and survives a restart of Valheim | T110-06, T110-07, T110-08 |
+| VP3 | Valheim players (post-0.11) | The Discord message shows name, Steam ID and time, and cannot ping anyone | T110-09, T110-10, T110-12 |
+| VP4 | Valheim players (post-0.11) | `DiscordWebhookUrl` is validated and empty means off | T110-11 |
+| VP5 | General Discord notices (post-0.12) | Warnings and flags go to the general channel, Valheim ones to the Valheim channel, none during Maintenance | T110-13 to T110-16 |
 
-**Coverage of this table:** 193 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 197 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

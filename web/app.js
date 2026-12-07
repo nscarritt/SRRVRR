@@ -721,6 +721,9 @@ function bannerFor(e) {
     case 'worker-stopped': return b('', 'A background task stopped', [d.name, d.error]);
     case 'maintenance-on': return b('', 'Maintenance turned on', []);
     case 'maintenance-off': return b('', 'Maintenance turned off', []);
+    case 'valheim-start': return b('', 'Valheim start requested', [d.address]);
+    case 'valheim-stop': return b('', 'Valheim stop requested', [d.address]);
+    case 'valheim-control-refused': return b('', 'Valheim button refused (wrong token)', [d.address]);
     case 'started': return b('', 'SRRVRR started', [d.reason]);
     case 'stopped': return b('', 'SRRVRR stopped', [d.reason]);
   }

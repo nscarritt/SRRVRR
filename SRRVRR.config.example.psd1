@@ -114,4 +114,32 @@
     # (127.0.0.1). A Server ignores this. Example:
     #   ComfyUi = @(@{ Name = 'Main'; Port = 8188 })
     ComfyUi = @()
+
+    # --- Valheim Start and Stop buttons (Server only) ---------------------------
+
+    # '' = no buttons. Otherwise a secret of 24 to 128 characters (letters, digits, - and _)
+    # that the page asks for once per browser before it starts or stops Valheim. The page
+    # runs Start-ServerApps.ps1 or Stop-ServerApps.ps1 with -App Valheim, so SRRVRR
+    # must run as administrator or SYSTEM. SRRVRR and Plex are never touched.
+    # Make one with:  -join ((48..57 + 65..90 + 97..122) | Get-Random -Count 32 | % { [char]$_ })
+    ValheimControlToken = ''
+
+    # --- Discord: who joins and leaves Valheim (Server only) --------------------
+
+    # '' = off. Otherwise a Discord webhook address (channel settings > Integrations >
+    # Webhooks > Copy Webhook URL). SRRVRR watches Valheim's console log
+    # (<ServerAppsFolder>\Logs\Valheim-console.log) and posts the player's character
+    # name, Steam ID and the time when someone joins or leaves. Treat the address as a
+    # secret: anyone who has it can post to that channel. Valheim's log does not hold
+    # Steam names, so the character name stands in; the Steam ID links to the profile.
+    DiscordWebhookUrl = ''
+
+    # '' = off. Otherwise a second webhook address for this machine's general notices:
+    # warnings and flags (a service offline, a drive filling, SRRVRR started or stopped).
+    # Anything about Valheim goes to DiscordWebhookUrl instead. Works on a server or a
+    # workstation. Keep it in your own SRRVRR.config.psd1, which is never committed.
+    DiscordNoticeWebhookUrl = ''
+
+    # The folder with Start-ServerApps.ps1 and Stop-ServerApps.ps1 (and the Logs folder).
+    ServerAppsFolder = 'C:\ServerApps'
 }

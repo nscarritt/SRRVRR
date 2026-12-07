@@ -101,6 +101,7 @@ function Add-EventFields {
     }
     $m = $Context['Maintenance']
     $Doc.maintenance = @{ on = [bool]($m -and $m.IsOn()); untilMs = if ($m) { [long]$m.UntilMs } else { 0L } }
+    if ($Context['ValheimControl']) { $Doc.valheimControl = $true }
     if ($Context['LogRetentionDays']) { $Doc.logRetentionDays = [int]$Context['LogRetentionDays'] }
 }
 
@@ -174,6 +175,13 @@ function Invoke-SrrRoute {
             $r = & $Context['HandleMaintenance'] $Headers $Body $RemoteAddress
             return New-Result $r.Status 'application/json; charset=utf-8' (ConvertTo-Json -InputObject $r.Body -Compress)
         }
+        # The Valheim Start and Stop buttons: the other POST. Off (404) unless ValheimControlToken is set.
+        if ($Path -eq '/valheim') {
+            if ($Method -ne 'POST') { return New-Result 405 'text/plain; charset=utf-8' 'Method not allowed' }
+            if (-not $Context['HandleValheim'] -or -not $Context['ValheimControl']) { return New-Result 404 'text/plain; charset=utf-8' 'Not found' }
+            $r = & $Context['HandleValheim'] $Headers $Body $RemoteAddress
+            return New-Result $r.Status 'application/json; charset=utf-8' (ConvertTo-Json -InputObject $r.Body -Compress)
+        }
         if ($Method -ne 'GET') { return New-Result 405 'text/plain; charset=utf-8' 'Method not allowed' }
         if ($Path -eq '/stats') {
             $doc = New-StatsSnapshot -State $Context.State -BootTime $Context.BootTime -Now (& $Context.Clock)
@@ -210,7 +218,7 @@ function Invoke-SrrRequest($ListenerContext, [hashtable]$Context) {
         # POST /maintenance is the only request with a body. It's read only once the Host check has passed and the
         # X-SRRVRR header is there (the full guard runs after), and only within one short deadline: the listener has
         # one thread, so a body trickled in slowly must not hold up every other request.
-        if ($request.Method -eq 'POST' -and $request.Path -eq '/maintenance' -and
+        if ($request.Method -eq 'POST' -and ($request.Path -eq '/maintenance' -or $request.Path -eq '/valheim') -and
             (Test-HostAllowed -HostHeader $request.Headers['Host'] -Port $request.LocalPort -Identity $Context.Identity)) {
             if ($request.Headers['X-SRRVRR'] -cne '1') {
                 Send-SrrResponse -ListenerContext $ListenerContext -Result (New-Result 403 'application/json; charset=utf-8' '{"error":"refused"}'); return
