@@ -369,7 +369,7 @@ function Invoke-PlayerWatch {
         }
     }
     # Finished sends: a problem is logged (at most once a minute, never with the address in it).
-    foreach ($task in @($script:discordTasks)) {
+    foreach ($task in $script:discordTasks.ToArray()) {   # not @(...): an empty List[object] throws "Argument types do not match" in Windows PowerShell
         $problem = Get-DiscordTaskProblem $task
         if ($problem -is [bool]) { continue }   # still running
         $script:discordTasks.Remove($task) | Out-Null
