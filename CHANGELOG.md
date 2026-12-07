@@ -18,6 +18,9 @@ called out under **Changed** or **Removed** with upgrade notes.
   the one chosen in game. Names cannot ping anyone, and a failed post is logged without the address and never stops SRRVRR.
   New settings `DiscordWebhookUrl` and `ServerAppsFolder` (default `C:\ServerApps`). This is the first outbound connection
   SRRVRR makes: the test that kept network code out of every module but the Workstation one now allows this module too.
+- **General Discord notices.** With `DiscordNoticeWebhookUrl` set (a server or a workstation; off by default), warnings
+  and flags (a service offline, a drive filling, SRRVRR started or stopped) go to a second webhook, and nothing is sent
+  while Maintenance is on. Anything about Valheim goes to `DiscordWebhookUrl` instead.
 - **Valheim control backend.** `POST /valheim` with `{"action":"start"}` or `{"action":"stop"}` runs the server apps'
   `Start-ServerApps.ps1` or `Stop-ServerApps.ps1` with `-App Valheim` (never SRRVRR or Plex), behind `ValheimControlToken`
   (24 to 128 characters; off when empty) and the same header and origin checks as Maintenance. SRRVRR must run as
