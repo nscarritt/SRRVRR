@@ -226,3 +226,32 @@ Describe 'T102-08 the Activity card and the summary line' {
     }
 }
 #endregion 102
+
+Describe 'T113 arranging the page: the markup' {
+    BeforeAll {
+        $script:Html = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'web\index.html'))
+        $script:Js = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'web\app.js'))
+        $script:Tiles = [ordered]@{ cpu = $false; mem = $false; gpu = $false; vram = $false; net = $false; activity = $true; ai = $true; top = $true; procs = $true; storage = $true; flagged = $true }
+    }
+    It 'T113-08 every tile has exactly one data-tile on a card section, its wide class matches its default size, and app.js lists the same tiles in the same order' {
+        $found = [regex]::Matches($Html, '<section class="card( wide)?"[^>]*data-tile="([a-z]+)"')
+        @($found | ForEach-Object { $_.Groups[2].Value }) | Should -Be @($Tiles.Keys)
+        foreach ($m in $found) { [bool]$m.Groups[1].Success | Should -Be $Tiles[$m.Groups[2].Value] -Because $m.Groups[2].Value }
+        ([regex]::Matches($Html, 'data-tile=')).Count | Should -Be $Tiles.Count
+        $listed = [regex]::Matches(([regex]::Match($Js, '(?s)const LAYOUT_TILES = \[.*?\n\];')).Value, "id: '([a-z]+)', size: '(half|wide)'")
+        @($listed | ForEach-Object { $_.Groups[1].Value }) | Should -Be @($Tiles.Keys)
+        foreach ($m in $listed) { ($m.Groups[2].Value -eq 'wide') | Should -Be $Tiles[$m.Groups[1].Value] -Because $m.Groups[1].Value }
+    }
+    It 'T113-09 the Edit, Done and Reset buttons and the tray are outside main, so no layout can hide the way back' {
+        $main = [regex]::Match($Html, '(?s)<main>.*?</main>').Value
+        foreach ($id in 'editBtn', 'editBar', 'editDone', 'editReset', 'tray') {
+            $Html | Should -Match "id=""$id"""
+            $main | Should -Not -Match "id=""$id"""
+        }
+    }
+    It 'T113-13 the editor never sets the page''s own hidden attribute on a tile, only data-user-hidden' {
+        $block = [regex]::Match($Js, '(?s)// The DOM part: tiles are found.*?applyLayout\(\);\n').Value
+        $block | Should -Not -BeNullOrEmpty
+        $block | Should -Not -Match '\b(el|bar|target|tileEl\([^)]*\))\.hidden\s*=' -Because 'a tile''s hidden attribute is the readings'' flag, never the editor''s'
+    }
+}

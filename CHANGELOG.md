@@ -19,6 +19,11 @@ called out under **Changed** or **Removed** with upgrade notes.
   `Host` and `Origin` headers, accepted with no port over http or https, so `tailscale serve` can put an https address on the page
   while SRRVRR stays on loopback. Every other name is checked as before. README: a Remote access with Tailscale section and the
   `AllowedHostNames` row.
+- **Movable tiles.** **Edit layout** in the header lets you drag the tiles into any order, switch each between half and full
+  width, and hide the ones you don't use, with a **Show** list for the hidden ones and **Done** and **Reset**. Up and down
+  arrows do the same from the keyboard or a small phone. Each browser keeps its own layout (a phone and a PC can differ), a
+  corrupt or older layout falls back to the original page, and a tile added by a later version appears at its default place.
+  Tiles SRRVRR hides by itself stay hidden. No new setting and no new request. README: Arranging the page.
 
 ## [0.12.0] - 2026-12-05
 

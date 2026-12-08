@@ -984,6 +984,23 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T111-10 | VC2 | U | `Test-TokenEqual` with equal, longer, shorter and empty text | True only for equal text | - |
 | T111-11 | VC1 | U | `POST /valheim` with the buttons off, `GET /valheim`, and with them on | 404, 405, then the handler's answer | - |
 | T111-12 | VC1 | U | `/stats` with the buttons on and off | `valheimControl` is true when on and absent when off | - |
+### 6.22 Movable tiles and the layout editor (v1.0.0)
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T113-01 | MT1 | U | `normalizeLayout` with nothing saved | The default: 11 tiles in order, default sizes, none hidden | - |
+| T113-02 | MT1 | U | Corrupt JSON, a list, `null`, a number, a newer version, a huge string | The default each time; never a throw | - |
+| T113-03 | MT1 | U | A layout with an unknown id, a repeated id, a bad size, a non-boolean hidden, and tiles missing | Repaired: unknown and repeated dropped, defaults for bad values, missing tiles appended in default order | - |
+| T113-04 | MT2 | U | `shiftTile` by -1 at the start, +2, +5 at the end, -100, an unknown id | Moves by places, stops at the ends, input never changed | - |
+| T113-05 | MT2 | U | `moveTileBefore` to the front, to the end, with unknown ids, onto itself | The tile lands there; unknown or same ids change nothing | - |
+| T113-06 | MT2 | U | `setTileSize` and `setTileHidden` with good, bad and unknown values | One tile changes; bad values change nothing | - |
+| T113-07 | MT3 | U | `saveLayout` then `loadLayout`; a storage that throws; no storage | Round trip; the default and `false` when storage throws; never a throw | - |
+| T113-08 | MT4 | S | `web\index.html` and the tile list in `web\app.js` | One `data-tile` per tile on a card, in the same order, with `wide` matching the default size | - |
+| T113-09 | MT4 | S | `web\index.html` | The Edit, Done and Reset buttons and the tray are outside `<main>` | - |
+| T113-10 | MT2 | U | `trayItems` with some tiles hidden by the user and one hidden by the page | Lists only the user's hidden tiles the page would show, in layout order | - |
+| T113-11 | MT5 | M | On a PC and on a phone: Edit layout, drag a tile, use the arrows, switch a size, hide and show a tile, Done, reload, Reset | Each works; the layout survives the reload; Reset restores today's page | - |
+| T113-12 | MT5 | M | In edit mode on a Workstation or with AI and Top programs shown: wait a few readings; after an upgrade that adds a tile | The edit bars stay on the AI and Top programs tiles; a new tile appears at its default place | - |
+| T113-13 | MT4 | S | The layout code in `web\app.js` | It never sets a tile's own `hidden`, only `data-user-hidden` | - |
 
 ### 6.21 AllowedHostNames and remote access (after v0.12.0)
 
@@ -1208,8 +1225,13 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | RA1 | Remote access (post-0.12) | A reverse proxy's name, listed in `AllowedHostNames`, passes the Host check on its own, and nothing else changes | T112-01, T112-02, T112-04 |
 | RA2 | Remote access (post-0.12) | The same name passes the Origin check over https, for the POST routes | T112-03 |
 | RA3 | Remote access (post-0.12) | `AllowedHostNames` is validated, up to 8 plain DNS names | T112-05 |
+| MT1 | Movable tiles (v1.0.0) | A saved layout is repaired, never trusted; a bad one gives today's page | T113-01, T113-02, T113-03 |
+| MT2 | Movable tiles (v1.0.0) | Tiles can be moved, resized (half or wide) and hidden, and the tray lists the hidden ones | T113-04, T113-05, T113-06, T113-10 |
+| MT3 | Movable tiles (v1.0.0) | The layout is kept per browser and survives blocked storage | T113-07 |
+| MT4 | Movable tiles (v1.0.0) | Every tile has an id; the way back can't be hidden; the readings' own hide is separate | T113-08, T113-09, T113-13 |
+| MT5 | Movable tiles (v1.0.0) | The editor works on a phone and a PC and survives the AI and Top programs tiles being redrawn | T113-11, T113-12 |
 
-**Coverage of this table:** 204 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 209 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

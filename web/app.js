@@ -824,6 +824,7 @@ async function loadFlagged(keep) {
 }
 let eventSince = null, flaggedAsked = false;
 function showEvents(s) {
+  if (editing) { ensureTileBars(); showTray(); }
   const r = takeEvents(s, eventSince);
   eventSince = r.since;
   for (const b of r.banners) notify(b.icon, b.title, b.lines, false, b.time);
@@ -1179,6 +1180,124 @@ function loadLayout(storage) {
 function saveLayout(storage, layout) {
   try { storage.setItem(LAYOUT_KEY, JSON.stringify(layout)); return true; } catch (e) { return false; }
 }
+// The DOM part: tiles are found by data-tile; the user's hide flag is data-user-hidden, kept apart from the page's own
+// "hidden" attribute (which the readings set), so a tile shows only when both allow it.
+let layout = loadLayout(store()), editing = false, dragId = null, dragStart = null;
+const tileEl = id => document.querySelector('main [data-tile="' + id + '"]');
+// Whether the page itself would show a tile, whatever the user chose (a tile the readings hide has nothing to show).
+const tileShown = id => { const el = tileEl(id); return !!el && !el.hidden; };
+function applyLayout() {
+  const main = document.querySelector('main');
+  for (const t of layout.tiles) {
+    const el = tileEl(t.id);
+    if (!el) continue;
+    main.appendChild(el);
+    el.dataset.size = t.size;
+    if (t.hidden) el.setAttribute('data-user-hidden', ''); else el.removeAttribute('data-user-hidden');
+  }
+}
+function layoutMessage(text) { $('editMsg').textContent = text; $('editMsg').hidden = !text; }
+// Takes a new layout: saves it, shows it, and redraws the graphs now (a resized tile must not wait for the next reading).
+function changeLayout(next, save) {
+  if (next === layout) return;
+  layout = next;
+  if (save !== false) layoutMessage(saveLayout(store(), layout) ? '' : 'Can\'t save the layout in this browser; it lasts until this page closes.');
+  applyLayout(); ensureTileBars(); showTray(); scheduleDraw();
+}
+// Up and Down step over tiles the page isn't showing, so one press always moves the tile past a visible one.
+function stepTile(id, dir) {
+  const list = layout.tiles.filter(t => !t.hidden && tileShown(t.id)), i = list.findIndex(t => t.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  if (dir < 0) { changeLayout(moveTileBefore(layout, id, list[j].id)); return; }
+  const after = layout.tiles.findIndex(t => t.id === list[j].id) + 1;
+  changeLayout(moveTileBefore(layout, id, after < layout.tiles.length ? layout.tiles[after].id : null));
+}
+function ensureTileBars() {
+  if (!editing) return;
+  for (const t of layout.tiles) {
+    const el = tileEl(t.id);
+    if (!el || el.querySelector(':scope > .tilebar')) continue;
+    const bar = document.createElement('div');
+    bar.className = 'tilebar';
+    bar.innerHTML = '<span class="thandle" title="Drag to move" role="img" aria-label="Drag handle">::</span><span class="tname"></span>' +
+      '<button type="button" data-a="up" aria-label="Move earlier" title="Move earlier">&uarr;</button>' +
+      '<button type="button" data-a="down" aria-label="Move later" title="Move later">&darr;</button>' +
+      '<button type="button" data-a="size" class="tsize"></button>' +
+      '<button type="button" data-a="hide" title="Hide this tile">Hide</button>';
+    bar.querySelector('.tname').textContent = layoutDefault(t.id).label;
+    el.insertBefore(bar, el.firstChild);
+  }
+  for (const t of layout.tiles) {
+    const b = tileEl(t.id) && tileEl(t.id).querySelector(':scope > .tilebar .tsize');
+    if (b) { b.textContent = t.size === 'wide' ? 'Size: wide' : 'Size: half'; b.title = t.size === 'wide' ? 'Make this tile half width' : 'Make this tile full width'; }
+  }
+}
+function showTray() {
+  const items = trayItems(layout, tileShown);
+  $('tray').hidden = !editing || !items.length;
+  $('tray').innerHTML = 'Hidden tiles: ' + items.map(i => '<span>' + i.label + '<button type="button" data-show="' + i.id + '">Show</button></span>').join(' ');
+}
+function enterEdit() {
+  editing = true; document.body.classList.add('editing'); $('editBar').hidden = false; $('editBtn').hidden = true;
+  layoutMessage(''); ensureTileBars(); showTray();
+}
+function leaveEdit() {
+  editing = false; dragId = null; document.body.classList.remove('editing'); $('editBar').hidden = true; $('editBtn').hidden = false; $('tray').hidden = true;
+  for (const bar of document.querySelectorAll('main .tilebar')) bar.remove();
+}
+function resetLayout() {
+  if (!window.confirm('Put every tile back in its original place, size and visibility?')) return;
+  try { const st = store(); if (st) st.removeItem(LAYOUT_KEY); } catch (e) { /* storage blocked: nothing saved to remove */ }
+  changeLayout(normalizeLayout(null), false); layoutMessage('');
+}
+$('editBtn').onclick = enterEdit;
+$('editDone').onclick = leaveEdit;
+$('editReset').onclick = resetLayout;
+document.querySelector('main').addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('.tilebar button');
+  const el = b && b.closest('[data-tile]');
+  if (!el) return;
+  const id = el.dataset.tile, a = b.dataset.a, t = layout.tiles.find(x => x.id === id);
+  if (a === 'up') stepTile(id, -1);
+  else if (a === 'down') stepTile(id, 1);
+  else if (a === 'size') changeLayout(setTileSize(layout, id, t.size === 'wide' ? 'half' : 'wide'));
+  else if (a === 'hide') changeLayout(setTileHidden(layout, id, true));
+});
+$('tray').addEventListener('click', e => {
+  const id = e.target.dataset && e.target.dataset.show;
+  if (id) changeLayout(setTileHidden(layout, id, false));
+});
+// Dragging by the handle (pointer events: mouse, pen and touch): the tile follows the pointer through the grid, and the
+// order is saved when the pointer is let go. Escape puts it back where it was.
+document.querySelector('main').addEventListener('pointerdown', e => {
+  const h = e.target.closest && e.target.closest('.thandle');
+  const el = h && h.closest('[data-tile]');
+  if (!el || !editing) return;
+  dragId = el.dataset.tile; dragStart = layout; el.classList.add('dragging');
+  try { h.setPointerCapture(e.pointerId); } catch (err) { /* no capture: the move events still arrive over the page */ }
+  e.preventDefault();
+});
+document.addEventListener('pointermove', e => {
+  if (!dragId) return;
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const target = under && under.closest && under.closest('main [data-tile]');
+  if (!target || target.dataset.tile === dragId) return;
+  const r = target.getBoundingClientRect();
+  const before = r.width < innerWidth * 0.6 ? e.clientX < r.left + r.width / 2 : e.clientY < r.top + r.height / 2;   // side by side: left or right half; full width: top or bottom half
+  const i = layout.tiles.findIndex(t => t.id === target.dataset.tile), nextId = i + 1 < layout.tiles.length ? layout.tiles[i + 1].id : null;
+  changeLayout(moveTileBefore(layout, dragId, before ? target.dataset.tile : nextId), false);
+});
+function endDrag(cancel) {
+  if (!dragId) return;
+  const el = tileEl(dragId); if (el) el.classList.remove('dragging');
+  dragId = null;
+  if (cancel) { layout = dragStart; applyLayout(); ensureTileBars(); showTray(); scheduleDraw(); return; }
+  layoutMessage(saveLayout(store(), layout) ? '' : 'Can\'t save the layout in this browser; it lasts until this page closes.');
+}
+document.addEventListener('pointerup', () => endDrag(false));
+document.addEventListener('pointercancel', () => endDrag(true));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && dragId) endDrag(true); });
+applyLayout();
 loadHistory().then(tick);
 // For tests under Node: the page's pure functions (tests/js). Browsers have no 'module', so this does nothing there.
 if (typeof module !== 'undefined') {
