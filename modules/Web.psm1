@@ -11,6 +11,7 @@ $script:StaticTable = @{
     '/'          = @{ File = 'index.html'; ContentType = 'text/html; charset=utf-8' }
     '/app.js'    = @{ File = 'app.js'; ContentType = 'application/javascript' }
     '/style.css' = @{ File = 'style.css'; ContentType = 'text/css' }
+    '/favicon.ico' = @{ File = 'favicon.ico'; ContentType = 'image/x-icon' }
 }
 $script:ImageTypes = @{ svg = 'image/svg+xml'; png = 'image/png' }
 
@@ -167,6 +168,29 @@ function New-Result([int]$Status, [string]$ContentType, $Body, [hashtable]$Heade
     @{ Status = $Status; ContentType = $ContentType; Body = $Body; Headers = $Headers }
 }
 
+# The web app manifest for "Add to Home Screen" and Android's Install. The name is the one the page shows, so a phone with
+# a server, a workstation and a test copy shows three icons that can be told apart. short_name is at most 12 characters,
+# cut at a word boundary. ConvertTo-Json does the escaping, so an odd name cannot break the document.
+function New-WebManifest([string]$Name) {
+    if ([string]::IsNullOrWhiteSpace($Name)) { $Name = 'SRRVRR' }
+    $short = $Name
+    if ($short.Length -gt 12) {
+        $cut = $short.Substring(0, 12)
+        $space = $cut.LastIndexOf(' ')
+        $short = if ($space -ge 3) { $cut.Substring(0, $space) } else { $cut }
+    }
+    $doc = [ordered]@{
+        name = $Name; short_name = $short; start_url = '/'; scope = '/'; display = 'standalone'
+        background_color = '#121417'; theme_color = '#2f7de1'
+        icons = @(
+            [ordered]@{ src = '/img/srrvrr-192.png'; sizes = '192x192'; type = 'image/png'; purpose = 'any' },
+            [ordered]@{ src = '/img/srrvrr-512.png'; sizes = '512x512'; type = 'image/png'; purpose = 'any' },
+            [ordered]@{ src = '/img/srrvrr-512-maskable.png'; sizes = '512x512'; type = 'image/png'; purpose = 'maskable' }
+        )
+    }
+    $doc | ConvertTo-Json -Compress -Depth 4
+}
+
 # Returns @{ Status; ContentType; Body ([string] or [byte[]]); Headers }.
 function Invoke-SrrRoute {
     param(
@@ -192,6 +216,10 @@ function Invoke-SrrRoute {
             return New-Result $r.Status 'application/json; charset=utf-8' (ConvertTo-Json -InputObject $r.Body -Compress)
         }
         if ($Method -ne 'GET') { return New-Result 405 'text/plain; charset=utf-8' 'Method not allowed' }
+        if ($Path -eq '/manifest.webmanifest') {
+            $mname = if ($Context.State -and $Context.State.ContainsKey('hostName')) { [string]$Context.State['hostName'] } else { 'SRRVRR' }
+            return New-Result 200 'application/manifest+json; charset=utf-8' (New-WebManifest $mname)
+        }
         if ($Path -eq '/stats') {
             $doc = New-StatsSnapshot -State $Context.State -BootTime $Context.BootTime -Now (& $Context.Clock)
             Add-EventFields -Doc $doc -Query $Query -Context $Context
@@ -293,5 +321,5 @@ function Send-SrrResponse($ListenerContext, [hashtable]$Result) {
     $resp.Close()
 }
 
-Export-ModuleMember -Function Get-HistoryResult, Get-StaticRoute, Test-HostAllowed, Test-ProxyName, Get-HostIdentity, New-StatsSnapshot, Get-EventsSince, Read-StaticFile,
+Export-ModuleMember -Function New-WebManifest, Get-HistoryResult, Get-StaticRoute, Test-HostAllowed, Test-ProxyName, Get-HostIdentity, New-StatsSnapshot, Get-EventsSince, Read-StaticFile,
     Invoke-SrrRoute, Invoke-SrrRequest, ConvertTo-SrrRequest, Send-SrrResponse
