@@ -27,6 +27,7 @@ Current version: **0.12.0**. See the [changelog](CHANGELOG.md) for what changed 
   - [Disclaimer and limitation of liability](#disclaimer-and-limitation-of-liability)
 - [Remote access with Tailscale](#remote-access-with-tailscale)
 - [Arranging the page](#arranging-the-page)
+- [Icons and adding SRRVRR to a phone](#icons-and-adding-srrvrr-to-a-phone)
 - [Processes table](#processes-table)
 - [Alerts](#alerts)
 - [Administrator vs. not](#administrator-vs-not)
@@ -388,6 +389,19 @@ The layout is kept in your browser, so your phone and your PC each have their ow
 tile added by a later version appears at its default place. Nothing is sent to SRRVRR. A tile that SRRVRR hides by itself
 (no GPU, no Plex, a workstation without Processes) stays hidden whatever you chose. If the browser blocks site data, the
 page says so and the layout lasts until you close it.
+
+## Icons and adding SRRVRR to a phone
+
+SRRVRR has one mark, used in the browser tab, on a phone's home screen and on the Windows shortcut. The art is a
+placeholder that `tools\New-Icons.ps1` draws and anyone can replace by changing that script and `web\img\srrvrr.svg`.
+
+- **iPhone:** open the page in Safari, Share, **Add to Home Screen**. The name is the one at the top of the page
+  (`DisplayName`), so a server, a workstation and a test copy are told apart.
+- **Android:** open the page in Chrome and choose **Install app** or **Add to Home screen**. Install needs HTTPS, which the
+  [Tailscale setup](#remote-access-with-tailscale) gives; over plain http only the bookmark and its icon work.
+- **Windows:** run `Create-Shortcuts.ps1` in the SRRVRR folder. It asks first, then makes **SRRVRR** and **Stop SRRVRR**
+  shortcuts with the icon on the Desktop and in the Start menu; use `-Desktop` or `-StartMenu` to pick one, and `-WhatIf`
+  to see what it would do. It writes nothing else and can be run again.
 
 ## Processes table
 

@@ -10,6 +10,11 @@ called out under **Changed** or **Removed** with upgrade notes.
 ## [Unreleased]
 
 ### Added
+- **The SRRVRR icon (placeholder art).** One mark for the browser tab, the phone home screen and Windows: `/favicon.ico`,
+  an SVG and PNG icons and an `apple-touch-icon` in the page, `/manifest.webmanifest` (named after the page's DisplayName, so
+  several copies can be told apart), and `SRRVRR.ico` with `Create-Shortcuts.ps1` for Desktop and Start-menu shortcuts. The
+  art is drawn by `toolsNew-Icons.ps1` and is a placeholder: the issue to replace it with the final icon is open. README:
+  Icons and adding SRRVRR to a phone.
 - **Valheim Start and Stop buttons.** With `ValheimControlToken` set, the header shows **Valheim Start** and **Stop**. They
   run the server apps' `Start-ServerApps.ps1` / `Stop-ServerApps.ps1` with `-App Valheim` (never SRRVRR or Plex, so the page
   stays up), from any browser on your network or your phone. The browser asks for the token once and remembers it; Stop asks

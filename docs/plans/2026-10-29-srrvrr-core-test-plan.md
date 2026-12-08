@@ -1013,6 +1013,21 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T112-04 | RA1 | U | `Get-HostIdentity` with and without `-ProxyNames` | The names are carried; none by default | - |
 | T112-05 | RA3 | U | `Test-SrrSettings` with `AllowedHostNames` empty, two names, bad entries, a string and nine names | The first two pass; the rest are refused naming `AllowedHostNames` | - |
 
+### 6.23 The SRRVRR mark, favicon, manifest and shortcuts (v1.0.0)
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T114-01 | IC1 | S | The five PNGs in `web\img` | Each exists and is square at 32, 180, 192, 512 and 512 (maskable) | - |
+| T114-02 | IC1 | S | `web\favicon.ico` and `SRRVRR.ico` | Valid icon headers holding 3 and 7 images | - |
+| T114-03 | IC1 | S | `web\img\srrvrr.svg` | Parses as XML; no link, `url(`, text, image or script | - |
+| T114-04 | IC2 | S | The page head | Names the icons, the manifest and a theme colour; each file exists and is a served name | - |
+| T114-05 | IC2 | U | `GET /favicon.ico` with a good and a foreign Host; `/anything.ico` | 200 `image/x-icon`; 421; 404 | - |
+| T114-06 | IC3 | U | `New-WebManifest` with a plain, long, multi-word, odd and empty name | The name, a short name of at most 12 characters cut at a word, valid JSON, three icons, the default name | - |
+| T114-07 | IC3 | U | `GET /manifest.webmanifest` | 200 `application/manifest+json`, `no-store`, the page's name; 421 for a foreign Host | - |
+| T114-08 | IC4 | U | `Create-Shortcuts.ps1 -Desktop -WhatIf` | Lists the shortcuts; writes none | - |
+| T114-09 | IC5 | M | iPhone Add to Home Screen; Android Install over the Tailscale HTTPS address; the Desktop shortcut | The mark and the page's name show; the installed app opens without browser chrome | - |
+| T114-10 | IC5 | M | `tools\New-Icons.ps1` run twice | The same files each time (compare hashes) | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1231,8 +1246,12 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | MT3 | Movable tiles (v1.0.0) | The layout is kept per browser and survives blocked storage | T113-07 |
 | MT4 | Movable tiles (v1.0.0) | Every tile has an id; the way back can't be hidden; the readings' own hide is separate | T113-08, T113-09, T113-13 |
 | MT5 | Movable tiles (v1.0.0) | The editor works on a phone and a PC and survives the AI and Top programs tiles being redrawn | T113-11, T113-12 |
+| IC1 | The mark (v1.0.0) | One original mark, drawn from a script, in every size the page, phone and Windows need | T114-01 to T114-03, T114-10 |
+| IC2 | The mark (v1.0.0) | The tab shows the mark and `/favicon.ico` is served, nothing else widened | T114-04, T114-05 |
+| IC3 | The mark (v1.0.0) | A phone can add SRRVRR to its home screen with the page's name | T114-06, T114-07, T114-09 |
+| IC4 | The mark (v1.0.0) | A Desktop and Start-menu shortcut with the icon, written only on request | T114-08, T114-09 |
 
-**Coverage of this table:** 209 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 213 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
