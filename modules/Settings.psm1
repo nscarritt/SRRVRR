@@ -50,6 +50,7 @@ function Get-SrrDefaultSettings {
         ValheimControlToken  = ''
         ServerAppsFolder     = 'C:\ServerApps'
         DiscordWebhookUrl    = ''
+        AllowedHostNames     = @()
         DiscordNoticeWebhookUrl = ''
     }
 }
@@ -185,6 +186,15 @@ function Test-ValheimControlSetting([hashtable]$Settings) {
         $w = $Settings[$name]
         if ($w -isnot [string] -or ($w -ne '' -and $w -cnotmatch '^https://(discord|discordapp)\.com/api/webhooks/\d{15,25}/[A-Za-z0-9_-]{20,120}\z')) {
             throw (New-SettingsError "$name must be empty (no Discord messages) or a Discord webhook address like https://discord.com/api/webhooks/<number>/<token>.")
+        }
+    }
+    $names = $Settings.AllowedHostNames
+    if ($names -isnot [array] -or $names.Count -gt 8) {
+        throw (New-SettingsError 'AllowedHostNames must be a list of up to 8 names, like @(''alexandria.tail1234.ts.net'') (default: none).')
+    }
+    foreach ($n in $names) {
+        if ($n -isnot [string] -or $n -cnotmatch '^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\z') {
+            throw (New-SettingsError "AllowedHostNames has a bad entry: each must be a full DNS name such as alexandria.tail1234.ts.net, with no http://, no port, no path and no trailing dot.")
         }
     }
     $f = $Settings.ServerAppsFolder

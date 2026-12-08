@@ -140,6 +140,12 @@
     # workstation. Keep it in your own SRRVRR.config.psd1, which is never committed.
     DiscordNoticeWebhookUrl = ''
 
+    # --- Remote access (a reverse proxy such as `tailscale serve` in front) ----
+
+    # Full DNS names (up to 8) that a proxy puts in the Host header, with no port, e.g.
+    # @('alexandria.tail1234.ts.net'). No http://, no port, no path. See "Remote access
+    # with Tailscale" in the README. Empty = only this machine's own names and addresses.
+    AllowedHostNames = @()
     # The folder with Start-ServerApps.ps1 and Stop-ServerApps.ps1 (and the Logs folder).
     ServerAppsFolder = 'C:\ServerApps'
 }

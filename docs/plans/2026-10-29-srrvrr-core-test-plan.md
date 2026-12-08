@@ -985,6 +985,16 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T111-11 | VC1 | U | `POST /valheim` with the buttons off, `GET /valheim`, and with them on | 404, 405, then the handler's answer | - |
 | T111-12 | VC1 | U | `/stats` with the buttons on and off | `valheimControl` is true when on and absent when off | - |
 
+### 6.21 AllowedHostNames and remote access (after v0.12.0)
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T112-01 | RA1 | U | `Test-HostAllowed` with a listed name with no port, in another case, with a port, with a trailing dot, as a sub-domain and an unlisted name | Allowed only for the listed name with no port, in any case | - |
+| T112-02 | RA1 | U | The same Host checks with no listed names, and the machine's own `name:port` | Unchanged: the unlisted name is refused, the machine's own name with its port is allowed | - |
+| T112-03 | RA2 | U | `Test-MaintenanceRequest` with `https://` and `http://` origins of a listed name, and a port, another host, a look-alike and a path | Only the listed name with no port passes; with no listed names it is refused | - |
+| T112-04 | RA1 | U | `Get-HostIdentity` with and without `-ProxyNames` | The names are carried; none by default | - |
+| T112-05 | RA3 | U | `Test-SrrSettings` with `AllowedHostNames` empty, two names, bad entries, a string and nine names | The first two pass; the rest are refused naming `AllowedHostNames` | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1195,8 +1205,11 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | VC3 | Valheim buttons (post-0.12) | One run at a time, a rate limit, and plain failures | T111-08, T111-09 |
 | VC4 | Valheim buttons (post-0.12) | The page's buttons say plainly what happened | T111-01 |
 | VP5 | General Discord notices (post-0.12) | Warnings and flags go to the general channel, Valheim ones to the Valheim channel, none during Maintenance | T110-13 to T110-16 |
+| RA1 | Remote access (post-0.12) | A reverse proxy's name, listed in `AllowedHostNames`, passes the Host check on its own, and nothing else changes | T112-01, T112-02, T112-04 |
+| RA2 | Remote access (post-0.12) | The same name passes the Origin check over https, for the POST routes | T112-03 |
+| RA3 | Remote access (post-0.12) | `AllowedHostNames` is validated, up to 8 plain DNS names | T112-05 |
 
-**Coverage of this table:** 201 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 204 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

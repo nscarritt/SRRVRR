@@ -25,6 +25,7 @@ Current version: **0.12.0**. See the [changelog](CHANGELOG.md) for what changed 
   - [Firewall rules](#firewall-rules)
 - [Security warning: public IP addresses](#security-warning-public-ip-addresses)
   - [Disclaimer and limitation of liability](#disclaimer-and-limitation-of-liability)
+- [Remote access with Tailscale](#remote-access-with-tailscale)
 - [Processes table](#processes-table)
 - [Alerts](#alerts)
 - [Administrator vs. not](#administrator-vs-not)
@@ -195,6 +196,7 @@ replace `SRRVRR.ps1`, `Start SRRVRR.bat`, `Stop SRRVRR.bat`, `SRRVRR.config.exam
 | `DiscordNoticeWebhookUrl` | `''` | `''` = off. A second Discord webhook address for this machine's general notices, on a server or a workstation: warnings and flags (a service offline, a drive filling, SRRVRR started or stopped). Anything about Valheim goes to `DiscordWebhookUrl` instead. Nothing is sent while Maintenance is on. Keep the address in your own `SRRVRR.config.psd1` (never committed). |
 | `ServerAppsFolder` | `'C:\ServerApps'` | Server only. The server apps folder: its `Logs` folder holds Valheim's console log. |
 | `ValheimControlToken` | `''` | Server only. `''` = no buttons. Otherwise a secret of 24 to 128 characters (letters, digits, `-`, `_`): the page then shows **Valheim Start** and **Stop** buttons in the header. The first press asks for the token once, and the browser remembers it. A button runs the server apps' `Start-ServerApps.ps1` or `Stop-ServerApps.ps1` with `-App Valheim`, so SRRVRR and Plex are never touched and the page stays up. SRRVRR must run as administrator or SYSTEM; otherwise the buttons stay off, with a line at startup. One run at a time, one request per address every 20 seconds. The token crosses your network in plain HTTP, like the rest of the page, so use a token you use nowhere else. Each request, and each wrong token, is logged with the address that sent it. |
+| `AllowedHostNames` | `@()` | Up to 8 full DNS names, like `@('alexandria.tail1234.ts.net')`, that a reverse proxy in front of SRRVRR puts in the `Host` and `Origin` headers (for example `tailscale serve`, which answers on https port 443 and forwards to this port). A listed name is accepted with no port, in any case, over `http` or `https`; every other name still has to be this machine's own, with SRRVRR's `Port`. No scheme, port, path, address or trailing dot. See [Remote access with Tailscale](#remote-access-with-tailscale). |
 
 Example:
 
@@ -335,6 +337,43 @@ from, out of or in connection with the software or the use or other dealings in 
 including, without limitation, any exposure of your systems or information resulting from
 enabling `AllowPublicAddresses`, opening firewall ports, or forwarding ports on your router.
 **By enabling `AllowPublicAddresses`, you accept full responsibility for the consequences.**
+
+## Remote access with Tailscale
+
+To see the page from your phone away from home, don't open a port on your router or use `AllowPublicAddresses`: SRRVRR has
+no login and isn't security-tested for the internet. Put it on a private network instead. [Tailscale](https://tailscale.com)
+(a WireGuard-based VPN with an app for Windows and phones) fits well:
+
+- **Nothing is exposed.** Only devices signed in to your tailnet can reach the server. Sign-in uses your identity provider
+  (turn on MFA there), each device is approved, and a Tailscale access rule can limit this server's page to your phone and PC.
+- **Everything is encrypted** between devices, so the plain-HTTP page and the Valheim token are not readable on the wire.
+- **A real `https://` address** comes from `tailscale serve`, which puts a certificate on the server's tailnet name and
+  forwards to SRRVRR on this machine only (`127.0.0.1`).
+
+Setup, once:
+
+1. Install Tailscale on the server, your PC and your phone, and sign in to the same tailnet. In the Tailscale admin console
+   turn on MagicDNS and HTTPS Certificates.
+2. On the server, in an administrator PowerShell (use your own `Port`; 8099 is the default):
+
+   ```powershell
+   tailscale serve --bg 8099
+   tailscale serve status
+   ```
+
+   `status` shows the address, like `https://alexandria.tail1234.ts.net`.
+3. Add that name, with no `https://` and no port, to `SRRVRR.config.psd1` and restart SRRVRR:
+
+   ```powershell
+   AllowedHostNames = @('alexandria.tail1234.ts.net')
+   ```
+
+4. Open the address on your phone with Tailscale connected.
+
+Without step 3 SRRVRR refuses the page (421): the proxy sends its own name in the `Host` header, which SRRVRR only accepts
+when you list it. The Maintenance and Valheim buttons use the same list for their `Origin` check. The firewall rule can stay
+at `LocalSubnet`: the proxy reaches SRRVRR over the loopback address. Keep `ValheimControlToken` set: the tailnet decides who
+can reach the page, and the token is a second lock on the Valheim buttons.
 
 ## Processes table
 

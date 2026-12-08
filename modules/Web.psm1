@@ -22,6 +22,13 @@ function Get-StaticRoute([string]$UrlPath) {
     $null
 }
 
+# True when the name is one the owner listed in AllowedHostNames (case does not matter).
+function Test-ProxyName([string]$Name, [hashtable]$Identity) {
+    if (-not $Identity -or -not $Identity.ContainsKey('ProxyNames')) { return $false }
+    foreach ($p in @($Identity['ProxyNames'])) { if ($p -and [string]::Equals($p, $Name, [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    $false
+}
+
 # The Host header must name this machine (its names or addresses, or localhost) with the port SRRVRR listens on.
 # That stops a website a LAN user visits from reaching SRRVRR through DNS rebinding.
 function Test-HostAllowed {
@@ -33,6 +40,8 @@ function Test-HostAllowed {
         if ($matches['p']) { if (-not [int]::TryParse($matches['p'], [ref]$p)) { return $false } }
         elseif ($Port -eq 80) { $p = 80 }   # browsers leave out :80
     } else { return $false }
+    # A name set in AllowedHostNames (a reverse proxy such as `tailscale serve` in front, on 443): no port, exactly that name.
+    if (-not $matches['p'] -and (Test-ProxyName $name $Identity)) { return $true }
     if ($p -ne $Port -or $name.EndsWith('.')) { return $false }
     $name = ($name -replace '%.*$', '')   # IPv6 zone id
     $allowed = @('localhost', '127.0.0.1', '::1') + @($Identity.Names) + @($Identity.Addresses | ForEach-Object { $_ -replace '%.*$', '' })
@@ -43,6 +52,7 @@ function Test-HostAllowed {
 # This machine's names and addresses, for the Host allowlist: the computer name, its .local (mDNS) name, its full
 # DNS name and the name with the network's DNS suffix, any aliases, and every address of its network adapters.
 function Get-HostIdentity {
+    param([string[]]$ProxyNames = @())
     $names = New-Object System.Collections.Generic.List[string]
     $names.Add($env:COMPUTERNAME); $names.Add("$env:COMPUTERNAME.local")
     try { $entry = [Net.Dns]::GetHostEntry(''); $names.Add($entry.HostName); foreach ($a in $entry.Aliases) { $names.Add($a) } } catch { $null = $_ }
@@ -53,7 +63,7 @@ function Get-HostIdentity {
             foreach ($u in $nic.GetIPProperties().UnicastAddresses) { $addresses.Add(($u.Address.ToString() -replace '%.*$', '')) }
         }
     } catch { $null = $_ }
-    @{ Names = @($names | Where-Object { $_ } | Select-Object -Unique); Addresses = @($addresses | Select-Object -Unique) }
+    @{ Names = @($names | Where-Object { $_ } | Select-Object -Unique); Addresses = @($addresses | Select-Object -Unique); ProxyNames = @($ProxyNames | Where-Object { $_ }) }
 }
 
 # The /stats document: a copy of the shared state, plus uptime.
@@ -283,5 +293,5 @@ function Send-SrrResponse($ListenerContext, [hashtable]$Result) {
     $resp.Close()
 }
 
-Export-ModuleMember -Function Get-HistoryResult, Get-StaticRoute, Test-HostAllowed, Get-HostIdentity, New-StatsSnapshot, Get-EventsSince, Read-StaticFile,
+Export-ModuleMember -Function Get-HistoryResult, Get-StaticRoute, Test-HostAllowed, Test-ProxyName, Get-HostIdentity, New-StatsSnapshot, Get-EventsSince, Read-StaticFile,
     Invoke-SrrRoute, Invoke-SrrRequest, ConvertTo-SrrRequest, Send-SrrResponse

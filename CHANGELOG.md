@@ -15,6 +15,10 @@ called out under **Changed** or **Removed** with upgrade notes.
   stays up), from any browser on your network or your phone. The browser asks for the token once and remembers it; Stop asks
   to confirm. Messages say what happened (started, wrong token, still running, too many requests). `/stats` gains
   `valheimControl` when the buttons are on. README: the `ValheimControlToken` row.
+- **Remote access with Tailscale.** New setting `AllowedHostNames` (up to 8 full DNS names): a name a reverse proxy puts in the
+  `Host` and `Origin` headers, accepted with no port over http or https, so `tailscale serve` can put an https address on the page
+  while SRRVRR stays on loopback. Every other name is checked as before. README: a Remote access with Tailscale section and the
+  `AllowedHostNames` row.
 
 ## [0.12.0] - 2026-12-05
 
