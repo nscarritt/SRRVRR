@@ -140,18 +140,12 @@ Header, normal mode: `[Edit layout]` joins the existing controls. Edit mode:
 - Ships as v1.0.0's last feature, behind no setting: with the editor never opened the page is today's page.
 
 ## Open questions
-Each has a recommended answer already used above; the owner overturns it by saying so.
-1. **Per browser or shared?** Recommended: per browser (D2). The alternative is a server-side default in `state\layout.json`
-   that every device starts from, set with a token-guarded `POST /layout` like Maintenance. It is more work and a second
-   write route. Do you want one layout for every device, or one per device?
-2. **Two sizes enough?** Recommended: half and wide (D3). Is there a tile that needs a third size (for example a tall
-   Processes list)?
-3. **Edit mode on a phone:** the same header button (D6), or also a long-press on a tile? Recommended: the button only.
-4. **Should Flagged, Processes and Storage be movable too?** Recommended: yes, every tile (nothing is pinned except the
-   header).
-5. **Export and import of a layout** (copy the JSON from one browser to another)? Recommended: not in v1.0.0; Q1's shared
-   default would replace it.
-
+All five were answered by the owner on 2026-12-08, each as recommended in the draft:
+1. **Per browser or shared?** Per device (D2): each browser keeps its own layout. No server default in v1.0.0.
+2. **Two sizes enough?** Yes: half and wide (D3).
+3. **Edit mode on a phone:** the header button only (D6); no long-press.
+4. **Should Flagged, Processes and Storage be movable too?** Yes: every tile is movable; nothing is pinned except the header.
+5. **Export and import of a layout?** Not now; not in v1.0.0.
 ## Proposed stories
 1. **Tile ids and the layout functions** (`data-tile`, the pure functions, their Node tests; no visible change).
 2. **Edit mode** (the header buttons, handles, arrows, size and hide, the tray, saving, Reset, the redraw).
