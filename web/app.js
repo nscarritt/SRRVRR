@@ -763,6 +763,42 @@ async function setMaintenance(on) {
   showMaint();
 }
 $('maintBox').onchange = () => setMaintenance($('maintBox').checked);
+// --- Valheim Start and Stop (the server only, and only when ValheimControlToken is set): POST /valheim with the
+// token, which this browser keeps after the first time. SRRVRR and Plex are never stopped by these.
+const VALHEIM_TOKEN_KEY = 'srrvrrValheimToken';
+function valheimMessage(status, action) {
+  const what = action === 'stop' ? 'stop' : 'start';
+  return status === 202 ? 'Valheim ' + what + ' requested. It can take a minute or two.'
+    : status === 401 ? 'Wrong token. Press the button again to enter it.'
+    : status === 409 ? 'A start or stop is still running. Wait for it to finish.'
+    : status === 429 ? 'Too many requests, try again in a minute.'
+    : status === 404 ? 'The Valheim buttons are off on this SRRVRR.'
+    : status === 403 ? 'The server refused the request from this page (403).'
+    : status ? 'Could not ' + what + ' Valheim (error ' + status + ').' : 'Could not reach SRRVRR.';
+}
+let valheimBusy = false;
+async function valheimControl(action) {
+  if (valheimBusy) return;
+  const st = store();
+  let token = st ? st.getItem(VALHEIM_TOKEN_KEY) : '';
+  if (!token) {
+    token = (window.prompt('Valheim control token (from ValheimControlToken in SRRVRR.config.psd1):') || '').trim();
+    if (!token) return;
+  }
+  if (action === 'stop' && !window.confirm('Stop the Valheim server? Players will be disconnected. The world is saved first.')) return;
+  valheimBusy = true; $('vStart').disabled = true; $('vStop').disabled = true;
+  let status = 0;
+  try {
+    const r = await fetch('/valheim', {method: 'POST', cache: 'no-store',
+      headers: {'X-SRRVRR': '1', 'X-SRRVRR-Token': token, 'Content-Type': 'application/json'}, body: JSON.stringify({action: action})});
+    status = r.status;
+  } catch (e) { status = 0; }
+  if (st) { try { if (status === 401) st.removeItem(VALHEIM_TOKEN_KEY); else if (status === 202) st.setItem(VALHEIM_TOKEN_KEY, token); } catch (e) { /* storage blocked: asked again next time */ } }
+  valheimBusy = false; $('vStart').disabled = false; $('vStop').disabled = false;
+  $('vMsg').textContent = valheimMessage(status, action); $('vMsg').dataset.bad = status === 202 ? '' : '1'; $('vMsg').hidden = false;
+}
+$('vStart').onclick = () => valheimControl('start');
+$('vStop').onclick = () => valheimControl('stop');
 // --- The Flagged list: the logged events of the last 31 days (fewer if the logs are kept fewer), newest first.
 const flaggedDays = keep => Math.min(31, keep >= 1 ? Math.floor(keep) : 31);
 const SEVERITY = {flag: 'Flag', warn: 'Warning', info: 'Info'};
@@ -793,6 +829,7 @@ function showEvents(s) {
   for (const b of r.banners) notify(b.icon, b.title, b.lines, false, b.time);
   if (r.more) notify('', 'More events than shown', ['Some alerts were skipped. The logged ones are in the Flagged list.'], true, Date.now());
   if (s.maintenance) showMaint(s.maintenance);
+  $('valheimCtl').hidden = !s.valheimControl;
   // The first answer gives how many days the logs keep, so the list loads then, and again when a logged event arrives.
   if (!flaggedAsked || r.flagged) { flaggedAsked = true; loadFlagged(s.logRetentionDays); }
   if (r.flagged) eventsNew = true;          // stays set until a fetch starts, so an event inside the 10 s wait is fetched later
@@ -1082,6 +1119,6 @@ loadHistory().then(tick);
 // For tests under Node: the page's pure functions (tests/js). Browsers have no 'module', so this does nothing there.
 if (typeof module !== 'undefined') {
   module.exports = { groupMarkers, markerTipAt, tipPosition, activityNames, activityKeyHtml, gpuKeyText, markerX, markersFor, alertCount, summaryText, eventsDue, stepPath, serverLinesOf, powerPercent, activityShown, bits, niceMax, zoomWindow, pointAt, readoutText, since, size, speed, rangeFromStorage, saveRange, historyUrl, mergeLive, needsRangeRefetch, rangeFetchDue, rangeTick, liveValues, visibleSlice, toSegments, fillFromHistory, shouldRefetchHistory, needsHistory,
-    statsUrl, nextSince, shouldBanner, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, fmtTime, bannerLines, bannerTicker,
+    statsUrl, nextSince, shouldBanner, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, valheimMessage, fmtTime, bannerLines, bannerTicker,
     flaggedDays, flaggedHtml, flaggedError, soundFromStorage, saveSound, showVersion };
 }

@@ -24,7 +24,7 @@ function Test-TokenEqual([string]$Given, [string]$Expected) {
 function ConvertFrom-ControlBody([string]$Body) {
     try { $doc = $Body | ConvertFrom-Json -ErrorAction Stop } catch { return @{ Ok = $false } }
     if ($doc -isnot [pscustomobject]) { return @{ Ok = $false } }
-    $names = @($doc.PSObject.Properties.Name)
+    $names = @($doc.PSObject.Properties | ForEach-Object { $_.Name })
     if ($names.Count -ne 1 -or $names[0] -cne 'action' -or $doc.action -isnot [string] -or $doc.action -cnotin 'start', 'stop') { return @{ Ok = $false } }
     @{ Ok = $true; Action = $doc.action }
 }

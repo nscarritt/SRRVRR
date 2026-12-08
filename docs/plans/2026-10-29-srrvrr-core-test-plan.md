@@ -968,6 +968,23 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T110-15 | VP5 | U | `New-NoticePayload` with `@everyone` and back-ticks in the data | Title names the machine; no mentions parsed; back-ticks removed | - |
 | T110-16 | VP5 | U | `Test-SrrSettings` with `DiscordNoticeWebhookUrl` valid and on another host | Valid passes; the other is refused naming the setting | - |
 
+### 6.20 Valheim Start and Stop buttons (after v0.12.0)
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T111-01 | VC4 | U | `valheimMessage` in `web\app.js` for 202, 401, 409, 429, 404, 403, another status and 0 | Each gives its own plain sentence; the unreachable one says SRRVRR could not be reached | - |
+| T111-02 | VC1 | U | A good start request with the token | 202; `Start-ServerApps.ps1` is launched with `-App Valheim` and `-NoPause`, and nothing else | - |
+| T111-03 | VC1 | U | A good stop request | 202; `Stop-ServerApps.ps1` is launched | - |
+| T111-04 | VC2 | U | No token set | 404; nothing runs | - |
+| T111-05 | VC2 | U | A wrong token, and no token header | 401; nothing runs; the first is recorded as refused | - |
+| T111-06 | VC2 | U | No `X-SRRVRR` header, a wrong content type, a foreign `Origin`, no `Origin` | 403 each; nothing runs | - |
+| T111-07 | VC1 | U | Bodies that are empty, not JSON, `{}`, another action, an extra key, a number, a list | 400 each; nothing runs | - |
+| T111-08 | VC3 | U | A request while the last run is going; two requests from one address in the rate-limit window | 409; then 202 and 429 | - |
+| T111-09 | VC3 | U | The script missing; the launch throwing | 500 each, and the token is not in the message | - |
+| T111-10 | VC2 | U | `Test-TokenEqual` with equal, longer, shorter and empty text | True only for equal text | - |
+| T111-11 | VC1 | U | `POST /valheim` with the buttons off, `GET /valheim`, and with them on | 404, 405, then the handler's answer | - |
+| T111-12 | VC1 | U | `/stats` with the buttons on and off | `valheimControl` is true when on and absent when off | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1173,9 +1190,13 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | VP2 | Valheim players (post-0.11) | The log is followed from its end, whole lines only, and survives a restart of Valheim | T110-06, T110-07, T110-08 |
 | VP3 | Valheim players (post-0.11) | The Discord message shows name, Steam ID and time, and cannot ping anyone | T110-09, T110-10, T110-12 |
 | VP4 | Valheim players (post-0.11) | `DiscordWebhookUrl` is validated and empty means off | T110-11 |
+| VC1 | Valheim buttons (post-0.12) | `POST /valheim` starts or stops only Valheim, through the server apps' scripts | T111-02, T111-03, T111-07, T111-11, T111-12 |
+| VC2 | Valheim buttons (post-0.12) | A token, the Maintenance guard and a 404 when off protect it | T111-04, T111-05, T111-06, T111-10 |
+| VC3 | Valheim buttons (post-0.12) | One run at a time, a rate limit, and plain failures | T111-08, T111-09 |
+| VC4 | Valheim buttons (post-0.12) | The page's buttons say plainly what happened | T111-01 |
 | VP5 | General Discord notices (post-0.12) | Warnings and flags go to the general channel, Valheim ones to the Valheim channel, none during Maintenance | T110-13 to T110-16 |
 
-**Coverage of this table:** 197 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 201 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
