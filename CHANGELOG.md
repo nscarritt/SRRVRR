@@ -9,6 +9,13 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Added
+- **Valheim Start and Stop buttons.** With `ValheimControlToken` set, the header shows **Valheim Start** and **Stop**. They
+  run the server apps' `Start-ServerApps.ps1` / `Stop-ServerApps.ps1` with `-App Valheim` (never SRRVRR or Plex, so the page
+  stays up), from any browser on your network or your phone. The browser asks for the token once and remembers it; Stop asks
+  to confirm. Messages say what happened (started, wrong token, still running, too many requests). `/stats` gains
+  `valheimControl` when the buttons are on. README: the `ValheimControlToken` row.
+
 ## [0.12.0] - 2026-12-05
 
 ### Added

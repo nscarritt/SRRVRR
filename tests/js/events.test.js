@@ -266,3 +266,14 @@ test('T65-09 drive banners show only for the types the server marks as banners',
   const ok = app.takeEvents({ lastEventId: 12, events: [ev(12, 'drive-space-ok', false, true, { letter: 'D:', usedPercent: 60, freeGB: 40 })] }, 11);
   assert.strictEqual(ok.banners.length, 0);
 });
+test('T111-01 the Valheim button messages: started, wrong token, busy, rate limit, off, refused, other, unreachable', () => {
+  assert.match(app.valheimMessage(202, 'start'), /start requested/i);
+  assert.match(app.valheimMessage(202, 'stop'), /stop requested/i);
+  assert.match(app.valheimMessage(401, 'start'), /wrong token/i);
+  assert.match(app.valheimMessage(409, 'stop'), /still running/i);
+  assert.match(app.valheimMessage(429, 'start'), /too many/i);
+  assert.match(app.valheimMessage(404, 'start'), /off/i);
+  assert.match(app.valheimMessage(403, 'start'), /403/);
+  assert.match(app.valheimMessage(500, 'stop'), /stop Valheim \(error 500\)/);
+  assert.match(app.valheimMessage(0, 'start'), /could not reach/i);
+});

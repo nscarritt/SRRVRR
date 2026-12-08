@@ -101,7 +101,6 @@ function Add-EventFields {
     }
     $m = $Context['Maintenance']
     $Doc.maintenance = @{ on = [bool]($m -and $m.IsOn()); untilMs = if ($m) { [long]$m.UntilMs } else { 0L } }
-    if ($Context['ValheimControl']) { $Doc.valheimControl = $true }
     if ($Context['LogRetentionDays']) { $Doc.logRetentionDays = [int]$Context['LogRetentionDays'] }
 }
 
@@ -186,6 +185,7 @@ function Invoke-SrrRoute {
         if ($Path -eq '/stats') {
             $doc = New-StatsSnapshot -State $Context.State -BootTime $Context.BootTime -Now (& $Context.Clock)
             Add-EventFields -Doc $doc -Query $Query -Context $Context
+            if ($Context['ValheimControl']) { $doc.valheimControl = $true }
             return New-Result 200 'application/json; charset=utf-8' ($doc | ConvertTo-Json -Compress -Depth 6)
         }
         if ($Path -eq '/events' -and $Context['ReadEvents']) { return Get-EventsResult -Query $Query -Context $Context }
