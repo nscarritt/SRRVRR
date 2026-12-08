@@ -984,6 +984,7 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T111-10 | VC2 | U | `Test-TokenEqual` with equal, longer, shorter and empty text | True only for equal text | - |
 | T111-11 | VC1 | U | `POST /valheim` with the buttons off, `GET /valheim`, and with them on | 404, 405, then the handler's answer | - |
 | T111-12 | VC1 | U | `/stats` with the buttons on and off | `valheimControl` is true when on and absent when off | - |
+
 ### 6.22 Movable tiles and the layout editor (v1.0.0)
 
 | Id | Req | Lvl | Inputs | Expected | Asset |
