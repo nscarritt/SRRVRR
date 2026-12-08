@@ -171,7 +171,7 @@ copying a new version of the code never overwrites it.
 
 When updating, replace the code folders and files and nothing else. Stop SRRVRR first, delete the old
 `modules` and `web` folders and copy in the new ones whole (so no old file is left behind), then
-replace `SRRVRR.ps1`, `Start SRRVRR.bat`, `Stop SRRVRR.bat`, `SRRVRR.config.example.psd1`,
+replace `SRRVRR.ps1`, `Start SRRVRR.bat`, `Stop SRRVRR.bat`, `SRRVRR.ico`, `Create-Shortcuts.ps1`, `SRRVRR.config.example.psd1`,
 `Install Temperature Sensors.bat`, `Install-TemperatureSensors.ps1`, `README.md`, `CHANGELOG.md`,
 `SECURITY.md`, `VERSION` and `LICENSE`. Never replace your `SRRVRR.config.psd1`, or the `state`, `logs` and
 `lib` folders: they hold your settings, your data and the temperature sensor library.
