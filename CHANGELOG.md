@@ -9,6 +9,11 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-08
+
+First 1.0 release: the web API (routes and fields) is now frozen, so fields and routes may be added but never renamed,
+removed or changed in type.
+
 ### Added
 - **The SRRVRR icon (placeholder art).** One mark for the browser tab, the phone home screen and Windows: `/favicon.ico`,
   an SVG and PNG icons and an `apple-touch-icon` in the page, `/manifest.webmanifest` (named after the page's DisplayName, so
@@ -501,7 +506,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/nscarritt/SRRVRR/compare/v0.12.0...v1.0.0
 [0.12.0]: https://github.com/nscarritt/SRRVRR/compare/v0.11.2...v0.12.0
 [0.11.2]: https://github.com/nscarritt/SRRVRR/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/nscarritt/SRRVRR/compare/v0.11.0...v0.11.1
