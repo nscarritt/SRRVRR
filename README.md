@@ -26,6 +26,7 @@ Current version: **0.12.0**. See the [changelog](CHANGELOG.md) for what changed 
 - [Security warning: public IP addresses](#security-warning-public-ip-addresses)
   - [Disclaimer and limitation of liability](#disclaimer-and-limitation-of-liability)
 - [Remote access with Tailscale](#remote-access-with-tailscale)
+- [Arranging the page](#arranging-the-page)
 - [Processes table](#processes-table)
 - [Alerts](#alerts)
 - [Administrator vs. not](#administrator-vs-not)
@@ -374,6 +375,19 @@ Without step 3 SRRVRR refuses the page (421): the proxy sends its own name in th
 when you list it. The Maintenance and Valheim buttons use the same list for their `Origin` check. The firewall rule can stay
 at `LocalSubnet`: the proxy reaches SRRVRR over the loopback address. Keep `ValheimControlToken` set: the tailnet decides who
 can reach the page, and the token is a second lock on the Valheim buttons.
+
+## Arranging the page
+
+Click **Edit layout** in the header to move, resize and hide the tiles. Each tile gets a bar with a handle (`::`) you can
+drag by (mouse, pen or touch), **up and down** arrows (also for the keyboard), a **Size** button (half width or full width;
+on a phone, where there is one column, only the order matters) and **Hide**. Hidden tiles are listed under the page with a
+**Show** button. **Done** leaves edit mode; **Reset** puts every tile back where it started. Escape while dragging puts the
+tile back.
+
+The layout is kept in your browser, so your phone and your PC each have their own, and it survives reloads and upgrades: a
+tile added by a later version appears at its default place. Nothing is sent to SRRVRR. A tile that SRRVRR hides by itself
+(no GPU, no Plex, a workstation without Processes) stays hidden whatever you chose. If the browser blocks site data, the
+page says so and the layout lasts until you close it.
 
 ## Processes table
 
