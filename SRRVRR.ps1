@@ -1339,7 +1339,7 @@ $webContext = @{
     History  = $history
     Day      = $dayStore
     WebRoot  = Join-Path $PSScriptRoot 'web'
-    Identity = Get-HostIdentity
+    Identity = Get-HostIdentity -ProxyNames $settings.AllowedHostNames
     BootTime = [DateTimeOffset]$bootTime
     Clock    = { [DateTimeOffset]::Now }
     LogError = { param($message) [Console]::WriteLine(''); Write-Host "  $message" -ForegroundColor Yellow }
@@ -1506,7 +1506,7 @@ try {
         $ctx = $listener.EndGetContext($pending)
         # Addresses can change (a new DHCP lease), so the allowlist is rebuilt once a minute.
         if (([DateTime]::UtcNow - $identityRead).TotalSeconds -ge 60) {
-            try { $webContext.Identity = Get-HostIdentity } catch { }
+            try { $webContext.Identity = Get-HostIdentity -ProxyNames $settings.AllowedHostNames } catch { }
             $identityRead = [DateTime]::UtcNow
         }
         Invoke-SrrRequest -ListenerContext $ctx -Context $webContext

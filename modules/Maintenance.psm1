@@ -174,6 +174,10 @@ function Get-HeaderValue($Headers, [string]$Name) {
 # (Test-HostAllowed): localhost, 127.0.0.1, [::1] and this machine's names and addresses, in any case.
 function Test-OriginAllowed([string]$Origin, [int]$Port, [hashtable]$Identity) {
     if (-not $Origin) { return $false }
+    # A name in AllowedHostNames behind a reverse proxy: https (or http) with no port, exactly that name.
+    if ($Identity -and $Identity.ContainsKey('ProxyNames') -and $Origin -cmatch '^https?://(?<h>[A-Za-z0-9.-]+)$') {
+        foreach ($p in @($Identity['ProxyNames'])) { if ($p -and [string]::Equals($p, $matches['h'], [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    }
     if ($Origin -cnotmatch '^http://(?<h>\[[^\[\]/@?#\s]+\]|[^:/\[\]@?#\s]+)(:(?<p>\d+))?$') { return $false }
     $name = $matches['h'].TrimStart('[').TrimEnd(']')
     $p = 0
