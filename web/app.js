@@ -1115,10 +1115,77 @@ async function tick() {
   }
   setTimeout(tick, 500);
 }
+// --- Arranging the page (v1.0.0): each browser keeps its own layout: the order of the tiles, each one half or wide
+// width, and which the user has hidden. These are pure functions (tests/js/layout.test.js); the DOM part follows below.
+const LAYOUT_KEY = 'srrvrr.layout';
+const LAYOUT_TILES = [
+  {id: 'cpu', size: 'half', label: 'CPU'}, {id: 'mem', size: 'half', label: 'Memory'}, {id: 'gpu', size: 'half', label: 'GPU'},
+  {id: 'vram', size: 'half', label: 'Video memory'}, {id: 'net', size: 'half', label: 'Network'},
+  {id: 'activity', size: 'wide', label: 'Activity'}, {id: 'ai', size: 'wide', label: 'AI server'}, {id: 'top', size: 'wide', label: 'Top programs'},
+  {id: 'procs', size: 'wide', label: 'Processes'}, {id: 'storage', size: 'wide', label: 'Storage'}, {id: 'flagged', size: 'wide', label: 'Flagged'},
+];
+const layoutDefault = id => LAYOUT_TILES.find(t => t.id === id);
+const layoutOf = tiles => ({v: 1, tiles: tiles.map(t => ({id: t.id, size: t.size, hidden: !!t.hidden}))});
+// Whatever was saved -> a layout that is always usable: unknown and repeated ids dropped, bad values replaced by the
+// tile's defaults, tiles a later version added appended in their default order. Anything unreadable gives the default.
+function normalizeLayout(raw) {
+  let doc = raw;
+  if (typeof raw === 'string') { try { doc = raw.length > 20000 ? null : JSON.parse(raw); } catch (e) { doc = null; } }
+  const out = [], seen = {};
+  if (doc && typeof doc === 'object' && doc.v === 1 && Array.isArray(doc.tiles)) {
+    for (const t of doc.tiles) {
+      const d = t && typeof t === 'object' ? layoutDefault(t.id) : null;
+      if (!d || seen[d.id]) continue;
+      seen[d.id] = true;
+      out.push({id: d.id, size: t.size === 'half' || t.size === 'wide' ? t.size : d.size, hidden: t.hidden === true});
+    }
+  }
+  for (const d of LAYOUT_TILES) if (!seen[d.id]) out.push({id: d.id, size: d.size, hidden: false});
+  return layoutOf(out);
+}
+function shiftTile(layout, id, delta) {
+  const tiles = layout.tiles.slice(), i = tiles.findIndex(t => t.id === id);
+  if (i < 0 || !Number.isFinite(delta)) return layout;
+  const j = Math.max(0, Math.min(tiles.length - 1, i + Math.trunc(delta)));
+  if (j === i) return layout;
+  tiles.splice(j, 0, tiles.splice(i, 1)[0]);
+  return layoutOf(tiles);
+}
+// Moves a tile to just before another (null: to the end).
+function moveTileBefore(layout, id, beforeId) {
+  const tiles = layout.tiles.slice(), i = tiles.findIndex(t => t.id === id);
+  if (i < 0 || id === beforeId) return layout;
+  const moved = tiles.splice(i, 1)[0];
+  const j = beforeId === null ? tiles.length : tiles.findIndex(t => t.id === beforeId);
+  if (j < 0) return layout;
+  tiles.splice(j, 0, moved);
+  return layoutOf(tiles);
+}
+function setTileSize(layout, id, size) {
+  if (size !== 'half' && size !== 'wide') return layout;
+  return layoutOf(layout.tiles.map(t => (t.id === id ? Object.assign({}, t, {size: size}) : t)));
+}
+function setTileHidden(layout, id, hidden) {
+  if (typeof hidden !== 'boolean') return layout;
+  return layoutOf(layout.tiles.map(t => (t.id === id ? Object.assign({}, t, {hidden: hidden}) : t)));
+}
+// The tiles the user has hidden that the page would otherwise show: present(id) says whether the code shows the tile.
+function trayItems(layout, present) {
+  return layout.tiles.filter(t => t.hidden && present(t.id)).map(t => ({id: t.id, label: layoutDefault(t.id).label}));
+}
+function loadLayout(storage) {
+  try { return normalizeLayout(storage ? storage.getItem(LAYOUT_KEY) : null); } catch (e) { return normalizeLayout(null); }
+}
+function saveLayout(storage, layout) {
+  try { storage.setItem(LAYOUT_KEY, JSON.stringify(layout)); return true; } catch (e) { return false; }
+}
 loadHistory().then(tick);
 // For tests under Node: the page's pure functions (tests/js). Browsers have no 'module', so this does nothing there.
 if (typeof module !== 'undefined') {
   module.exports = { groupMarkers, markerTipAt, tipPosition, activityNames, activityKeyHtml, gpuKeyText, markerX, markersFor, alertCount, summaryText, eventsDue, stepPath, serverLinesOf, powerPercent, activityShown, bits, niceMax, zoomWindow, pointAt, readoutText, since, size, speed, rangeFromStorage, saveRange, historyUrl, mergeLive, needsRangeRefetch, rangeFetchDue, rangeTick, liveValues, visibleSlice, toSegments, fillFromHistory, shouldRefetchHistory, needsHistory,
     statsUrl, nextSince, shouldBanner, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, valheimMessage, fmtTime, bannerLines, bannerTicker,
     flaggedDays, flaggedHtml, flaggedError, soundFromStorage, saveSound, showVersion };
+}
+if (typeof module !== 'undefined') {
+  Object.assign(module.exports, { LAYOUT_TILES, normalizeLayout, shiftTile, moveTileBefore, setTileSize, setTileHidden, trayItems, loadLayout, saveLayout });
 }
