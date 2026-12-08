@@ -250,7 +250,7 @@ Describe 'T113 arranging the page: the markup' {
         }
     }
     It 'T113-13 the editor never sets the page''s own hidden attribute on a tile, only data-user-hidden' {
-        $block = [regex]::Match($Js, '(?s)// The DOM part: tiles are found.*?applyLayout\(\);\n').Value
+        $block = [regex]::Match($Js, '(?s)// The DOM part: tiles are found.*?applyLayout\(\);\r?\n').Value
         $block | Should -Not -BeNullOrEmpty
         $block | Should -Not -Match '\b(el|bar|target|tileEl\([^)]*\))\.hidden\s*=' -Because 'a tile''s hidden attribute is the readings'' flag, never the editor''s'
     }
