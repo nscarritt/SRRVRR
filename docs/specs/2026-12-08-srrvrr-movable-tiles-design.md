@@ -1,9 +1,9 @@
-# Movable tiles and a basic layout editor: design (draft for v1.0.0)
+# Movable tiles and a basic layout editor: design (v1.0.0)
 
-Status: **draft, not approved.** Written 2026-12-08 while the owner was away, from one line of direction: "the last critical
+Status: **approved by the owner on 2026-12-08** (all five open questions answered, each as recommended; see [Open questions](#open-questions)). Written 2026-12-08 while the owner was away, from one line of direction: "the last critical
 v1.0.0 feature is movable tiles, at least for the web page, with a basic UI editor tool". Every row under
-[Decisions](#decisions) is a call made in this draft, with a reason, so the owner can overturn it; the questions only the
-owner can answer are in [Open questions](#open-questions). Nothing is built. Builds on the page as of v0.12.0; anything
+[Decisions](#decisions) is a call made in this design, with a reason; the questions only the
+owner could answer are settled in [Open questions](#open-questions). Nothing is built. Builds on the page as of v0.12.0; anything
 not said here is as the earlier designs say.
 
 ## Contents
