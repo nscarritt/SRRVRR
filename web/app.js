@@ -951,7 +951,7 @@ function drawValueBox(g, values, x, w) {
   values.forEach((v, k) => { g.fillStyle = v.color; g.fillText(v.text, left + pad, top + pad + k * rowH); });
   g.textBaseline = 'alphabetic';
 }
-// The line under the header row: the values at the hovered moment (empty when the mouse is elsewhere).
+// Each line lined up by its end, for the readout and the hover boxes.
 function alignedLines(sh) {
   const shown = {};
   // Each line is lined up by its end (the buffers can differ in length), and a line with no data at all isn't recorded here.
@@ -961,8 +961,9 @@ function alignedLines(sh) {
   }
   return shown;
 }
-function showReadout(sh, hp) {
-  const text = hp ? readoutText(alignedLines(sh), hp.i, hp.ms, undefined, sh.view) : '';
+// The line under the header row: the values at the hovered moment (empty when the mouse is elsewhere). aligned: alignedLines(sh).
+function showReadout(hp, sh, aligned) {
+  const text = hp ? readoutText(aligned, hp.i, hp.ms, undefined, sh.view) : '';
   $('readout').textContent = text; $('readout').title = text;
 }
 const RANGE_LABEL = {live: 'Live', '15m': 'Last 15 min', '1h': 'Last 1 h', '6h': 'Last 6 h', '24h': 'Last 24 h'};
@@ -1030,7 +1031,7 @@ function drawGraphs() {
       values: hp ? graphValues(id, aligned, hp.i).map(e => ({text: e.text, color: css(lineVar[e.line])})) : [],
       selection: drag ? {x0: drag.x0 / drag.w * w, x1: drag.x1 / drag.w * w} : null});
   }
-  showReadout(sh, hp);
+  showReadout(hp, sh, aligned);
   showMarkerTip();   // the markers may have moved under a still mouse: the tip follows them, or goes
 }
 // --- The range buttons: Live, 15m, 1h, 6h and 24h.
