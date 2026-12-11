@@ -39,7 +39,7 @@
   - `boxLeft(x: number, boxW: number, canvasW: number, gap: number): number` - `x + gap` if the box fits to the right of the line within `canvasW`, else `x - gap - boxW`, never less than 0.
 
 - [ ] **Step 1: Write the failing tests** in `tests/js/graphid.test.js`:
-  - `T124-01 graphValues: each graph lists only its own lines, formatted as the top readout` - a Server point and a Workstation point (built as `readoutText`'s tests build them) give: `cpuC` `['93%']`; `gpuC` `['12%', '71 °C']` on a Server and also `'312 W'` on a Workstation; `netC` the `app.bits` text of rx then tx; `vramC` `['17.8 GB', '1.2 GB']`; `actC` `['3','1','4']`; the entries' `line` names match.
+  - `T124-01 graphValues: each graph lists only its own lines, formatted as the top readout` - a Server point and a Workstation point (built as `readoutText`'s tests build them) give: `cpuC` `['93%']`; `gpuC` `['12%', '71 \u00b0C']` on a Server and also `'312 W'` on a Workstation; `netC` the `app.bits` text of rx then tx; `vramC` `['17.8 GB', '1.2 GB']`; `actC` `['3','1','4']`; the entries' `line` names match.
   - `T124-02 graphValues: a missing value is left out, a zero is kept, nothing left is an empty list` - `cpu: [10, null, 50]` at 1 gives `[]`; `gpuTemp: [60, null, 62]` at 1 leaves `gpu` only; `plexStreams: [0]` at 0 gives `'0'`; an absent line, an unknown graph id and an index past the end each give `[]` without a throw.
   - `T124-03 boxLeft: right of the line, flipped near the right edge, clamped at the left` - `boxLeft(100, 40, 900, 8) === 108`; `boxLeft(880, 40, 900, 8) === 832`; `boxLeft(10, 40, 30, 8) === 0`.
 - [ ] **Step 2: Run** `node --test tests/js/graphid.test.js` (CI only; say plainly that Node is missing locally). Expected: FAIL, `graphValues` is not exported.
