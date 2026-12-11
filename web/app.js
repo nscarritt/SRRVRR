@@ -936,17 +936,33 @@ function drawOverlay(id, o) {
   if (o.hoverIndex != null && o.len) {
     const x = Math.round(w - (o.len - 1 - o.hoverIndex) * w / Math.max(o.span - 1, 1)) + .5;
     g.strokeStyle = o.colors.info; g.lineWidth = 1; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+    if (o.values && o.values.length) drawValueBox(g, o.values, x, w);
   }
 }
+// Graph ID: the values at the hovered point, one row each in its line's colour, in a box at the top of the graph beside the line.
+function drawValueBox(g, values, x, w) {
+  const pad = 4, rowH = 14, top = 4;
+  g.font = '11px system-ui,sans-serif';
+  const boxW = Math.ceil(Math.max(...values.map(v => g.measureText(v.text).width))) + pad * 2, boxH = values.length * rowH + pad * 2 - 2;
+  const left = boxLeft(x, boxW, w, 8);
+  g.fillStyle = css('--card'); g.strokeStyle = css('--border'); g.lineWidth = 1;
+  g.fillRect(left, top, boxW, boxH); g.strokeRect(left + .5, top + .5, boxW - 1, boxH - 1);
+  g.textBaseline = 'top';
+  values.forEach((v, k) => { g.fillStyle = v.color; g.fillText(v.text, left + pad, top + pad + k * rowH); });
+  g.textBaseline = 'alphabetic';
+}
 // The line under the header row: the values at the hovered moment (empty when the mouse is elsewhere).
-function showReadout(sh, hp) {
+function alignedLines(sh) {
   const shown = {};
   // Each line is lined up by its end (the buffers can differ in length), and a line with no data at all isn't recorded here.
   for (const n of LINES) {
     const a = sh.lines[n];
     if (a.some(v => !missing(v))) { const al = []; for (let k = 0; k < sh.len; k++) al.push(a[a.length - (sh.len - k)]); shown[n] = al; }
   }
-  const text = hp ? readoutText(shown, hp.i, hp.ms, undefined, sh.view) : '';
+  return shown;
+}
+function showReadout(sh, hp) {
+  const text = hp ? readoutText(alignedLines(sh), hp.i, hp.ms, undefined, sh.view) : '';
   $('readout').textContent = text; $('readout').title = text;
 }
 const RANGE_LABEL = {live: 'Live', '15m': 'Last 15 min', '1h': 'Last 1 h', '6h': 'Last 6 h', '24h': 'Last 24 h'};
@@ -1003,11 +1019,15 @@ function drawGraphs() {
   const hp = hoverPoint(sh), what = whatHappened(sh), markers = what.markers;
   const colors = {flag: css('--bad'), warn: css('--warn'), info: css('--muted')};   // looked up once for all the graphs
   showSummary(what.text);
+  // Graph ID: the values in the hover box, each in the colour its line is drawn in.
+  const aligned = hp ? alignedLines(sh) : null, lineVar = {cpu: '--cpu', mem: '--mem', gpu: '--gpu', gpuTemp: '--warn', gpuPower: '--muted',
+    rx: '--rx', tx: '--tx', vram: '--gpu', vramShared: sharedLineVar(vramSpill), plexStreams: '--rx', plexTranscodes: '--tx', valheimPlayers: '--gpu'};
   for (const id of GRAPHS) {
     if (id === 'vramC' && !(vramMax > 0)) continue;
     if (id === 'actC' && !act) continue;
     const w = $(id).clientWidth;
     drawOverlay(id, {hoverIndex: hp ? hp.i : null, len: sh.len, span: span, view: sh.mview, markers: markers, colors: colors,
+      values: hp ? graphValues(id, aligned, hp.i).map(e => ({text: e.text, color: css(lineVar[e.line])})) : [],
       selection: drag ? {x0: drag.x0 / drag.w * w, x1: drag.x1 / drag.w * w} : null});
   }
   showReadout(sh, hp);
