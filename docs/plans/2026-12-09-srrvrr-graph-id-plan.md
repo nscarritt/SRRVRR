@@ -79,5 +79,5 @@
 ---
 
 ## Self-review
-- Spec coverage: box on every graph (Tasks 1-2), values only and line colours (Task 2 steps 2-3), flip and clamp (Tasks 1-2), top readout kept (Task 2 step 1, Global Constraints), hover-only and missing lines left out (T124-02, T124-04), pinning left out (spec non-goal).
+- Spec coverage (spec "Requirements"): R1 box on every graph (Task 2, T124-04); R2 own lines in order and colour (Tasks 1-2, T124-01, T124-05); R3 values formatted as the readout (Task 1, T124-01); R4 right of the line at the top and R5 flip and clamp (Tasks 1-2, T124-03, T124-04); R6 hover only (Task 2, T124-04); R7 top readout kept (Task 2 step 1, Global Constraints, T101-04); edge rule, missing left out and zero kept (Task 1, T124-02); pinning left out (spec non-goal).
 - Names match across tasks: `graphValues`, `boxLeft`, `GRAPH_LINES`, `alignedLines`, `o.values`.

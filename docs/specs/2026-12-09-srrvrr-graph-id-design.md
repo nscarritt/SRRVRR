@@ -7,10 +7,24 @@ decision below were put to the owner, except those marked "(my call)".
 The synced hover line shows every value in the top readout, so the reader must look back up to it. Graph ID puts the
 numbers on the graphs. The owner's words: "see the numbers next to the line on the graph".
 
-## Goals
-- Hovering any graph shows a small box beside the hover line on **every** graph (the hover is already synced).
-- The box lists values only, no names, in line order and in each line's colour, for example `0%`, a temperature, `12 W`, formatted exactly as the top readout formats them.
-- The top readout line stays exactly as it is.
+## Requirements
+Goal: while hovering a graph, I can read each line's value at that moment beside the hover line, without looking up at
+the top readout.
+
+One testable sentence each. "Traces to" is the requirement id in the core test plan, section 7.
+
+| Id | Requirement | Traces to | Tests |
+|---|---|---|---|
+| R1 | When the mouse is over any graph, every shown graph draws a box beside its hover line. | GI2 | T124-04 |
+| R2 | The box has one row per line that graph draws, in drawing order, in that line's colour. | GI1 | T124-01, T124-05 |
+| R3 | Each row is the value only, formatted exactly as the top readout formats it (for example `0%`, a temperature, `12 W`). | GI1 | T124-01 |
+| R4 | The box sits right of the hover line, at the top of the graph. | GI2 | T124-03, T124-04 |
+| R5 | When the box would not fit to the right, it flips to the left, and it never leaves the canvas. | GI2 | T124-03, T124-04 |
+| R6 | When the mouse is not over a graph, no box is drawn. | GI2 | T124-04 |
+| R7 | The top readout line is unchanged. | GI2 | T101-04, T124-04 |
+
+**Edge rule:** a line with no value at that point is left out (zero is a value); a graph with nothing left draws no box.
+Traces to GI1; tested by T124-02.
 
 ## Non-goals and anti-goals
 - No click to pin a point in time: that is a later feature (stays until it leaves view, a re-click moves it, a click outside
@@ -41,8 +55,7 @@ GPU or Network lines are both near zero).
 | Per graph: CPU and Memory one value; GPU load, temperature, power; Network receive, send; Video memory GB and shared GB; Activity streams, transcodes, players | my call, from the lines each graph draws |
 
 ## Constraints
-ASCII only in every file. No third-party code. No new network request, setting or timer. Only the lines a graph draws appear
-in its box. The page with the mouse away from the graphs is today's page.
+ASCII only in every file. No third-party code. No new network request, setting or timer.
 
 ## Left to the builder
 Exact padding, font (the graphs' 11px system-ui) and the gap between line and box.
