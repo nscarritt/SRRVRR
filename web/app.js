@@ -116,6 +116,28 @@ function readoutText(lines, i, timeMs, timeZone, view) {
   if (has('gpuPower')) parts.push(num('gpuPower', v => Math.round(v) + ' W'));
   return parts.filter(Boolean).join(' ' + String.fromCharCode(183) + ' ');
 }
+// Graph ID: the box beside the hover line on each graph lists that graph's lines (in the order they are drawn), values only,
+// written as the top readout writes them.
+const GRAPH_LINES = {cpuC: ['cpu'], memC: ['mem'], gpuC: ['gpu', 'gpuTemp', 'gpuPower'], netC: ['rx', 'tx'],
+  vramC: ['vram', 'vramShared'], actC: ['plexStreams', 'plexTranscodes', 'valheimPlayers']};
+const LINE_TEXT = {
+  cpu: v => Math.round(v) + '%', mem: v => Math.round(v) + '%', gpu: v => Math.round(v) + '%',
+  gpuTemp: v => Math.round(v) + ' ' + String.fromCharCode(176) + 'C', gpuPower: v => Math.round(v) + ' W',
+  rx: v => bits(v), tx: v => bits(v), vram: v => v.toFixed(1) + ' GB', vramShared: v => v.toFixed(1) + ' GB',
+  plexStreams: v => String(v), plexTranscodes: v => String(v), valheimPlayers: v => String(v),
+};
+// [{line, text}] for graph `id` at point i: only its lines that are in `lines` and have a value there (a zero is a value).
+function graphValues(id, lines, i) {
+  const out = [];
+  for (const n of GRAPH_LINES[id] || []) {
+    const a = lines[n];
+    if (Array.isArray(a) && !missing(a[i])) out.push({line: n, text: LINE_TEXT[n](a[i])});
+  }
+  return out;
+}
+// The left edge of a box boxW wide beside a hover line at x on a canvas canvasW wide: gap px right of the line, or left of it
+// when it would run off the right edge; never left of the canvas.
+const boxLeft = (x, boxW, canvasW, gap) => Math.max(0, x + gap + boxW <= canvasW ? x + gap : x - gap - boxW);
 const visibleSlice = (buffer, r) => buffer.slice(-r);
 // [1, 2, null, 5] -> [[{i:0,v:1}, {i:1,v:2}], [{i:3,v:5}]]: a missing second is a gap in the line.
 function toSegments(values) {
@@ -1306,5 +1328,5 @@ if (typeof module !== 'undefined') {
     flaggedDays, flaggedHtml, flaggedError, soundFromStorage, saveSound, showVersion };
 }
 if (typeof module !== 'undefined') {
-  Object.assign(module.exports, { LAYOUT_TILES, normalizeLayout, shiftTile, moveTileBefore, setTileSize, setTileHidden, trayItems, loadLayout, saveLayout });
+  Object.assign(module.exports, { LAYOUT_TILES, normalizeLayout, shiftTile, moveTileBefore, setTileSize, setTileHidden, trayItems, loadLayout, saveLayout, GRAPH_LINES, graphValues, boxLeft });
 }
