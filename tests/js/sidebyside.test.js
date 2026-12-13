@@ -173,3 +173,37 @@ test('T128-28 shownTileSize: as saved in one column, wide in two', () => {
   assert.strictEqual(s('wide', false), 'wide');
 });
 // #endregion
+
+// #region T128-20 the render functions escape another machine's data
+// The peer's /stats goes into this page's innerHTML, so text from it must be escaped; normal values look the same as before.
+test('T128-20 renderDrives escapes a drive\'s letter, label, disk and health; a normal drive is drawn as before', () => {
+  const rd = fn('renderDrives');
+  const els = { drives: { innerHTML: '' }, driveCard: { hidden: true } }, q = n => els[n];
+  const GB = 1024 ** 3;
+  rd({ drives: [{ letter: 'C:<b>', label: 'x"><img src=y onerror=alert(1)>', disk: 'Disk "0" <a>', size: 100 * GB, free: 50 * GB, health: '<Healthy>', kind: 'SSD"', ceiling: 600e6 }],
+    diskIO: { 'C:<b>': { r: 1, w: 2 } } }, q, {});
+  const html = els.drives.innerHTML;
+  assert.ok(!html.includes('<img'), 'no tag from the label: ' + html);
+  assert.ok(!html.includes('<a>') && !html.includes('<Healthy>') && !html.includes('C:<b>'), 'letter, disk and health escaped');
+  assert.ok(html.includes('x&quot;&gt;&lt;img src=y onerror=alert(1)&gt;'), 'the label shows as text');
+  assert.ok(html.includes('Disk &quot;0&quot; &lt;a&gt;: &lt;Healthy&gt;'), 'the disk and health in the title, escaped');
+  assert.ok(html.includes('SSD&quot;'), 'the drive kind in the speed hover, escaped');
+  rd({ drives: [{ letter: 'D:', label: 'Data', disk: 'Disk 1', size: 100 * GB, free: 50 * GB, health: 'Healthy' }] }, q, {});
+  assert.ok(els.drives.innerHTML.includes('<b>D:</b><span>Data</span>'), 'a normal drive is unchanged');
+  assert.ok(els.drives.innerHTML.includes('title="Disk 1: Healthy">Healthy</div>'));
+});
+
+test('T128-20 renderProcs escapes a process name and keeps only [a-z0-9-] of its icon; a normal row is drawn as before', () => {
+  const rp = fn('renderProcs');
+  const els = { procs: { innerHTML: '' }, procCard: { hidden: true }, procNote: { hidden: true, textContent: '' } }, q = n => els[n];
+  const row = (name, icon, online) => ({ name, icon, online, cpu: 1, mem: 2, gpu: 3, tx: 4, rx: 5 });
+  rp({ services: [row('<script>x</script>', 'plex" onclick="y', true), row('A<i>', 'v"x', false)], hasGpu: true }, q);
+  const html = els.procs.innerHTML;
+  assert.ok(!html.includes('<script>') && !html.includes('A<i>'), 'names escaped: ' + html);
+  assert.ok(html.includes('&lt;script&gt;x&lt;/script&gt;') && html.includes('A&lt;i&gt;'));
+  assert.ok(html.includes('class="plogo plogo-plexonclicky"'), 'the icon keeps only [a-z0-9-]: ' + html);
+  assert.ok(!html.includes('onclick="'), 'no attribute from the icon');
+  rp({ services: [row('Plex', 'plex', true)], hasGpu: true }, q);
+  assert.ok(els.procs.innerHTML.startsWith('<tr><td><i class="plogo plogo-plex"></i>Plex</td>'), 'a normal row is unchanged');
+});
+// #endregion

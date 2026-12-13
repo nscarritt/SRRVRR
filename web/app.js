@@ -576,7 +576,7 @@ function ioCells(d, x, ioPeak) {
   const hover = 'Read ' + speed(x.r) + ', write ' + speed(x.w) + '. Colors compare against about ' +
     Math.round(ceiling / 1e6) + ' MB/s, ' + (ceiling > (d.ceiling || 0) ? 'the fastest seen on this drive' :
     'typical for a ' + (d.kind || 'drive')) + ': amber at 70%, red at 90%.';
-  return '<div class="dio" title="' + hover + '">' + ioCell('R', x.r, ceiling) + ioCell('W', x.w, ceiling) + '</div>';
+  return '<div class="dio" title="' + esc(hover) + '">' + ioCell('R', x.r, ceiling) + ioCell('W', x.w, ceiling) + '</div>';
 }
 // q: the view's element lookup; ioPeak: the view's fastest speeds (ioCells).
 function renderDrives(s, q, ioPeak) {
@@ -587,10 +587,10 @@ function renderDrives(s, q, ioPeak) {
     const level = d.level === 'full' ? 'crit' : d.level === 'filling' ? 'warn' : '';   // the server decides the level
     const h = d.health || '', cls = h === 'Healthy' ? 'ok' : h === 'Warning' ? 'warn' : h === 'Unhealthy' ? 'bad' : 'unknown';
     const title = (d.disk ? d.disk + ': ' : '') + (h || 'health not reported');
-    return '<div class="drive"><div class="dname"><b>' + d.letter + '</b><span>' + (d.label || 'Local Disk') + '</span></div>' +
+    return '<div class="drive"><div class="dname"><b>' + esc(d.letter) + '</b><span>' + esc(d.label || 'Local Disk') + '</span></div>' +
       '<div class="bar ' + level + '"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
       '<div class="dsize">' + size(used) + ' / ' + size(d.size) + ' &middot; ' + pct.toFixed(0) + '%</div>' +
-      '<div class="dhealth ' + cls + '" title="' + title + '">' + (h || 'Unknown') + '</div>' +
+      '<div class="dhealth ' + cls + '" title="' + esc(title) + '">' + esc(h || 'Unknown') + '</div>' +
       ioCells(d, io[d.letter], ioPeak) + '</div>';
   }).join('');
 }
@@ -626,7 +626,7 @@ function detail(p, a) {
 function renderProcs(s, $) {
   const pct = v => (v < 10 ? v.toFixed(1) : v.toFixed(0)) + '%';
   const rate = v => v == null ? 'n/a' : bits(v);
-  const name = p => (p.icon ? '<i class="plogo plogo-' + p.icon + '"></i>' : '') + p.name;
+  const name = p => (p.icon ? '<i class="plogo plogo-' + String(p.icon).replace(/[^a-z0-9-]/g, '') + '"></i>' : '') + esc(p.name);   // another machine's /stats: escaped
   $('procs').innerHTML = (s.services || []).map(p => p.online
     ? '<tr><td>' + name(p) + '</td><td>' + pct(p.cpu) + '</td><td>' + pct(p.mem) + '</td><td>' +
       (s.hasGpu ? pct(p.gpu) : 'N/A') + '</td><td class="up">' + rate(p.tx) + '</td><td class="down">' + rate(p.rx) + '</td></tr>' +
@@ -1469,6 +1469,9 @@ function addPeer(peerUrl) {
     const slot = lh.querySelector('[data-k="' + k + '"]');
     if (slot && $(k)) slot.replaceWith($(k));
   }
+  // Maintenance and the Valheim buttons act on this machine, so they sit in its column's header (SB6), ids kept.
+  const ctl = lh.querySelector('[data-k="controls"]');
+  for (const id of ['maint', 'maintErr', 'valheimCtl', 'vMsg']) if (ctl && $(id)) ctl.appendChild($(id));
   $('lines').hidden = true;
   const sw = document.createElement('div'), cols = document.createElement('div');
   sw.id = 'colSwitch'; sw.setAttribute('role', 'group'); sw.setAttribute('aria-label', 'Machine shown');
@@ -1525,7 +1528,7 @@ for (const v of views) v.start();
 // For tests under Node: the page's pure functions (tests/js). Browsers have no 'module', so this does nothing there.
 if (typeof module !== 'undefined') {
   module.exports = { groupMarkers, markerTipAt, tipPosition, activityNames, activityKeyHtml, gpuKeyText, markerX, markersFor, alertCount, summaryText, eventsDue, stepPath, serverLinesOf, powerPercent, activityShown, bits, niceMax, zoomWindow, pointAt, readoutText, since, size, speed, rangeFromStorage, saveRange, historyUrl, mergeLive, needsRangeRefetch, rangeFetchDue, rangeTick, liveValues, visibleSlice, toSegments, fillFromHistory, shouldRefetchHistory, needsHistory,
-    statsUrl, nextSince, shouldBanner, viewUrl, newViewState, viewRangeState, pushReading, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, valheimMessage, fmtTime, bannerLines, bannerTicker,
+    statsUrl, nextSince, shouldBanner, viewUrl, renderProcs, newViewState, viewRangeState, pushReading, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, valheimMessage, fmtTime, bannerLines, bannerTicker,
     flaggedDays, flaggedHtml, flaggedError, soundFromStorage, saveSound, showVersion };
 }
 if (typeof module !== 'undefined') {
