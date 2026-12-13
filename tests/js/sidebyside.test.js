@@ -1,0 +1,175 @@
+// T128-23 to T128-28: side by side on the page (web/app.js), run under Node. Loaded as views.test.js does: app.js runs its
+// page code on load in a sandbox of harmless stand-ins, and the functions under test come from its module.exports.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function anything() {
+  const fn = function () { return proxy; };
+  const proxy = new Proxy(fn, {
+    get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'then' ? undefined : proxy),
+    set: () => true,
+    apply: () => proxy,
+    construct: () => proxy,
+  });
+  return proxy;
+}
+
+const source = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
+const sandbox = {
+  module: { exports: {} }, document: anything(), window: anything(), navigator: anything(), localStorage: anything(),
+  Audio: anything(), AudioContext: anything(), fetch: () => new Promise(() => {}), setInterval: () => 0,
+  setTimeout: () => 0, clearInterval: () => {}, requestAnimationFrame: () => 0, console,
+};
+vm.runInNewContext(source, sandbox);
+const app = sandbox.module.exports;
+
+// The exported function, or a failure that names it (rather than "is not a function" from inside a test).
+function fn(name) {
+  assert.strictEqual(typeof app[name], 'function', name + ' is a function exported from app.js (module.exports)');
+  return app[name];
+}
+// Values made inside the sandbox have its own prototypes, which deepStrictEqual rejects: copy them into this realm first.
+const plain = x => JSON.parse(JSON.stringify(x));
+// A localStorage stand-in; `blocked` throws on every call, as a browser with site data blocked does.
+function memoryStorage(blocked) {
+  const map = new Map();
+  return {
+    map,
+    getItem: k => { if (blocked) throw new Error('SecurityError'); return map.has(k) ? map.get(k) : null; },
+    setItem: (k, v) => { if (blocked) throw new Error('SecurityError'); map.set(k, String(v)); },
+  };
+}
+
+// #region T128-23 one time view for both views
+test('T128-23 a range change, a zoom and Back reach both views\' fetch decisions alike', () => {
+  const make = fn('newViewState'), rs = fn('viewRangeState'), due = fn('rangeFetchDue');
+  const a = make(), b = make();
+  const time = { range: 'live', zoom: null, hoverFraction: null };
+  assert.strictEqual(due(rs(time, a), 1000), false, 'Live: the local view fetches no range');
+  assert.strictEqual(due(rs(time, b), 1000), false, 'Live: the peer view fetches no range');
+  time.range = '6h';
+  for (const vs of [a, b]) {
+    const st = rs(time, vs);
+    assert.strictEqual(st.range, '6h');
+    assert.strictEqual(due(st, 1000), true, 'a new range is fetched by every view');
+  }
+  // Both views have their 6h answer; the page zooms: both see the zoom (never refetched when its end passes).
+  const data = { view: { fromMs: 0, toMs: 60000, bucketMs: 1000 }, serverToMs: 60000, series: {}, count: 0, loading: false };
+  a.rangeData = data; a.rangeFetchMs = 1000;
+  b.rangeData = Object.assign({}, data); b.rangeFetchMs = 2000;
+  time.zoom = { from: 10000, to: 50000 };
+  for (const vs of [a, b]) {
+    const st = rs(time, vs);
+    assert.strictEqual(st.view.toMs, Infinity, 'zoomed: the view\'s end never passes');
+    assert.strictEqual(due(st, 10000000), false, 'zoomed with data: no refetch in either view');
+  }
+  // Back: the zoom is gone for both, and both decide on the same range again.
+  time.zoom = null;
+  for (const vs of [a, b]) {
+    const st = rs(time, vs);
+    assert.strictEqual(st.range, '6h');
+    assert.strictEqual(st.view.toMs, 60000);
+    assert.strictEqual(due(st, 10000000), true, 'past the end and 10 s on: both refetch');
+  }
+});
+// #endregion
+
+// #region T128-24 the column helpers
+test('T128-24 columnLayout: two columns from 900 px with a peer, otherwise one', () => {
+  const cl = fn('columnLayout');
+  for (const w of [375, 899]) assert.strictEqual(cl(w, true, null).two, false, w + ' px with a peer: one column');
+  for (const w of [900, 1400]) assert.strictEqual(cl(w, true, null).two, true, w + ' px with a peer: two columns');
+  for (const w of [375, 899, 900, 1400]) assert.strictEqual(cl(w, false, null).two, false, w + ' px with no peer: one column');
+});
+
+test('T128-24 columnLayout: the shown column is the remembered one, local for junk or none', () => {
+  const cl = fn('columnLayout');
+  for (const w of [375, 899, 900, 1400]) {
+    assert.strictEqual(cl(w, true, 'peer').shown, 'peer', w + ' px, remembered peer');
+    assert.strictEqual(cl(w, true, 'local').shown, 'local', w + ' px, remembered local');
+    for (const junk of ['PEER', 'x', '', '1', null, undefined]) assert.strictEqual(cl(w, true, junk).shown, 'local', w + ' px, remembered ' + junk);
+    assert.strictEqual(cl(w, false, 'peer').shown, 'local', w + ' px, no peer: local whatever was remembered');
+  }
+});
+
+test('T128-24 columnFromStorage and saveColumn keep the choice under srrvrr.column and swallow storage errors', () => {
+  const from = fn('columnFromStorage'), save = fn('saveColumn');
+  const s = memoryStorage(false);
+  assert.strictEqual(from(s), null, 'nothing remembered yet');
+  save(s, 'peer');
+  assert.strictEqual(s.map.get('srrvrr.column'), 'peer');
+  assert.strictEqual(from(s), 'peer');
+  save(s, 'local');
+  assert.strictEqual(from(s), 'local');
+  const blocked = memoryStorage(true);
+  assert.doesNotThrow(() => save(blocked, 'peer'));
+  assert.strictEqual(from(blocked), null);
+  assert.strictEqual(from(null), null);
+  assert.doesNotThrow(() => save(null, 'peer'));
+});
+// #endregion
+
+// #region T128-25 the peer's banners carry its name
+test('T128-25 bannerFor with the peer\'s name: the title starts with it; the lines and icon are unchanged', () => {
+  const bannerFor = fn('bannerFor');
+  const e = { id: 7, type: 'service-offline', banner: true, data: { name: 'Plex' } };
+  const local = plain(bannerFor(e)), peer = plain(bannerFor(e, 'alexandria'));
+  assert.strictEqual(local.title, 'Plex went offline', 'the local banner is unchanged');
+  assert.strictEqual(peer.title, 'alexandria: Plex went offline');
+  assert.deepStrictEqual(peer.lines, local.lines);
+  assert.strictEqual(peer.icon, local.icon);
+  assert.strictEqual(plain(bannerFor({ type: 'maintenance-on' }, 'DEV-PC')).title, 'DEV-PC: Maintenance turned on');
+});
+
+test('T128-25 takeEvents with the peer\'s name gives banners that start with it; without it, as before', () => {
+  const take = fn('takeEvents');
+  const s = { ts: 2000, events: [{ id: 6, type: 'service-offline', banner: true, time: 1500, data: { name: 'Valheim' } }] };
+  assert.strictEqual(plain(take(s, 5)).banners[0].title, 'Valheim went offline');
+  assert.strictEqual(plain(take(s, 5, 'alexandria')).banners[0].title, 'alexandria: Valheim went offline');
+  assert.strictEqual(plain(take(s, 5, 'alexandria')).banners[0].time, 1500);
+});
+// #endregion
+
+// #region T128-26 the peer's Maintenance line
+test('T128-26 peerMaintText: empty when off or missing; "Maintenance on until" a time in the page\'s zone when on', () => {
+  const pm = fn('peerMaintText'), fmt = fn('fmtTime');
+  const until = Date.UTC(2026, 11, 13, 15, 30);
+  assert.strictEqual(pm({ on: false, untilMs: until }, 'UTC'), '');
+  assert.strictEqual(pm({ on: true, untilMs: until }, 'UTC'), 'Maintenance on until 3:30 PM');
+  assert.strictEqual(pm({ on: true, untilMs: until }, 'America/New_York'), 'Maintenance on until ' + fmt(until, 'America/New_York'));
+  assert.strictEqual(pm({ on: true, untilMs: until }, 'America/New_York'), 'Maintenance on until 10:30 AM');
+  assert.strictEqual(pm(undefined, 'UTC'), '', 'an older peer with no maintenance field');
+  assert.strictEqual(pm(null, 'UTC'), '');
+});
+// #endregion
+
+// #region T128-27 an unreadable peer
+test('T128-27 peerDownText names the peer\'s address and this page\'s origin', () => {
+  const t = fn('peerDownText');
+  assert.strictEqual(t('https://dev.tail1234.ts.net', 'https://alexandria.tail1234.ts.net'),
+    "Can't read https://dev.tail1234.ts.net. Check that SRRVRR is running there and that its PeerOrigins lists https://alexandria.tail1234.ts.net.");
+  assert.strictEqual(t('http://localhost:8192', 'http://localhost:8191'),
+    "Can't read http://localhost:8192. Check that SRRVRR is running there and that its PeerOrigins lists http://localhost:8191.");
+});
+
+test('T128-27 pollDelayMs: the normal pace after a success, 5 s while failing', () => {
+  const d = fn('pollDelayMs');
+  assert.strictEqual(d(0), 500);
+  assert.strictEqual(d(1), 5000);
+  assert.strictEqual(d(9), 5000);
+});
+// #endregion
+
+// #region T128-28 tile sizes in two columns
+test('T128-28 shownTileSize: as saved in one column, wide in two', () => {
+  const s = fn('shownTileSize');
+  assert.strictEqual(s('half', true), 'wide');
+  assert.strictEqual(s('wide', true), 'wide');
+  assert.strictEqual(s('half', false), 'half');
+  assert.strictEqual(s('wide', false), 'wide');
+});
+// #endregion

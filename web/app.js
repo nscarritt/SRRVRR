@@ -10,7 +10,7 @@ function newViewState() {
     gpuLimit: null,                   // the card's power limit in W, kept from the last reading that had it
     vramMax: 0,                       // the card's dedicated memory in GiB, kept from the last reading that had it
     vramSpill: false,                 // whether the last reading was spilling; the shared line is amber only then
-    lastTs: 0, lastSecMs: 0, wasDown: false,
+    lastTs: 0, lastSecMs: 0, wasDown: false, failures: 0,   // failures: /stats reads failed in a row (the peer's poll slows while failing)
     serverLines: [], lastActivity: null,   // lastActivity: /stats's activity, for the Activity card before any /history answer
     eventSince: null, flaggedAsked: false,
     events: null, eventsFetchMs: null, eventsOpened: true, eventsNew: false, eventsBusy: false,
@@ -21,6 +21,15 @@ function newViewState() {
 }
 // A view's address for a path: the base (empty for the copy serving the page) with any trailing / removed, then the path.
 function viewUrl(base, path) { return String(base || '').replace(/\/+$/, '') + path; }
+// A view's GET. The local view's is exactly as before; the peer's gives up after 8 s (PEER_TIMEOUT_MS), so a peer that
+// hangs is reported like one that refuses, and never holds anything up (SB7).
+function viewFetch(v, path) {
+  const url = viewUrl(v.base, path);
+  if (v.local) return fetch(url, {cache: 'no-store'});
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), PEER_TIMEOUT_MS);   // covers the body too; aborting a finished request does nothing
+  return fetch(url, {cache: 'no-store', signal: ac.signal});
+}
 const missing = v => v == null || Number.isNaN(v);
 const RANGES = ['live', '15m', '1h', '6h', '24h'];
 function rangeFromStorage(storage) {
@@ -48,10 +57,11 @@ function rangeFetchDue(st, nowMs) {
 const rangeFetchState = st => ({range: st.range, hasData: !!st.data && !st.data.stale, inFlight: !!st.inFlight, lastFetchMs: st.lastFetchMs,
   loading: !!(st.data && st.data.loading && !st.data.stale),
   view: st.zoom ? {toMs: Infinity} : st.data ? {toMs: st.data.serverToMs != null ? st.data.serverToMs : st.data.view.toMs} : null});
-// What rangeFetchDue is given for one view: the page's time view {range, zoom} with that view's own range data.
-function viewRangeState(time, vs) {
-  return rangeFetchState({range: time.range, zoom: time.zoom, data: vs.rangeData, inFlight: vs.rangeBusy, lastFetchMs: vs.rangeFetchMs});
-}
+// One view's range state as the page keeps it (rangeTick's input): the page's time view {range, zoom} with that view's own
+// range data.
+const viewTickState = (time, vs) => ({range: time.range, zoom: time.zoom, data: vs.rangeData, inFlight: vs.rangeBusy, lastFetchMs: vs.rangeFetchMs});
+// What rangeFetchDue is given for one view.
+function viewRangeState(time, vs) { return rangeFetchState(viewTickState(time, vs)); }
 // One page tick for the ranges: a new live reading (fresh) is merged into the shown range, then the fetch is decided from
 // the state as the page keeps it. Returns {data, lastFetchMs, fetch}.
 function rangeTick(st, s, fresh) {
@@ -718,12 +728,13 @@ function nextSince(s, current) {
 const shouldBanner =(e, m) => !!(e && e.banner && !e.maintenance && !(m && m.on));
 // One /stats answer -> the banners to show, the next `since`, whether to say some were skipped (more than 50 new
 // events), and whether a logged event arrived (the Flagged list then reloads). Ids up to `current` were seen already.
-function takeEvents(s, current) {
+// hostName: the peer's name, which its banners start with (bannerFor).
+function takeEvents(s, current, hostName) {
   const next = nextSince(s, current), quiet = !!(s && s.maintenance && s.maintenance.on);
   if (current == null) return {since: next, banners: [], more: false, flagged: false};
   const seen = new Set();
   const fresh = ((s && s.events) || []).filter(e => e && typeof e.id === 'number' && e.id > current && !seen.has(e.id) && seen.add(e.id));
-  return {since: next, banners: fresh.filter(e => shouldBanner(e, s.maintenance)).map(e => Object.assign(bannerFor(e), {time: e.time})),
+  return {since: next, banners: fresh.filter(e => shouldBanner(e, s.maintenance)).map(e => Object.assign(bannerFor(e, hostName), {time: e.time})),
     more: !!(s && s.eventsTruncated) && !quiet, flagged: fresh.some(e => e.logged)};
 }
 // Plex: the device a stream plays on, with the app when it differs (for the row's hover). Plex streams raise no
@@ -737,7 +748,13 @@ function playerBanner(d, up) {
 }
 const serviceIcon = n => n === 'Valheim' ? 'valheim' : n === 'Plex' ? 'plex' : '';
 // An event -> {icon, title, lines} for its banner, and for its row in the Flagged list (types with no banner too).
-function bannerFor(e) {
+// hostName (side by side, the peer's events): the title starts with that machine's name.
+function bannerFor(e, hostName) {
+  const b = eventBanner(e);
+  if (hostName) b.title = hostName + ': ' + b.title;
+  return b;
+}
+function eventBanner(e) {
   const d = (e && e.data) || {}, name = d.name || 'A service', drive = 'Drive ' + (d.letter || '');
   const b = (icon, title, lines) => ({icon: icon, title: title, lines: lines.filter(Boolean)});
   switch (e && e.type) {
@@ -778,6 +795,11 @@ function maintenanceText(m, timeZone) {
   if (!m || !m.on) return '';
   const t = fmtTime(m.untilMs, timeZone);
   return t ? 'Maintenance until ' + t : 'Maintenance on';
+}
+// The peer column's Maintenance line (side by side): words only, the control stays on the peer's own page.
+function peerMaintText(m, timeZone) {
+  if (!m || !m.on) return '';
+  return 'Maintenance on until ' + fmtTime(m.untilMs, timeZone);
 }
 function maintenanceError(status) {
   return status === 429 ? 'Too many changes, try again in a few seconds.'
@@ -862,7 +884,7 @@ function flaggedHtml(events, days, timeZone) {
 async function loadFlagged(v, keep) {
   const days = flaggedDays(keep);
   try {
-    const r = await fetch(viewUrl(v.base, '/events?days=' + days), {cache: 'no-store'});
+    const r = await viewFetch(v, '/events?days=' + days);
     v.q('flagged').innerHTML = r.ok ? flaggedHtml((await r.json()).events, days) : flaggedError(r.status);
   } catch (e) { v.q('flagged').innerHTML = flaggedError(0); }
 }
@@ -871,12 +893,14 @@ async function loadFlagged(v, keep) {
 function showEvents(v, s) {
   const vs = v.state;
   if (editing) { ensureTileBars(); showTray(); }
-  const r = takeEvents(s, vs.eventSince);
+  const name = v.local ? undefined : hostTitle(s);   // the peer's banners start with its name (SB5)
+  const r = takeEvents(s, vs.eventSince, name);
   vs.eventSince = r.since;
   for (const b of r.banners) notify(b.icon, b.title, b.lines, false, b.time);
-  if (r.more) notify('', 'More events than shown', ['Some alerts were skipped. The logged ones are in the Flagged list.'], true, Date.now());
+  if (r.more) notify('', (name ? name + ': ' : '') + 'More events than shown', ['Some alerts were skipped. The logged ones are in the Flagged list.'], true, Date.now());
   if (v.local && s.maintenance) showMaint(s.maintenance);
   if (v.local) $('valheimCtl').hidden = !s.valheimControl;
+  else { const pm = v.h('peerMaint'), t = peerMaintText(s.maintenance); if (pm) { pm.textContent = t; pm.hidden = !t; } }   // the peer's Maintenance: words, no control (SB6)
   // The first answer gives how many days the logs keep, so the list loads then, and again when a logged event arrives.
   if (!vs.flaggedAsked || r.flagged) { vs.flaggedAsked = true; loadFlagged(v, s.logRetentionDays); }
   if (r.flagged) vs.eventsNew = true;          // stays set until a fetch starts, so an event inside the 10 s wait is fetched later
@@ -889,7 +913,7 @@ async function loadEvents(v, nowMs) {
   const vs = v.state;
   vs.eventsFetchMs = nowMs; vs.eventsOpened = false; vs.eventsNew = false; vs.eventsBusy = true;
   try {
-    const resp = await fetch(viewUrl(v.base, '/events?days=2'), {cache: 'no-store'});
+    const resp = await viewFetch(v, '/events?days=2');
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const j = await resp.json();
     if (!j || !Array.isArray(j.events)) throw new Error('not an events answer');
@@ -1086,7 +1110,7 @@ async function loadRange(v, nowMs) {
   if (!isLong(r)) return;
   vs.rangeFetchMs = nowMs; vs.rangeBusy = true;
   try {
-    const resp = await fetch(viewUrl(v.base, historyUrl(r, time.zoom)), {cache: 'no-store'});
+    const resp = await viewFetch(v, historyUrl(r, time.zoom));
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const j = await resp.json();
     if (!j || j.version !== 2 || !j.lines || typeof j.lines !== 'object') throw new Error('not a version 2 answer');
@@ -1169,7 +1193,7 @@ document.addEventListener('mouseup', () => {
 async function loadHistory(v) {
   const vs = v.state;
   try {
-    const j = await (await fetch(viewUrl(v.base, '/history'), {cache: 'no-store'})).json(), h = fillFromHistory(j);
+    const j = await (await viewFetch(v, '/history')).json(), h = fillFromHistory(j);
     vs.serverLines = serverLinesOf(j);
     for (const n of LINES) vs.hist[n] = h[n];
     vs.lastSecMs = h.newestMs || 0;
@@ -1188,7 +1212,10 @@ function pushReading(s, vs) {
 async function tick(v) {
   const vs = v.state, H = v.h;
   try {
-    const s = await (await fetch(viewUrl(v.base, statsUrl(vs.eventSince)), {cache: 'no-store'})).json();
+    const s = await (await viewFetch(v, statsUrl(vs.eventSince))).json();
+    if (v.local && typeof s.peerUrl === 'string' && s.peerUrl && !peerView) addPeer(s.peerUrl);   // side by side: this copy names a peer
+    vs.failures = 0;
+    if (v.colBtn) v.colBtn.textContent = hostTitle(s);
     if (shouldRefetchHistory(vs.wasDown, true) || needsHistory(vs.lastSecMs, s.ts)) await loadHistory(v);
     vs.wasDown = false;
     const fresh = !!s.ready && s.ts !== vs.lastTs;
@@ -1201,11 +1228,12 @@ async function tick(v) {
     H('status').className = s.error ? 'bad' : '';
     H('status').textContent = s.error ? 'Counter error: ' + s.error : (s.ready ? 'Live \u00b7 updates every second' : 'Starting\u2026');
   } catch (e) {
-    vs.wasDown = true;
+    vs.wasDown = true; vs.failures++;
     H('status').className = 'bad';
-    H('status').textContent = 'Disconnected, retrying\u2026';
+    // The peer: a refusal (no CORS for this origin), a dead copy and a hang (8 s) look alike to the page, so one message.
+    H('status').textContent = v.local ? 'Disconnected, retrying\u2026' : peerDownText(v.base, location.origin);
   }
-  setTimeout(() => tick(v), 500);
+  setTimeout(() => tick(v), v.local ? 500 : pollDelayMs(vs.failures));   // the local view keeps its v1.1.0 pace
 }
 // A machine view: one machine's state, read from base ('' for the copy serving the page), drawn into root (its tiles,
 // cloned from <template id="tiles">), hdr (its name, status, uptime, version and restart) and lines (its loading note,
@@ -1215,14 +1243,14 @@ function makeView(o) {
   const tpl = document.getElementById('tiles');
   if (tpl && tpl.content) o.root.appendChild(tpl.content.cloneNode(true));
   const find = (el, n) => el.querySelector('[data-k="' + n + '"]');
-  const v = {base: o.base || '', root: o.root, hdr: o.hdr, local: !!o.local, state: newViewState()};
-  v.q = n => find(o.root, n);
-  v.h = n => find(o.hdr, n);
-  v.l = n => find(o.lines || o.hdr, n);
+  const v = {base: o.base || '', root: o.root, hdr: o.hdr, lines: o.lines || o.hdr, local: !!o.local, state: newViewState()};
+  v.q = n => find(v.root, n);
+  v.h = n => find(v.hdr, n);         // hdr and lines move into the local column's header when a peer is added
+  v.l = n => find(v.lines, n);
   v.render = s => renderStats(v, s);
   v.drawGraphs = () => drawView(v);
   v.renderDrives = s => renderDrives(s, v.q, v.state.ioPeak);
-  v.hover = f => { time.hoverFraction = f; v.drawGraphs(); };   // the page's hover position, at a fraction of the width (null: none)
+  v.hover = f => { time.hoverFraction = f; drawGraphs(); };   // the page's hover position, at a fraction of the width (null: none), drawn in every view (SB3)
   v.start = () => loadHistory(v).then(() => tick(v));
   wireGraphs(v);
   return v;
@@ -1304,7 +1332,7 @@ function applyLayout() {
       const el = v.root.querySelector('[data-tile="' + t.id + '"]');
       if (!el) continue;
       v.root.appendChild(el);
-      el.dataset.size = t.size;
+      el.dataset.size = shownTileSize(t.size, twoCols);   // in two columns every tile is full width (SB8)
       if (t.hidden) el.setAttribute('data-user-hidden', ''); else el.removeAttribute('data-user-hidden');
     }
   }
@@ -1325,9 +1353,11 @@ function stepTile(id, dir) {
   const after = layout.tiles.findIndex(t => t.id === list[j].id) + 1;
   changeLayout(moveTileBefore(layout, id, after < layout.tiles.length ? layout.tiles[after].id : null));
 }
+// The edit handles are in the local column only; the layout they change applies to every column.
+const editTileEls = id => views.filter(v => v.local).map(v => v.root.querySelector('[data-tile="' + id + '"]')).filter(Boolean);
 function ensureTileBars() {
   if (!editing) return;
-  for (const t of layout.tiles) for (const el of tileEls(t.id)) {
+  for (const t of layout.tiles) for (const el of editTileEls(t.id)) {
     if (el.querySelector(':scope > .tilebar')) continue;
     const bar = document.createElement('div');
     bar.className = 'tilebar';
@@ -1339,7 +1369,7 @@ function ensureTileBars() {
     bar.querySelector('.tname').textContent = layoutDefault(t.id).label;
     el.insertBefore(bar, el.firstChild);
   }
-  for (const t of layout.tiles) for (const el of tileEls(t.id)) {
+  for (const t of layout.tiles) for (const el of editTileEls(t.id)) {
     const b = el.querySelector(':scope > .tilebar .tsize');
     if (b) { b.textContent = t.size === 'wide' ? 'Size: wide' : 'Size: half'; b.title = t.size === 'wide' ? 'Make this tile half width' : 'Make this tile full width'; }
   }
@@ -1396,7 +1426,7 @@ document.addEventListener('pointermove', e => {
   const target = under && under.closest && under.closest('[data-tile]');
   if (!target || target.dataset.tile === dragId || !views.some(v => v.root.contains(target))) return;
   const r = target.getBoundingClientRect();
-  const before = r.width < innerWidth * 0.6 ? e.clientX < r.left + r.width / 2 : e.clientY < r.top + r.height / 2;   // side by side: left or right half; full width: top or bottom half
+  const before = !twoCols && r.width < innerWidth * 0.6 ? e.clientX < r.left + r.width / 2 : e.clientY < r.top + r.height / 2;   // side by side: left or right half; full width: top or bottom half
   const i = layout.tiles.findIndex(t => t.id === target.dataset.tile), nextId = i + 1 < layout.tiles.length ? layout.tiles[i + 1].id : null;
   changeLayout(moveTileBefore(layout, dragId, before ? target.dataset.tile : nextId), false);
 });
@@ -1410,6 +1440,78 @@ function endDrag(cancel) {
 document.addEventListener('pointerup', () => endDrag(false));
 document.addEventListener('pointercancel', () => endDrag(true));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && dragId) endDrag(true); });
+// --- Side by side (#128): when this copy's /stats names a peer (PeerUrl), the page shows two columns, this machine first.
+// The pure helpers first (tests/js/sidebyside.test.js), then the page part.
+const COLUMN_KEY = 'srrvrr.column', PEER_TIMEOUT_MS = 8000, TWO_COLUMNS_PX = 900;
+// Two columns from 900 CSS px with a peer; below that one, the remembered one ('local' for anything else or no peer).
+function columnLayout(width, hasPeer, remembered) {
+  return {two: !!hasPeer && width >= TWO_COLUMNS_PX, shown: hasPeer && (remembered === 'local' || remembered === 'peer') ? remembered : 'local'};
+}
+function columnFromStorage(storage) { try { return storage.getItem(COLUMN_KEY); } catch (e) { return null; } }
+function saveColumn(storage, c) { try { storage.setItem(COLUMN_KEY, String(c)); } catch (e) {} }
+// The peer column's status when its copy can't be read: its address, and the origin to add to its PeerOrigins.
+function peerDownText(peerUrl, pageOrigin) {
+  return "Can't read " + peerUrl + '. Check that SRRVRR is running there and that its PeerOrigins lists ' + pageOrigin + '.';
+}
+// The peer's next /stats: the normal pace after a success, every 5 s while it fails.
+const pollDelayMs = failures => failures ? 5000 : 500;
+// A tile's width as shown: its saved size in one column, full width in two.
+const shownTileSize = (size, two) => two ? 'wide' : size;
+let peerView = null, twoCols = false, chosenCol = null, shownCol = 'local';
+// The two columns and the peer's view. The local column's header is the colhead template with the page header's own fields
+// (they keep their ids) in its slots; the peer's is the template as it is (data-k only).
+function addPeer(peerUrl) {
+  const local = views[0], main = local.root, tpl = $('colhead');
+  if (!tpl || !tpl.content || !main) return;
+  const head = () => tpl.content.firstElementChild.cloneNode(true);
+  const lh = head();
+  for (const k of ['host', 'uptime', 'version', 'restart', 'status', 'rangeNote', 'readout', 'summary']) {
+    const slot = lh.querySelector('[data-k="' + k + '"]');
+    if (slot && $(k)) slot.replaceWith($(k));
+  }
+  $('lines').hidden = true;
+  const sw = document.createElement('div'), cols = document.createElement('div');
+  sw.id = 'colSwitch'; sw.setAttribute('role', 'group'); sw.setAttribute('aria-label', 'Machine shown');
+  cols.id = 'cols';
+  main.parentNode.insertBefore(sw, main); main.parentNode.insertBefore(cols, main);
+  const column = (c, hd, root) => {
+    const col = document.createElement('div');
+    col.className = 'col'; col.dataset.col = c; root.classList.add('vroot');
+    col.appendChild(hd); col.appendChild(root); cols.appendChild(col);
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.c = c;
+    b.onclick = () => { chosenCol = c; saveColumn(store(), c); applyColumns(true); };
+    sw.appendChild(b);
+    return b;
+  };
+  const ph = head(), proot = document.createElement('div');
+  local.hdr = lh; local.lines = lh;
+  local.colBtn = column('local', lh, main);
+  local.colBtn.textContent = $('host').textContent;
+  const peerBtn = column('peer', ph, proot);
+  peerView = makeView({base: peerUrl, root: proot, hdr: ph, local: false});
+  peerView.colBtn = peerBtn;
+  peerBtn.textContent = peerView.h('host').textContent = peerUrl.replace(/^https?:\/\//, '');   // until its /stats names it
+  views.push(peerView);
+  proot.addEventListener('click', onTileBarClick); proot.addEventListener('pointerdown', onHandleDown);
+  document.body.classList.add('peer');
+  chosenCol = columnFromStorage(store());
+  addEventListener('resize', () => applyColumns(false));
+  applyColumns(true); showRange();
+  peerView.start();
+}
+// Two columns or one (and which), from the window's width and the remembered choice; the tiles are laid out again.
+function applyColumns(force) {
+  const cl = columnLayout(innerWidth, true, chosenCol);
+  if (!force && cl.two === twoCols && cl.shown === shownCol) return;
+  twoCols = cl.two; shownCol = cl.shown;
+  $('cols').classList.toggle('two', twoCols);
+  $('colSwitch').hidden = twoCols;
+  for (const col of $('cols').children) col.hidden = !twoCols && col.dataset.col !== shownCol;   // a hidden column still polls
+  for (const b of $('colSwitch').children) b.setAttribute('aria-pressed', String(b.dataset.c === shownCol));
+  mouse = null; $('markTip').hidden = true;
+  applyLayout(); ensureTileBars(); drawGraphs();
+}
 // --- The start: the page's time view from this browser, then one machine view, the copy serving the page, drawn into
 // <main> under the page header.
 time.range = rangeFromStorage(store());
@@ -1428,4 +1530,7 @@ if (typeof module !== 'undefined') {
 }
 if (typeof module !== 'undefined') {
   Object.assign(module.exports, { LAYOUT_TILES, normalizeLayout, shiftTile, moveTileBefore, setTileSize, setTileHidden, trayItems, loadLayout, saveLayout, GRAPH_LINES, graphValues, boxLeft });
+}
+if (typeof module !== 'undefined') {
+  Object.assign(module.exports, { columnLayout, columnFromStorage, saveColumn, peerMaintText, peerDownText, pollDelayMs, shownTileSize });
 }
