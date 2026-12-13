@@ -181,5 +181,6 @@ body.peer header,body.peer #editBar,body.peer #tray{max-width:2200px}
 .colhead [data-k="status"].bad{color:var(--bad)}
 .colhead [data-k="peerMaint"]{color:var(--warn);font-size:13px;margin-left:10px}
 #cols [data-k="rangeNote"],#cols [data-k="readout"],#cols [data-k="summary"]{max-width:none;padding-left:0;padding-right:0}
+.colhead [data-k="readout"]{padding-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #cols .vroot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:none;margin:0;padding:12px 0 24px}
 @media (max-width:700px){#cols{padding:0 16px}#cols .vroot{grid-template-columns:1fr;padding:12px 0 16px}}
