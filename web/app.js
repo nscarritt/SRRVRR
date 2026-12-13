@@ -1,11 +1,26 @@
 // Live and 15m draw the page's own 15 minutes of seconds (900 values); 1h, 6h and 24h draw what /history?range= answers.
 const N = 900, LINES = ['cpu', 'mem', 'gpu', 'gpuTemp', 'rx', 'tx', 'plexStreams', 'plexTranscodes', 'valheimPlayers', 'vram', 'vramShared', 'gpuPower'];
-let hist = {};
-for (const n of LINES) hist[n] = [];
-let gpuLimit = null;                // the card's power limit in W, kept from the last reading that had it
-let vramMax = 0;                    // the card's dedicated memory in GiB, kept from the last reading that had it
-let vramSpill = false;                 // whether the last reading was spilling; the shared line is amber only then
-let lastTs = 0, range = 'live';
+// --- A machine view (#128): everything the page keeps for one machine. The page itself keeps only the time view (range,
+// zoom, hover), the layout and sound; each view keeps its own buffers, cursors and cards.
+// A fresh state for one machine: a buffer per line (up to N seconds each), its clocks, its events cursor and range data.
+function newViewState() {
+  const hist = {};
+  for (const n of LINES) hist[n] = [];
+  return {hist,
+    gpuLimit: null,                   // the card's power limit in W, kept from the last reading that had it
+    vramMax: 0,                       // the card's dedicated memory in GiB, kept from the last reading that had it
+    vramSpill: false,                 // whether the last reading was spilling; the shared line is amber only then
+    lastTs: 0, lastSecMs: 0, wasDown: false,
+    serverLines: [], lastActivity: null,   // lastActivity: /stats's activity, for the Activity card before any /history answer
+    eventSince: null, flaggedAsked: false,
+    events: null, eventsFetchMs: null, eventsOpened: true, eventsNew: false, eventsBusy: false,
+    rangeData: null, rangeFetchMs: null, rangeAsked: 0, rangeBusy: false, rangeFails: 0, preZoom: null,   // preZoom: the range's data as it was before a zoom, drawn again (until the new answer) by Back
+    ioPeak: {},                       // fastest speed seen per drive this session; raises the ceiling if needed
+    markerXs: {},                     // per graph: its marker groups as last drawn, {x (px), sev, titles (escaped)}, for the tooltip
+    wh: {events: undefined, data: undefined, last: -1, range: '', zoom: undefined, len: -1, from: 0, to: 0, markers: [], text: ''}};
+}
+// A view's address for a path: the base (empty for the copy serving the page) with any trailing / removed, then the path.
+function viewUrl(base, path) { return String(base || '').replace(/\/+$/, '') + path; }
 const missing = v => v == null || Number.isNaN(v);
 const RANGES = ['live', '15m', '1h', '6h', '24h'];
 function rangeFromStorage(storage) {
@@ -33,6 +48,10 @@ function rangeFetchDue(st, nowMs) {
 const rangeFetchState = st => ({range: st.range, hasData: !!st.data && !st.data.stale, inFlight: !!st.inFlight, lastFetchMs: st.lastFetchMs,
   loading: !!(st.data && st.data.loading && !st.data.stale),
   view: st.zoom ? {toMs: Infinity} : st.data ? {toMs: st.data.serverToMs != null ? st.data.serverToMs : st.data.view.toMs} : null});
+// What rangeFetchDue is given for one view: the page's time view {range, zoom} with that view's own range data.
+function viewRangeState(time, vs) {
+  return rangeFetchState({range: time.range, zoom: time.zoom, data: vs.rangeData, inFlight: vs.rangeBusy, lastFetchMs: vs.rangeFetchMs});
+}
 // One page tick for the ranges: a new live reading (fresh) is merged into the shown range, then the fetch is decided from
 // the state as the page keeps it. Returns {data, lastFetchMs, fetch}.
 function rangeTick(st, s, fresh) {
@@ -157,7 +176,6 @@ function stepPath(seg) {
 }
 // The line names a /history answer carries: the server sends Plex and Valheim only while it watches them.
 const serverLinesOf = json => Object.keys((json && json.lines) || {});
-let serverLines = [], lastActivity = null;   // lastActivity: /stats's activity, for the Activity card before any /history answer
 // /history -> the page's buffers (only the lines the page draws; nulls kept as gaps).
 function fillFromHistory(json) {
   const h = {newestMs: json.newestMs};
@@ -184,8 +202,8 @@ function niceMax(v) {               // round the network scale up to 1/2/5 x 10^
   const b = Math.max(v * 8, 1e5), p = Math.pow(10, Math.floor(Math.log10(b)));
   for (const m of [1, 2, 5, 10]) if (b <= m * p) return m * p / 8;
 }
-function draw(id, series, max, scaleLabel, span) {
-  const c = $(id), r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+function draw(c, series, max, scaleLabel, span) {
+  const r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
   if (c.width !== w * r || c.height !== h * r) { c.width = w * r; c.height = h * r; }
   const g = c.getContext('2d');
   g.setTransform(r, 0, 0, r, 0, 0);
@@ -317,8 +335,8 @@ function since(sec) {               // 273600 -> "3 days, 4 hours"
 // A tile's temperature: amber from `warn`, red from `hot`. When temperatures can't be read,
 // an amber "Temp n/a" with the reason on hover; a tile with no sensor (e.g. most DDR4) shows none.
 // none: hover text for "No sensor", shown when the sensors were read but this part has none.
-function showTemp(id, t, warn, hot, error, each, none) {
-  const el = $(id), deg = String.fromCharCode(176) + 'C';
+function showTemp(el, t, warn, hot, error, each, none) {
+  const deg = String.fromCharCode(176) + 'C';
   el.textContent = t != null ? Math.round(t) + deg : error ? 'Temp n/a' : none ? 'No sensor' : '';
   el.className = 'temp' + (t != null ? (t >= hot ? ' hot' : t >= warn ? ' warn' : '') : error || none ? ' none' : '');
   el.title = t == null && error ? 'Temperature unavailable: ' + error : t == null && none ? none : (each || []).map(x => x.name + ': ' + x.t + deg).join('\n');
@@ -413,12 +431,12 @@ function memLine(s) {
   const text = w.warn && noAi ? (d.text ? d.text + dot + w.text : w.text) : d.text;
   return {text, warn: d.warn || w.warn, title: noAi && w.text ? w.text + (w.title ? ' (' + w.title + ')' : '') : ''};
 }
-function renderMemDetail(s) {
+function renderMemDetail(s, el) {
   const m = memLine(s);
-  $('memD').textContent = m.text;
-  $('memD').hidden = !m.text;
-  $('memD').className = 'sub' + (m.warn ? ' warn' : '');
-  $('memD').title = m.title;
+  el.textContent = m.text;
+  el.hidden = !m.text;
+  el.className = 'sub' + (m.warn ? ' warn' : '');
+  el.title = m.title;
 }
 // --- The AI server card (Workstation): one row per ComfyUI entry, then the WSL VM row. All text goes through esc.
 const AI_STATES = {off: 'Off', starting: 'Starting', idle: 'Idle', working: 'Working', 'not-answering': 'Not answering', unknown: 'Unknown reply'};
@@ -461,16 +479,18 @@ function renderAiCard(el, s) {
   el.hidden = !rows.length;
   el.innerHTML = rows.length ? '<div class="label">AI server</div>' + aiRowsHtml(rows, s.wsl) : '';
 }
-function render(s) {
-  lastActivity = s.activity || null;
-  $('host').textContent = hostTitle(s);
-  document.title = hostTitle(s);
-  if (s.uptime != null) $('uptime').textContent = 'Up ' + since(s.uptime);
-  if (typeof s.version === 'string') showVersion(s.version);
-  showTemp('cpuTemp', s.cpuTemp, 80, 90, s.tempError, s.cpuTemps);       // CPU package: amber at 80, red at 90
-  showTemp('memTemp', s.memTemp, 70, 80, s.tempError, s.memTemps, memNoSensor(s)); // hottest stick: amber at 70, red at 80
-  $('restart').hidden = !s.restartPending;
-  $('restart').title = s.restartReason ? 'Waiting on: ' + s.restartReason : '';
+// One /stats reading drawn into one view: v.q finds an element in the view's tiles, v.h one in its header.
+function renderStats(v, s) {
+  const $ = v.q, H = v.h, vs = v.state;
+  vs.lastActivity = s.activity || null;
+  H('host').textContent = hostTitle(s);
+  if (v.local) document.title = hostTitle(s);
+  if (s.uptime != null) H('uptime').textContent = 'Up ' + since(s.uptime);
+  if (typeof s.version === 'string') showVersion(s.version, H('version'));
+  showTemp($('cpuTemp'), s.cpuTemp, 80, 90, s.tempError, s.cpuTemps);       // CPU package: amber at 80, red at 90
+  showTemp($('memTemp'), s.memTemp, 70, 80, s.tempError, s.memTemps, memNoSensor(s)); // hottest stick: amber at 70, red at 80
+  H('restart').hidden = !s.restartPending;
+  H('restart').title = s.restartReason ? 'Waiting on: ' + s.restartReason : '';
   $('cpuV').textContent = s.cpu.toFixed(0) + '%';
   const dot = ' ' + String.fromCharCode(183) + ' ';
   $('cpuIcon').dataset.v = s.cpuVendor || '';
@@ -504,22 +524,22 @@ function render(s) {
   $('gpuBadge').textContent = badge; $('gpuBadge').hidden = !badge;
   $('vramCard').hidden = !wk.vram;
   if (wk.vram) {
-    const v = vramTile(s);
-    if (numOrNull(s.gpuPowerLimit) > 0) gpuLimit = s.gpuPowerLimit;
-    if (s.gpuMemTotal > 0) vramMax = s.gpuMemTotal / 1073741824;
-    vramSpill = v.spill;
-    $('vramV').textContent = v.value; $('vramS').textContent = v.sub || '\u00a0'; $('vramCard').title = v.title;
-    $('vramBadge').textContent = v.spill ? 'Spilling into RAM' : ''; $('vramBadge').hidden = !v.spill;
+    const vt = vramTile(s);
+    if (numOrNull(s.gpuPowerLimit) > 0) vs.gpuLimit = s.gpuPowerLimit;
+    if (s.gpuMemTotal > 0) vs.vramMax = s.gpuMemTotal / 1073741824;
+    vs.vramSpill = vt.spill;
+    $('vramV').textContent = vt.value; $('vramS').textContent = vt.sub || '\u00a0'; $('vramCard').title = vt.title;
+    $('vramBadge').textContent = vt.spill ? 'Spilling into RAM' : ''; $('vramBadge').hidden = !vt.spill;
   }
   $('netV').textContent = bits(s.rx + s.tx);
   $('netS').innerHTML = '<span class="key"><i style="background:var(--rx)"></i>Receive ' + bits(s.rx) +
     '</span><span class="key"><i style="background:var(--tx)"></i>Send ' + bits(s.tx) + '</span>';
-  drawGraphs();
-  renderMemDetail(s);
+  v.drawGraphs();
+  renderMemDetail(s, $('memD'));
   renderTopCard($('topCard'), s);
-  renderProcs(s);
+  renderProcs(s, $);
   renderAiCard($('aiCard'), s);
-  renderDrives(s);
+  v.renderDrives(s);
 }
 function size(b) {                  // bytes -> "931 GB" / "7.3 TB", counted in 1024s like Windows does
   const TB = 1099511627776, GB = 1073741824;
@@ -532,14 +552,14 @@ function speed(b) {                 // bytes per second -> "0 B/s", "812 KB/s", 
   while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
   return (i && b < 100 ? b.toFixed(1) : b.toFixed(0)) + ' ' + u[i];
 }
-const ioPeak = {};                  // fastest speed seen per drive this session; raises the ceiling if needed
 // One fixed-width cell: label, value, and a color for how close it is to the drive's ceiling.
 function ioCell(label, b, ceiling) {
   const share = b / ceiling;
   const cls = share >= 0.9 ? 'iohot' : share >= 0.7 ? 'iobusy' : b > 0 ? 'ioact' : '';   // red at 90%, amber at 70%
   return '<span class="' + cls + '"><i>' + label + '</i>' + speed(b) + '</span>';
 }
-function ioCells(d, x) {
+// ioPeak: the view's fastest speed seen per drive this session; raises the ceiling if needed.
+function ioCells(d, x, ioPeak) {
   if (!x) return '<div class="dio"></div>';
   ioPeak[d.letter] = Math.max(ioPeak[d.letter] || 0, x.r, x.w);
   const ceiling = Math.max(d.ceiling || 500e6, ioPeak[d.letter]);
@@ -548,8 +568,9 @@ function ioCells(d, x) {
     'typical for a ' + (d.kind || 'drive')) + ': amber at 70%, red at 90%.';
   return '<div class="dio" title="' + hover + '">' + ioCell('R', x.r, ceiling) + ioCell('W', x.w, ceiling) + '</div>';
 }
-function renderDrives(s) {
-  const drives = s.drives || [], io = s.diskIO || {};
+// q: the view's element lookup; ioPeak: the view's fastest speeds (ioCells).
+function renderDrives(s, q, ioPeak) {
+  const $ = q, drives = s.drives || [], io = s.diskIO || {};
   $('driveCard').hidden = !drives.length;
   $('drives').innerHTML = drives.map(d => {
     const used = d.size - d.free, pct = d.size ? 100 * used / d.size : 0;
@@ -560,7 +581,7 @@ function renderDrives(s) {
       '<div class="bar ' + level + '"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
       '<div class="dsize">' + size(used) + ' / ' + size(d.size) + ' &middot; ' + pct.toFixed(0) + '%</div>' +
       '<div class="dhealth ' + cls + '" title="' + title + '">' + (h || 'Unknown') + '</div>' +
-      ioCells(d, io[d.letter]) + '</div>';
+      ioCells(d, io[d.letter], ioPeak) + '</div>';
   }).join('');
 }
 // Text from other programs (show titles, player names) is escaped before it goes into the page.
@@ -592,7 +613,7 @@ function detail(p, a) {
   if (!text) return '';
   return '<tr class="detail"><td colspan="6" title="' + hover.map(esc).join('&#10;') + '">' + text + '</td></tr>';
 }
-function renderProcs(s) {
+function renderProcs(s, $) {
   const pct = v => (v < 10 ? v.toFixed(1) : v.toFixed(0)) + '%';
   const rate = v => v == null ? 'n/a' : bits(v);
   const name = p => (p.icon ? '<i class="plogo plogo-' + p.icon + '"></i>' : '') + p.name;
@@ -837,49 +858,55 @@ function flaggedHtml(events, days, timeZone) {
       (e.maintenance ? ' <small>(during maintenance)</small>' : '') + '</span></div>';
   }).join('') + (list.length > 100 ? '<div class="fnone">and ' + (list.length - 100) + ' older</div>' : '');
 }
-async function loadFlagged(keep) {
+// The view's Flagged list (its own machine's logged events).
+async function loadFlagged(v, keep) {
   const days = flaggedDays(keep);
   try {
-    const r = await fetch('/events?days=' + days, {cache: 'no-store'});
-    $('flagged').innerHTML = r.ok ? flaggedHtml((await r.json()).events, days) : flaggedError(r.status);
-  } catch (e) { $('flagged').innerHTML = flaggedError(0); }
+    const r = await fetch(viewUrl(v.base, '/events?days=' + days), {cache: 'no-store'});
+    v.q('flagged').innerHTML = r.ok ? flaggedHtml((await r.json()).events, days) : flaggedError(r.status);
+  } catch (e) { v.q('flagged').innerHTML = flaggedError(0); }
 }
-let eventSince = null, flaggedAsked = false;
-function showEvents(s) {
+// One /stats answer's events for one view: its banners, its cursor, its Flagged list and its markers. Maintenance and the
+// Valheim buttons are the serving copy's own (v.local).
+function showEvents(v, s) {
+  const vs = v.state;
   if (editing) { ensureTileBars(); showTray(); }
-  const r = takeEvents(s, eventSince);
-  eventSince = r.since;
+  const r = takeEvents(s, vs.eventSince);
+  vs.eventSince = r.since;
   for (const b of r.banners) notify(b.icon, b.title, b.lines, false, b.time);
   if (r.more) notify('', 'More events than shown', ['Some alerts were skipped. The logged ones are in the Flagged list.'], true, Date.now());
-  if (s.maintenance) showMaint(s.maintenance);
-  $('valheimCtl').hidden = !s.valheimControl;
+  if (v.local && s.maintenance) showMaint(s.maintenance);
+  if (v.local) $('valheimCtl').hidden = !s.valheimControl;
   // The first answer gives how many days the logs keep, so the list loads then, and again when a logged event arrives.
-  if (!flaggedAsked || r.flagged) { flaggedAsked = true; loadFlagged(s.logRetentionDays); }
-  if (r.flagged) eventsNew = true;          // stays set until a fetch starts, so an event inside the 10 s wait is fetched later
+  if (!vs.flaggedAsked || r.flagged) { vs.flaggedAsked = true; loadFlagged(v, s.logRetentionDays); }
+  if (r.flagged) vs.eventsNew = true;          // stays set until a fetch starts, so an event inside the 10 s wait is fetched later
   const now = typeof s.ts === 'number' ? s.ts : Date.now();   // the clock for the throttle: the reading's, or this PC's
-  if (eventsDue(eventsFetchMs, now, eventsOpened, eventsNew) && !eventsBusy) loadEvents(now);
+  if (eventsDue(vs.eventsFetchMs, now, vs.eventsOpened, vs.eventsNew) && !vs.eventsBusy) loadEvents(v, now);
 }
 // The last two days of events: one list for the summary line and the markers. A failed fetch keeps the last list and retries
 // after 10 s.
-let events = null, eventsFetchMs = null, eventsOpened = true, eventsNew = false, eventsBusy = false;
-async function loadEvents(nowMs) {
-  eventsFetchMs = nowMs; eventsOpened = false; eventsNew = false; eventsBusy = true;
+async function loadEvents(v, nowMs) {
+  const vs = v.state;
+  vs.eventsFetchMs = nowMs; vs.eventsOpened = false; vs.eventsNew = false; vs.eventsBusy = true;
   try {
-    const resp = await fetch('/events?days=2', {cache: 'no-store'});
+    const resp = await fetch(viewUrl(v.base, '/events?days=2'), {cache: 'no-store'});
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const j = await resp.json();
     if (!j || !Array.isArray(j.events)) throw new Error('not an events answer');
-    events = j.events; drawGraphs();
-  } catch (e) { eventsNew = true; }
-  finally { eventsBusy = false; }
+    vs.events = j.events; v.drawGraphs();
+  } catch (e) { vs.eventsNew = true; }
+  finally { vs.eventsBusy = false; }
 }
 // The shared-memory line is amber only while spilling (spec section 3), the secondary colour otherwise.
 function sharedLineVar(spilling) { return spilling ? '--warn' : '--muted'; }
-let rangeData = null, rangeFetchMs = null, rangeAsked = 0, rangeBusy = false;   // 1h, 6h and 24h: {view, series, count, loading} from /history?range=
-// Zoom: the {from, to} dragged out, or null. While it is set the view is that fixed window: live readings aren't merged
-// into it and it isn't refetched when its end passes (tick, rangeState). Back and the range buttons clear it.
-// hover: where the mouse is over a graph, as a fraction of its width. drag: {id, w, x0, x1, view} while selecting.
-let zoom = null, hover = null, drag = null, preZoom = null, rangeFails = 0;   // preZoom: the range's data as it was before a zoom, drawn again (until the new answer) by Back
+// The page's time view, one for every machine view: the range, the zoom and where the mouse is over a graph.
+// zoom: the {from, to} dragged out, or null. While it is set the view is that fixed window: live readings aren't merged
+// into it and it isn't refetched when its end passes (rangeTick, viewRangeState). Back and the range buttons clear it.
+// hoverFraction: where the mouse is over a graph, as a fraction of its width.
+const time = {range: 'live', zoom: null, hoverFraction: null};
+let views = [];                      // the machine views on the page: today one, the copy serving it
+// drag: {v (the view it started in), el (its canvas), w, x0, x1, view (that view's range view)} while selecting.
+let drag = null;
 let drawPending = false;
 // Mouse moves redraw at most once a frame.
 function scheduleDraw() {
@@ -887,20 +914,23 @@ function scheduleDraw() {
   drawPending = true;
   requestAnimationFrame(() => { drawPending = false; drawGraphs(); });
 }
+// Every view's graphs.
+function drawGraphs() { for (const v of views) v.drawGraphs(); }
 const GRAPHS = ['cpuC', 'memC', 'gpuC', 'netC', 'vramC', 'actC'];
-// What the graphs show: {lines (name -> values), len, span, view (1h, 6h, 24h) or null, endMs (live: the newest second)}.
-function shownLines() {
+// What one view's graphs show: {lines (name -> values), len, span, view (1h, 6h, 24h) or null, endMs (live: the newest second)}.
+function shownLines(vs, time) {
+  const range = time.range, rangeData = vs.rangeData, lastSecMs = vs.lastSecMs;
   const long = isLong(range), span = long ? Math.max(1, rangeData ? rangeData.count : 0) : range === 'live' ? 60 : 900;
   const lines = {};
-  for (const n of LINES) lines[n] = long ? (rangeData && rangeData.series[n]) || [] : visibleSlice(hist[n], span);
+  for (const n of LINES) lines[n] = long ? (rangeData && rangeData.series[n]) || [] : visibleSlice(vs.hist[n], span);
   const len = long ? (rangeData ? rangeData.count : 0) : lines.cpu.length;
   const view = long && rangeData ? rangeData.view : null;
   // mview: the time each point covers, in every range (the readout's view is null in Live and 15m): for the markers and the summary.
   const mview = view || (!long && len && lastSecMs ? {fromMs: lastSecMs - (len - 1) * 1000, toMs: lastSecMs + 1000, bucketMs: 1000} : null);
   return {lines, len, span, view, mview, endMs: lastSecMs};
 }
-// The point under the mouse, the same moment on every graph: {i, ms} or null.
-function hoverPoint(sh) {
+// The point under the mouse (hover: the page's hover fraction), the same moment on every graph: {i, ms} or null.
+function hoverPoint(sh, hover) {
   if (hover == null || !sh.len) return null;
   if (sh.view) { const i = pointAt(sh.view, sh.len, hover, 1); return {i, ms: sh.view.fromMs + i * sh.view.bucketMs}; }
   if (!sh.endMs) return null;
@@ -908,11 +938,11 @@ function hoverPoint(sh) {
   return {i, ms: sh.endMs - (sh.len - 1 - i) * 1000};
 }
 // On top of a graph (draw clears it first): the hover line at point hoverIndex, and the drag selection {x0, x1} in px.
-const markerXs = {};   // per graph: its marker groups as last drawn, {x (px), sev, titles (escaped)}, for the tooltip
+// Returns the marker groups it drew, {x (px), sev, titles (escaped)}, which the view keeps for the tooltip.
 const MARKER_RADIUS = 5;   // px: markers this close are one, and the tooltip lists everything this close to the mouse
-let mouse = null;          // where the mouse is over a graph: {id, x (px in the graph), cx, cy (window)}; null elsewhere
-function drawOverlay(id, o) {
-  const c = $(id), r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight, g = c.getContext('2d');
+let mouse = null;          // where the mouse is over a graph: {v (its view), id, x (px in the graph), cx, cy (window)}; null elsewhere
+function drawOverlay(c, o) {
+  const r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight, g = c.getContext('2d');
   g.setTransform(r, 0, 0, r, 0, 0);
   if (o.selection) {
     const a = Math.min(o.selection.x0, o.selection.x1), b = Math.max(o.selection.x0, o.selection.x1);
@@ -932,12 +962,12 @@ function drawOverlay(id, o) {
       placed.push(gr);
     }
   }
-  markerXs[id] = placed;
   if (o.hoverIndex != null && o.len) {
     const x = Math.round(w - (o.len - 1 - o.hoverIndex) * w / Math.max(o.span - 1, 1)) + .5;
     g.strokeStyle = o.colors.info; g.lineWidth = 1; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
     if (o.values && o.values.length) drawValueBox(g, o.values, x, w);
   }
+  return placed;
 }
 // Graph ID: the values at the hovered point, one row each in its line's colour, in a box at the top of the graph beside the line.
 function drawValueBox(g, values, x, w) {
@@ -962,9 +992,9 @@ function alignedLines(sh) {
   return shown;
 }
 // The line under the header row: the values at the hovered moment (empty when the mouse is elsewhere). aligned: alignedLines(sh).
-function showReadout(hp, sh, aligned) {
+function showReadout(el, hp, sh, aligned) {
   const text = hp ? readoutText(aligned, hp.i, hp.ms, undefined, sh.view) : '';
-  $('readout').textContent = text; $('readout').title = text;
+  el.textContent = text; el.title = text;
 }
 const RANGE_LABEL = {live: 'Live', '15m': 'Last 15 min', '1h': 'Last 1 h', '6h': 'Last 6 h', '24h': 'Last 24 h'};
 const nulls = n => { const a = []; for (let i = 0; i < n; i++) a.push(null); return a; };
@@ -972,12 +1002,13 @@ const nulls = n => { const a = []; for (let i = 0; i < n; i++) a.push(null); ret
 // Only the four lines it names are lined up. Rebuilt only when its inputs change (the events, the range's data, a new reading,
 // the range or zoom), not on every hover frame; the markers share the same cache.
 const SUMMARY_LINES = ['cpu', 'gpuTemp', 'plexStreams', 'valheimPlayers'];
-let wh = {events: undefined, data: undefined, last: -1, range: '', zoom: undefined, len: -1, from: 0, to: 0, markers: [], text: ''};
-function whatHappened(sh) {
-  const mv = sh.mview;
-  if (wh.events !== events || wh.data !== rangeData || wh.last !== lastSecMs || wh.range !== range || wh.zoom !== zoom || wh.len !== sh.len ||
+// The view's summary and markers (vs.wh), rebuilt only when their inputs change.
+function whatHappened(sh, vs, time) {
+  const mv = sh.mview, events = vs.events, range = time.range, zoom = time.zoom;
+  let wh = vs.wh;
+  if (wh.events !== events || wh.data !== vs.rangeData || wh.last !== vs.lastSecMs || wh.range !== range || wh.zoom !== zoom || wh.len !== sh.len ||
       wh.from !== (mv ? mv.fromMs : 0) || wh.to !== (mv ? mv.toMs : 0)) {
-    wh = {events, data: rangeData, last: lastSecMs, range, zoom, len: sh.len, from: mv ? mv.fromMs : 0, to: mv ? mv.toMs : 0, markers: [], text: ''};
+    wh = vs.wh = {events, data: vs.rangeData, last: vs.lastSecMs, range, zoom, len: sh.len, from: mv ? mv.fromMs : 0, to: mv ? mv.toMs : 0, markers: [], text: ''};
     if (mv && sh.len) {
       const lines = {};
       for (const n of SUMMARY_LINES) { const a = sh.lines[n]; if (a.length) lines[n] = nulls(Math.max(0, sh.len - a.length)).concat(a.slice(-sh.len)); }
@@ -987,126 +1018,145 @@ function whatHappened(sh) {
   }
   return wh;
 }
-function showSummary(text) {
-  const el = $('summary');
+function showSummary(el, text) {
   if (!text) { el.hidden = true; return; }
   if (el.textContent !== text) el.textContent = text;
   el.hidden = false;
 }
 // A key line: html (the page's own markup) set only when it changed; hidden when empty.
-function showKey(id, html) {
-  const el = $(id);
-  if (el.dataset.k !== html) { el.dataset.k = html; el.innerHTML = html; }
+const keyHtml = new WeakMap();
+function showKey(el, html) {
+  if (keyHtml.get(el) !== html) { keyHtml.set(el, html); el.innerHTML = html; }
   el.hidden = !html;
 }
-function drawGraphs() {
-  const sh = shownLines(), span = sh.span, v = n => sh.lines[n];
-  draw('cpuC', [{data: v('cpu'), color: css('--cpu'), fill: true}], 100, '', span);
-  draw('memC', [{data: v('mem'), color: css('--mem'), fill: true}], 100, '', span);
-  draw('gpuC', [{data: v('gpu'), color: css('--gpu'), fill: true}, {data: v('gpuTemp'), color: css('--warn'), dash: [4, 3]},
-    {data: v('gpuPower').map(w => powerPercent(w, gpuLimit)), color: css('--muted'), dash: [1, 3]}], 100, '', span);
+// One view's graphs, readout and summary, at the page's range, zoom and hover.
+function drawView(view) {
+  const $ = view.q, vs = view.state, sh = shownLines(vs, time), span = sh.span, v = n => sh.lines[n];
+  draw($('cpuC'), [{data: v('cpu'), color: css('--cpu'), fill: true}], 100, '', span);
+  draw($('memC'), [{data: v('mem'), color: css('--mem'), fill: true}], 100, '', span);
+  draw($('gpuC'), [{data: v('gpu'), color: css('--gpu'), fill: true}, {data: v('gpuTemp'), color: css('--warn'), dash: [4, 3]},
+    {data: v('gpuPower').map(w => powerPercent(w, vs.gpuLimit)), color: css('--muted'), dash: [1, 3]}], 100, '', span);
   const netMax = niceMax(Math.max(0, ...v('rx').concat(v('tx')).filter(x => !missing(x))));
-  draw('netC', [{data: v('rx'), color: css('--rx'), fill: true}, {data: v('tx'), color: css('--tx'), dash: [4, 3]}], netMax, bits(netMax), span);
-  if (vramMax > 0) draw('vramC', [{data: v('vram'), color: css('--gpu'), fill: true}, {data: v('vramShared'), color: css(sharedLineVar(vramSpill)), dash: [4, 3]}], vramMax, '', span);
-  const actNames = activityNames(serverLines, lastActivity), act = activityShown(actNames);   // shown while the server watches Plex or Valheim, even when every reading failed
+  draw($('netC'), [{data: v('rx'), color: css('--rx'), fill: true}, {data: v('tx'), color: css('--tx'), dash: [4, 3]}], netMax, bits(netMax), span);
+  if (vs.vramMax > 0) draw($('vramC'), [{data: v('vram'), color: css('--gpu'), fill: true}, {data: v('vramShared'), color: css(sharedLineVar(vs.vramSpill)), dash: [4, 3]}], vs.vramMax, '', span);
+  const actNames = activityNames(vs.serverLines, vs.lastActivity), act = activityShown(actNames);   // shown while the server watches Plex or Valheim, even when every reading failed
   $('actCard').hidden = !act;
-  showKey('gpuKey', gpuKeyText(serverLines));
+  showKey($('gpuKey'), gpuKeyText(vs.serverLines));
   if (act) {
-    showKey('actS', activityKeyHtml(actNames));
+    showKey($('actS'), activityKeyHtml(actNames));
     const peak = Math.max(0, ...v('plexStreams').concat(v('plexTranscodes'), v('valheimPlayers')).filter(x => !missing(x))), amax = Math.max(4, peak);
-    draw('actC', [{data: v('plexStreams'), color: css('--rx'), step: true}, {data: v('plexTranscodes'), color: css('--tx'), step: true},
+    draw($('actC'), [{data: v('plexStreams'), color: css('--rx'), step: true}, {data: v('plexTranscodes'), color: css('--tx'), step: true},
       {data: v('valheimPlayers'), color: css('--gpu'), step: true}], amax, String(amax), span);
   }
-  const hp = hoverPoint(sh), what = whatHappened(sh), markers = what.markers;
+  const hp = hoverPoint(sh, time.hoverFraction), what = whatHappened(sh, vs, time), markers = what.markers;
   const colors = {flag: css('--bad'), warn: css('--warn'), info: css('--muted')};   // looked up once for all the graphs
-  showSummary(what.text);
+  showSummary(view.l('summary'), what.text);
   // Graph ID: the values in the hover box, each in the colour its line is drawn in.
   const aligned = hp ? alignedLines(sh) : null, lineVar = {cpu: '--cpu', mem: '--mem', gpu: '--gpu', gpuTemp: '--warn', gpuPower: '--muted',
-    rx: '--rx', tx: '--tx', vram: '--gpu', vramShared: sharedLineVar(vramSpill), plexStreams: '--rx', plexTranscodes: '--tx', valheimPlayers: '--gpu'};
+    rx: '--rx', tx: '--tx', vram: '--gpu', vramShared: sharedLineVar(vs.vramSpill), plexStreams: '--rx', plexTranscodes: '--tx', valheimPlayers: '--gpu'};
   for (const id of GRAPHS) {
-    if (id === 'vramC' && !(vramMax > 0)) continue;
+    if (id === 'vramC' && !(vs.vramMax > 0)) continue;
     if (id === 'actC' && !act) continue;
-    const w = $(id).clientWidth;
-    drawOverlay(id, {hoverIndex: hp ? hp.i : null, len: sh.len, span: span, view: sh.mview, markers: markers, colors: colors,
+    const c = $(id), w = c.clientWidth;
+    vs.markerXs[id] = drawOverlay(c, {hoverIndex: hp ? hp.i : null, len: sh.len, span: span, view: sh.mview, markers: markers, colors: colors,
       values: hp ? graphValues(id, aligned, hp.i).map(e => ({text: e.text, color: css(lineVar[e.line])})) : [],
       selection: drag ? {x0: drag.x0 / drag.w * w, x1: drag.x1 / drag.w * w} : null});
   }
-  showReadout(hp, sh, aligned);
+  showReadout(view.l('readout'), hp, sh, aligned);
   showMarkerTip();   // the markers may have moved under a still mouse: the tip follows them, or goes
 }
-// --- The range buttons: Live, 15m, 1h, 6h and 24h.
+// --- The range buttons: Live, 15m, 1h, 6h and 24h (the page's), and each view's loading note.
 function showRange() {
+  const range = time.range;
   for (const b of document.querySelectorAll('#range button')) b.setAttribute('aria-pressed', String(b.dataset.r === range));
-  const failing = isLong(range) && rangeFails >= 2;
-  $('rangeNote').textContent = failing ? 'Couldn\'t load the ' + range + ' history, retrying' : 'Loading earlier history...';
-  $('rangeNote').hidden = !(failing || (isLong(range) && rangeData && rangeData.loading));
+  for (const v of views) showRangeNote(v);
   document.body.classList.toggle('zoomable', isLong(range));
-  $('zoomBack').hidden = !zoom; $('zoomBack').textContent = 'Back to ' + range;
+  $('zoomBack').hidden = !time.zoom; $('zoomBack').textContent = 'Back to ' + range;
 }
-// Asks the server for the chosen long range; an answer for a range no longer chosen is dropped.
+function showRangeNote(v) {
+  const vs = v.state, range = time.range, el = v.l('rangeNote');
+  const failing = isLong(range) && vs.rangeFails >= 2;
+  el.textContent = failing ? 'Couldn\'t load the ' + range + ' history, retrying' : 'Loading earlier history...';
+  el.hidden = !(failing || (isLong(range) && vs.rangeData && vs.rangeData.loading));
+}
+// Asks the view's server for the chosen long range; an answer for a range no longer chosen is dropped.
 // nowMs -1: the page has no server time yet; the first reading fills it in.
-async function loadRange(nowMs) {
-  const asked = rangeAsked, r = range;
+async function loadRange(v, nowMs) {
+  const vs = v.state, asked = vs.rangeAsked, r = time.range;
   if (!isLong(r)) return;
-  rangeFetchMs = nowMs; rangeBusy = true;
+  vs.rangeFetchMs = nowMs; vs.rangeBusy = true;
   try {
-    const resp = await fetch(historyUrl(r, zoom), {cache: 'no-store'});
+    const resp = await fetch(viewUrl(v.base, historyUrl(r, time.zoom)), {cache: 'no-store'});
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const j = await resp.json();
     if (!j || j.version !== 2 || !j.lines || typeof j.lines !== 'object') throw new Error('not a version 2 answer');
-    if (asked !== rangeAsked) return;
-    serverLines = serverLinesOf(j);
+    if (asked !== vs.rangeAsked) return;
+    vs.serverLines = serverLinesOf(j);
     const series = {};
     for (const n of Object.keys(j.lines || {})) if (Array.isArray(j.lines[n])) series[n] = j.lines[n].slice();
     const count = Math.max(0, ...Object.keys(series).map(n => series[n].length));
-    rangeData = {view: {fromMs: j.fromMs, toMs: j.toMs, bucketMs: j.bucketMs}, serverToMs: j.toMs, series, count, loading: !!j.loading};
-    rangeFails = 0; showRange(); drawGraphs();
-  } catch (e) { if (asked === rangeAsked) { rangeFails++; showRange(); } }
-  finally { if (asked === rangeAsked) rangeBusy = false; }
+    vs.rangeData = {view: {fromMs: j.fromMs, toMs: j.toMs, bucketMs: j.bucketMs}, serverToMs: j.toMs, series, count, loading: !!j.loading};
+    vs.rangeFails = 0; showRange(); v.drawGraphs();
+  } catch (e) { if (asked === vs.rangeAsked) { vs.rangeFails++; showRange(); } }
+  finally { if (asked === vs.rangeAsked) vs.rangeBusy = false; }
 }
-const rangeState = () => rangeFetchState({range, zoom, data: rangeData, inFlight: rangeBusy, lastFetchMs: rangeFetchMs});
 const stale = d => d ? Object.assign({}, d, {stale: true}) : null;   // drawn until the new answer comes, then replaced
+// A range button (or Back): the page's time view changes, and every view starts that range again.
 function chooseRange(r) {
-  const keep = r === range ? (zoom ? preZoom : rangeData) : null;   // Back and the same button keep their graphs drawn; another range starts empty
-  range = r; zoom = null; preZoom = null; rangeData = stale(keep); rangeFails = 0; rangeAsked++; rangeBusy = false; rangeFetchMs = null;
-  mouse = null; $('markTip').hidden = true; eventsOpened = true; saveRange(store(), range); showRange(); drawGraphs();   // the next reading fetches the events
-  if (rangeFetchDue(rangeState(), lastTs)) loadRange(lastTs || -1);
+  const same = r === time.range, zoomed = !!time.zoom;
+  time.range = r; time.zoom = null;
+  for (const v of views) {
+    const vs = v.state, keep = same ? (zoomed ? vs.preZoom : vs.rangeData) : null;   // Back and the same button keep their graphs drawn; another range starts empty
+    vs.preZoom = null; vs.rangeData = stale(keep); vs.rangeFails = 0; vs.rangeAsked++; vs.rangeBusy = false; vs.rangeFetchMs = null;
+    vs.eventsOpened = true;   // the next reading fetches the events
+  }
+  mouse = null; $('markTip').hidden = true; saveRange(store(), time.range); showRange(); drawGraphs();
+  for (const v of views) if (rangeFetchDue(viewRangeState(time, v.state), v.state.lastTs)) loadRange(v, v.state.lastTs || -1);
 }
-// A drag on a graph (1h, 6h, 24h) asks for just that window.
+// A drag on a graph (1h, 6h, 24h) asks every view for just that window.
 function startZoom(z) {
-  if (!zoom) preZoom = rangeData;
-  zoom = z; rangeData = stale(rangeData); rangeFails = 0; rangeAsked++; rangeBusy = false; rangeFetchMs = null;
-  mouse = null; $('markTip').hidden = true; showRange(); drawGraphs(); loadRange(lastTs || -1);
+  const first = !time.zoom;
+  time.zoom = z;
+  for (const v of views) {
+    const vs = v.state;
+    if (first) vs.preZoom = vs.rangeData;
+    vs.rangeData = stale(vs.rangeData); vs.rangeFails = 0; vs.rangeAsked++; vs.rangeBusy = false; vs.rangeFetchMs = null;
+  }
+  mouse = null; $('markTip').hidden = true; showRange(); drawGraphs();
+  for (const v of views) loadRange(v, v.state.lastTs || -1);
 }
-$('zoomBack').onclick = () => chooseRange(range);
+$('zoomBack').onclick = () => chooseRange(time.range);
 // The one tooltip for the markers: the titles of the markers within 5 px of the mouse (they are escaped when markersFor builds
 // them). Called on a mouse move and after every redraw, so it stays while the mouse is still and its markers are redrawn.
 function showMarkerTip() {
-  const tip = $('markTip'), html = mouse && !drag ? markerTipAt(markerXs[mouse.id], mouse.x, MARKER_RADIUS) : null;
+  const tip = $('markTip'), html = mouse && !drag ? markerTipAt(mouse.v.state.markerXs[mouse.id], mouse.x, MARKER_RADIUS) : null;
   if (!html) { tip.hidden = true; return; }
   if (tip.dataset.h !== html) { tip.dataset.h = html; tip.innerHTML = html; }
   tip.hidden = false;
   const pos = tipPosition(mouse.cx, mouse.cy, tip.offsetWidth, tip.offsetHeight, innerWidth, innerHeight);
   tip.style.left = pos.left + 'px'; tip.style.top = pos.top + 'px';
 }
-// The mouse: hover on every graph, and the drag.
-for (const id of GRAPHS) {
-  const c = $(id);
-  c.addEventListener('mousemove', e => {
-    const b = c.getBoundingClientRect(); hover = b.width > 0 ? Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) : null;
-    mouse = {id, x: e.clientX - b.left, cx: e.clientX, cy: e.clientY}; showMarkerTip(); scheduleDraw();
-  });
-  c.addEventListener('mouseleave', () => { hover = null; mouse = null; $('markTip').hidden = true; scheduleDraw(); });
-  c.addEventListener('mousedown', e => {
-    if (e.button !== 0 || !isLong(range) || !rangeData || rangeData.stale || !rangeData.view || !(rangeData.view.toMs > rangeData.view.fromMs)) return;
-    const b = c.getBoundingClientRect(), x = Math.max(0, Math.min(b.width, e.clientX - b.left));
-    drag = {id, w: b.width, x0: x, x1: x, view: rangeData.view}; e.preventDefault(); drawGraphs();
-  });
+// The mouse on one view's graphs: hover on every graph, and the drag.
+function wireGraphs(v) {
+  for (const id of GRAPHS) {
+    const c = v.q(id);
+    c.addEventListener('mousemove', e => {
+      const b = c.getBoundingClientRect(); time.hoverFraction = b.width > 0 ? Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) : null;
+      mouse = {v, id, x: e.clientX - b.left, cx: e.clientX, cy: e.clientY}; showMarkerTip(); scheduleDraw();
+    });
+    c.addEventListener('mouseleave', () => { time.hoverFraction = null; mouse = null; $('markTip').hidden = true; scheduleDraw(); });
+    c.addEventListener('mousedown', e => {
+      const rd = v.state.rangeData;
+      if (e.button !== 0 || !isLong(time.range) || !rd || rd.stale || !rd.view || !(rd.view.toMs > rd.view.fromMs)) return;
+      const b = c.getBoundingClientRect(), x = Math.max(0, Math.min(b.width, e.clientX - b.left));
+      drag = {v, el: c, w: b.width, x0: x, x1: x, view: rd.view}; e.preventDefault(); drawGraphs();
+    });
+  }
 }
 document.addEventListener('mousemove', e => {
   if (!drag) return;
   if (e.buttons === 0) { drag = null; scheduleDraw(); return; }   // released outside the window: no mouseup came, so cancel
-  drag.x1 = Math.max(0, Math.min(drag.w, e.clientX - $(drag.id).getBoundingClientRect().left)); scheduleDraw();
+  drag.x1 = Math.max(0, Math.min(drag.w, e.clientX - drag.el.getBoundingClientRect().left)); scheduleDraw();
 });
 document.addEventListener('mouseup', () => {
   if (!drag) return;
@@ -1114,50 +1164,68 @@ document.addEventListener('mouseup', () => {
   drag = null;
   if (z) startZoom(z); else drawGraphs();
 });
-range = rangeFromStorage(store());
-for (const b of document.querySelectorAll('#range button')) b.onclick = () => chooseRange(b.dataset.r);
-showRange();
-if (rangeFetchDue(rangeState(), 0)) loadRange(-1);       // a remembered 1h, 6h or 24h is fetched on load
 // --- The server keeps 15 minutes of readings, so a new page (or one coming back after a lost connection) starts
 // with full graphs. A second with no reading (SRRVRR stopped, or the page lost touch) is a gap in the line.
-let lastSecMs = 0, wasDown = false;
-async function loadHistory() {
+async function loadHistory(v) {
+  const vs = v.state;
   try {
-    const j = await (await fetch('/history', {cache: 'no-store'})).json(), h = fillFromHistory(j);
-    serverLines = serverLinesOf(j);
-    for (const n of LINES) hist[n] = h[n];
-    lastSecMs = h.newestMs || 0;
+    const j = await (await fetch(viewUrl(v.base, '/history'), {cache: 'no-store'})).json(), h = fillFromHistory(j);
+    vs.serverLines = serverLinesOf(j);
+    for (const n of LINES) vs.hist[n] = h[n];
+    vs.lastSecMs = h.newestMs || 0;
   } catch (e) {}
 }
-function pushReading(s) {
-  const sec = Math.floor(s.ts / 1000) * 1000;
+// One /stats reading into a view's buffers (vs: newViewState()).
+function pushReading(s, vs) {
+  const sec = Math.floor(s.ts / 1000) * 1000, hist = vs.hist, lastSecMs = vs.lastSecMs;
   if (lastSecMs && sec <= lastSecMs) return;                       // already in the history
   const skipped = lastSecMs ? Math.min(N, Math.round((sec - lastSecMs) / 1000) - 1) : 0;
   for (let i = 0; i < skipped; i++) for (const n of LINES) push(hist[n], null);
   const lv = liveValues(s);
   for (const n of LINES) push(hist[n], lv[n]);
-  lastSecMs = sec;
+  vs.lastSecMs = sec;
 }
-async function tick() {
+async function tick(v) {
+  const vs = v.state, H = v.h;
   try {
-    const s = await (await fetch(statsUrl(eventSince), {cache: 'no-store'})).json();
-    if (shouldRefetchHistory(wasDown, true) || needsHistory(lastSecMs, s.ts)) await loadHistory();
-    wasDown = false;
-    const fresh = !!s.ready && s.ts !== lastTs;
-    if (fresh) { lastTs = s.ts; pushReading(s); }
-    const rt = rangeTick({range, zoom, data: rangeData, inFlight: rangeBusy, lastFetchMs: rangeFetchMs}, s, fresh);
-    rangeData = rt.data; rangeFetchMs = rt.lastFetchMs;
-    if (fresh) render(s);
-    if (rt.fetch) loadRange(s.ts);
-    showEvents(s);
-    $('status').className = s.error ? 'bad' : '';
-    $('status').textContent = s.error ? 'Counter error: ' + s.error : (s.ready ? 'Live \u00b7 updates every second' : 'Starting\u2026');
+    const s = await (await fetch(viewUrl(v.base, statsUrl(vs.eventSince)), {cache: 'no-store'})).json();
+    if (shouldRefetchHistory(vs.wasDown, true) || needsHistory(vs.lastSecMs, s.ts)) await loadHistory(v);
+    vs.wasDown = false;
+    const fresh = !!s.ready && s.ts !== vs.lastTs;
+    if (fresh) { vs.lastTs = s.ts; pushReading(s, vs); }
+    const rt = rangeTick({range: time.range, zoom: time.zoom, data: vs.rangeData, inFlight: vs.rangeBusy, lastFetchMs: vs.rangeFetchMs}, s, fresh);
+    vs.rangeData = rt.data; vs.rangeFetchMs = rt.lastFetchMs;
+    if (fresh) v.render(s);
+    if (rt.fetch) loadRange(v, s.ts);
+    showEvents(v, s);
+    H('status').className = s.error ? 'bad' : '';
+    H('status').textContent = s.error ? 'Counter error: ' + s.error : (s.ready ? 'Live \u00b7 updates every second' : 'Starting\u2026');
   } catch (e) {
-    wasDown = true;
-    $('status').className = 'bad';
-    $('status').textContent = 'Disconnected, retrying\u2026';
+    vs.wasDown = true;
+    H('status').className = 'bad';
+    H('status').textContent = 'Disconnected, retrying\u2026';
   }
-  setTimeout(tick, 500);
+  setTimeout(() => tick(v), 500);
+}
+// A machine view: one machine's state, read from base ('' for the copy serving the page), drawn into root (its tiles,
+// cloned from <template id="tiles">), hdr (its name, status, uptime, version and restart) and lines (its loading note,
+// readout and summary). Elements are found by data-k within those, never by id. local: the copy serving the page (the
+// tab title, Maintenance and the Valheim buttons are its own).
+function makeView(o) {
+  const tpl = document.getElementById('tiles');
+  if (tpl && tpl.content) o.root.appendChild(tpl.content.cloneNode(true));
+  const find = (el, n) => el.querySelector('[data-k="' + n + '"]');
+  const v = {base: o.base || '', root: o.root, hdr: o.hdr, local: !!o.local, state: newViewState()};
+  v.q = n => find(o.root, n);
+  v.h = n => find(o.hdr, n);
+  v.l = n => find(o.lines || o.hdr, n);
+  v.render = s => renderStats(v, s);
+  v.drawGraphs = () => drawView(v);
+  v.renderDrives = s => renderDrives(s, v.q, v.state.ioPeak);
+  v.hover = f => { time.hoverFraction = f; v.drawGraphs(); };   // the page's hover position, at a fraction of the width (null: none)
+  v.start = () => loadHistory(v).then(() => tick(v));
+  wireGraphs(v);
+  return v;
 }
 // --- Arranging the page (v1.0.0): each browser keeps its own layout: the order of the tiles, each one half or wide
 // width, and which the user has hidden. These are pure functions (tests/js/layout.test.js); the DOM part follows below.
@@ -1226,17 +1294,19 @@ function saveLayout(storage, layout) {
 // The DOM part: tiles are found by data-tile; the user's hide flag is data-user-hidden, kept apart from the page's own
 // "hidden" attribute (which the readings set), so a tile shows only when both allow it.
 let layout = loadLayout(store()), editing = false, dragId = null, dragStart = null;
-const tileEl = id => document.querySelector('main [data-tile="' + id + '"]');
+// One layout for every view: a tile's element in each view that has it.
+const tileEls = id => views.map(v => v.root.querySelector('[data-tile="' + id + '"]')).filter(Boolean);
 // Whether the page itself would show a tile, whatever the user chose (a tile the readings hide has nothing to show).
-const tileShown = id => { const el = tileEl(id); return !!el && !el.hidden; };
+const tileShown = id => tileEls(id).some(el => !el.hidden);
 function applyLayout() {
-  const main = document.querySelector('main');
-  for (const t of layout.tiles) {
-    const el = tileEl(t.id);
-    if (!el) continue;
-    main.appendChild(el);
-    el.dataset.size = t.size;
-    if (t.hidden) el.setAttribute('data-user-hidden', ''); else el.removeAttribute('data-user-hidden');
+  for (const v of views) {
+    for (const t of layout.tiles) {
+      const el = v.root.querySelector('[data-tile="' + t.id + '"]');
+      if (!el) continue;
+      v.root.appendChild(el);
+      el.dataset.size = t.size;
+      if (t.hidden) el.setAttribute('data-user-hidden', ''); else el.removeAttribute('data-user-hidden');
+    }
   }
 }
 function layoutMessage(text) { $('editMsg').textContent = text; $('editMsg').hidden = !text; }
@@ -1257,9 +1327,8 @@ function stepTile(id, dir) {
 }
 function ensureTileBars() {
   if (!editing) return;
-  for (const t of layout.tiles) {
-    const el = tileEl(t.id);
-    if (!el || el.querySelector(':scope > .tilebar')) continue;
+  for (const t of layout.tiles) for (const el of tileEls(t.id)) {
+    if (el.querySelector(':scope > .tilebar')) continue;
     const bar = document.createElement('div');
     bar.className = 'tilebar';
     bar.innerHTML = '<span class="thandle" title="Drag to move" role="img" aria-label="Drag handle">::</span><span class="tname"></span>' +
@@ -1270,8 +1339,8 @@ function ensureTileBars() {
     bar.querySelector('.tname').textContent = layoutDefault(t.id).label;
     el.insertBefore(bar, el.firstChild);
   }
-  for (const t of layout.tiles) {
-    const b = tileEl(t.id) && tileEl(t.id).querySelector(':scope > .tilebar .tsize');
+  for (const t of layout.tiles) for (const el of tileEls(t.id)) {
+    const b = el.querySelector(':scope > .tilebar .tsize');
     if (b) { b.textContent = t.size === 'wide' ? 'Size: wide' : 'Size: half'; b.title = t.size === 'wide' ? 'Make this tile half width' : 'Make this tile full width'; }
   }
 }
@@ -1286,7 +1355,7 @@ function enterEdit() {
 }
 function leaveEdit() {
   editing = false; dragId = null; document.body.classList.remove('editing'); $('editBar').hidden = true; $('editBtn').hidden = false; $('tray').hidden = true;
-  for (const bar of document.querySelectorAll('main .tilebar')) bar.remove();
+  for (const v of views) for (const bar of v.root.querySelectorAll('.tilebar')) bar.remove();
 }
 function resetLayout() {
   if (!window.confirm('Put every tile back in its original place, size and visibility?')) return;
@@ -1296,7 +1365,8 @@ function resetLayout() {
 $('editBtn').onclick = enterEdit;
 $('editDone').onclick = leaveEdit;
 $('editReset').onclick = resetLayout;
-document.querySelector('main').addEventListener('click', e => {
+// The tile bars' buttons, in every view (wired to each view's root at the start).
+function onTileBarClick(e) {
   const b = e.target.closest && e.target.closest('.tilebar button');
   const el = b && b.closest('[data-tile]');
   if (!el) return;
@@ -1305,26 +1375,26 @@ document.querySelector('main').addEventListener('click', e => {
   else if (a === 'down') stepTile(id, 1);
   else if (a === 'size') changeLayout(setTileSize(layout, id, t.size === 'wide' ? 'half' : 'wide'));
   else if (a === 'hide') changeLayout(setTileHidden(layout, id, true));
-});
+}
 $('tray').addEventListener('click', e => {
   const id = e.target.dataset && e.target.dataset.show;
   if (id) changeLayout(setTileHidden(layout, id, false));
 });
 // Dragging by the handle (pointer events: mouse, pen and touch): the tile follows the pointer through the grid, and the
 // order is saved when the pointer is let go. Escape puts it back where it was.
-document.querySelector('main').addEventListener('pointerdown', e => {
+function onHandleDown(e) {
   const h = e.target.closest && e.target.closest('.thandle');
   const el = h && h.closest('[data-tile]');
   if (!el || !editing) return;
   dragId = el.dataset.tile; dragStart = layout; el.classList.add('dragging');
   try { h.setPointerCapture(e.pointerId); } catch (err) { /* no capture: the move events still arrive over the page */ }
   e.preventDefault();
-});
+}
 document.addEventListener('pointermove', e => {
   if (!dragId) return;
   const under = document.elementFromPoint(e.clientX, e.clientY);
-  const target = under && under.closest && under.closest('main [data-tile]');
-  if (!target || target.dataset.tile === dragId) return;
+  const target = under && under.closest && under.closest('[data-tile]');
+  if (!target || target.dataset.tile === dragId || !views.some(v => v.root.contains(target))) return;
   const r = target.getBoundingClientRect();
   const before = r.width < innerWidth * 0.6 ? e.clientX < r.left + r.width / 2 : e.clientY < r.top + r.height / 2;   // side by side: left or right half; full width: top or bottom half
   const i = layout.tiles.findIndex(t => t.id === target.dataset.tile), nextId = i + 1 < layout.tiles.length ? layout.tiles[i + 1].id : null;
@@ -1332,7 +1402,7 @@ document.addEventListener('pointermove', e => {
 });
 function endDrag(cancel) {
   if (!dragId) return;
-  const el = tileEl(dragId); if (el) el.classList.remove('dragging');
+  for (const el of tileEls(dragId)) el.classList.remove('dragging');
   dragId = null;
   if (cancel) { layout = dragStart; applyLayout(); ensureTileBars(); showTray(); scheduleDraw(); return; }
   layoutMessage(saveLayout(store(), layout) ? '' : 'Can\'t save the layout in this browser; it lasts until this page closes.');
@@ -1340,12 +1410,20 @@ function endDrag(cancel) {
 document.addEventListener('pointerup', () => endDrag(false));
 document.addEventListener('pointercancel', () => endDrag(true));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && dragId) endDrag(true); });
+// --- The start: the page's time view from this browser, then one machine view, the copy serving the page, drawn into
+// <main> under the page header.
+time.range = rangeFromStorage(store());
+for (const b of document.querySelectorAll('#range button')) b.onclick = () => chooseRange(b.dataset.r);
+views = [makeView({base: '', root: document.querySelector('main'), hdr: document.querySelector('header'), lines: $('lines'), local: true})];
+for (const v of views) { v.root.addEventListener('click', onTileBarClick); v.root.addEventListener('pointerdown', onHandleDown); }
+showRange();
+for (const v of views) if (rangeFetchDue(viewRangeState(time, v.state), 0)) loadRange(v, -1);       // a remembered 1h, 6h or 24h is fetched on load
 applyLayout();
-loadHistory().then(tick);
+for (const v of views) v.start();
 // For tests under Node: the page's pure functions (tests/js). Browsers have no 'module', so this does nothing there.
 if (typeof module !== 'undefined') {
   module.exports = { groupMarkers, markerTipAt, tipPosition, activityNames, activityKeyHtml, gpuKeyText, markerX, markersFor, alertCount, summaryText, eventsDue, stepPath, serverLinesOf, powerPercent, activityShown, bits, niceMax, zoomWindow, pointAt, readoutText, since, size, speed, rangeFromStorage, saveRange, historyUrl, mergeLive, needsRangeRefetch, rangeFetchDue, rangeTick, liveValues, visibleSlice, toSegments, fillFromHistory, shouldRefetchHistory, needsHistory,
-    statsUrl, nextSince, shouldBanner, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, valheimMessage, fmtTime, bannerLines, bannerTicker,
+    statsUrl, nextSince, shouldBanner, viewUrl, newViewState, viewRangeState, pushReading, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, valheimMessage, fmtTime, bannerLines, bannerTicker,
     flaggedDays, flaggedHtml, flaggedError, soundFromStorage, saveSound, showVersion };
 }
 if (typeof module !== 'undefined') {
