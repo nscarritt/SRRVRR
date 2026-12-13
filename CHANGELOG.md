@@ -9,6 +9,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Added
+- **Graph ID.** Hovering a graph now also shows each line's value in a small box beside the hover line, on every graph, in the line's colour. The line at the top still shows every value with the time. (#124)
+
 ## [1.0.0] - 2026-12-08
 
 First 1.0 release: the web API (routes and fields) is now frozen, so fields and routes may be added but never renamed,

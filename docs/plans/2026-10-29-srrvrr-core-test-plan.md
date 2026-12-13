@@ -1028,6 +1028,16 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T114-09 | IC5 | M | iPhone Add to Home Screen; Android Install over the Tailscale HTTPS address; the Desktop shortcut | The mark and the page's name show; the installed app opens without browser chrome | - |
 | T114-10 | IC5 | M | `tools\New-Icons.ps1` run twice | The same files each time (compare hashes) | - |
 
+### 6.24 Graph ID: values beside the hover line (after v1.0.0)
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T124-01 | GI1 | U | `graphValues` for each graph on a Server point and a Workstation point | Each graph lists only its own lines, in drawing order, written as the top readout writes them; no power line on a Server, no counts on a Workstation | - |
+| T124-02 | GI1 | U | `graphValues` with a null, a NaN, a zero, an absent line, an unknown graph and an index outside the data | A missing value is left out, a zero is kept, nothing left is an empty list; never a throw | - |
+| T124-03 | GI2 | U | `boxLeft` with room on the right, exactly enough, one pixel short, and a canvas too narrow | Beside the line on its right; flipped to its left when it would run off; never left of the canvas | - |
+| T124-04 | GI2 | M | Hover each graph in Live, 15m, 1h, 6h and 24h, near the right edge, and with the mouse away | A values-only box beside the hover line on every graph; flipped at the right edge; no box off the graphs; the top line unchanged | - |
+| T124-05 | GI1 | M | Hover a Server page and a Workstation page | Each graph's box lists only its own lines in their colours, and matches the top line | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1250,8 +1260,10 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | IC2 | The mark (v1.0.0) | The tab shows the mark and `/favicon.ico` is served, nothing else widened | T114-04, T114-05 |
 | IC3 | The mark (v1.0.0) | A phone can add SRRVRR to its home screen with the page's name | T114-06, T114-07, T114-09 |
 | IC4 | The mark (v1.0.0) | A Desktop and Start-menu shortcut with the icon, written only on request | T114-08, T114-09 |
+| GI1 | Graph ID (after v1.0.0) | The box lists each graph's own values, written as the top readout writes them, leaving out missing ones | T124-01, T124-02, T124-05 |
+| GI2 | Graph ID (after v1.0.0) | The box sits beside the hover line on every graph and stays on the canvas | T124-03, T124-04 |
 
-**Coverage of this table:** 213 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 215 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
