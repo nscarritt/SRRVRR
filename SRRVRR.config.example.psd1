@@ -146,6 +146,16 @@
     # @('alexandria.tail1234.ts.net'). No http://, no port, no path. See "Remote access
     # with Tailscale" in the README. Empty = only this machine's own names and addresses.
     AllowedHostNames = @()
+
+    # --- Side by side (the other machine on this page) ----
+
+    # The other machine's address, like 'https://dev.tail1234.ts.net' or 'http://localhost:8192'
+    # (no path, no trailing slash). Empty = the page shows only this machine.
+    PeerUrl = ''
+    # Origins (up to 8, like @('https://alexandria.tail1234.ts.net')) of pages allowed to read this
+    # machine's /stats, /history and /events from a browser. Empty = no other page may.
+    PeerOrigins = @()
+
     # The folder with Start-ServerApps.ps1 and Stop-ServerApps.ps1 (and the Logs folder).
     ServerAppsFolder = 'C:\ServerApps'
 }
