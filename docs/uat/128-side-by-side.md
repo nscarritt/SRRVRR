@@ -1,6 +1,6 @@
 # UAT: #128 Side by side (two machines on one page)
 
-About 30 minutes. You test; nothing merges until you say so. Steps 1 and 2 need two test copies on 8191 and 8192. Step 9 is
+About 30 minutes. You test; nothing merges until you say so. Steps 2 to 8 use the two branch copies on 8191 and 8192 (A and B); step 1 also uses a v1.1.0 copy on 8193. Step 9 is
 yours after install, on the real machines.
 
 ## Setup
@@ -9,7 +9,8 @@ yours after install, on the real machines.
    `.\tools\New-TestBuild.ps1 -Ref feature/128-side-by-side -Destination <test folder B> -Port 8192`
 2. In each folder's `SRRVRR.config.psd1` set a different `DisplayName`, the other copy as `PeerUrl`
    (`http://localhost:8192` in A, `http://localhost:8191` in B), and both pages' origins in `PeerOrigins`
-   (`@('http://localhost:8191', 'http://localhost:8192')`). Leave `PeerUrl` empty in a third copy, or in a v1.1.0 copy, for step 1.
+   (`@('http://localhost:8191', 'http://localhost:8192')`). Leave `PeerUrl` empty in A for step 1 (put it back for step 2).
+   For step 1 also build v1.1.0 (not tagged yet): `.\tools\New-TestBuild.ps1 -Ref 809e96e -Destination <test folder C> -Port 8193`
 3. Start each with `<test folder>\Start SRRVRR.bat`. Say **No** to the administrator prompt unless a step needs another PC.
    The live copy keeps running on its own port.
 4. Open `http://localhost:8191/` and let it run for at least 5 minutes, so the graphs have something to show.

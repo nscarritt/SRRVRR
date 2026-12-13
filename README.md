@@ -389,12 +389,13 @@ Setup, on each machine (do the [Tailscale setup](#remote-access-with-tailscale) 
 
 1. Run `tailscale serve --bg <port>` on both machines, and put each machine's own tailnet name in its `AllowedHostNames`.
 2. Set `PeerUrl` to the other machine's `https://` address, like `https://dev.tail1234.ts.net` (no path, no trailing slash).
-3. Set `PeerOrigins` to the page addresses that may read this machine: the other machine's `https://` address, plus
-   `http://localhost:<port>` if you also open this machine's page that way. Restart SRRVRR.
+3. Set `PeerOrigins` to the page addresses that may read this machine: the other machine's `https://` address. If you
+   also open the other machine's page as `http://localhost:<its port>`, add that origin too (a page reads the machine
+   it is not served by, so its origin goes in the other machine's list). Restart SRRVRR.
 
 ```powershell
 PeerUrl     = 'https://dev.tail1234.ts.net'
-PeerOrigins = @('https://dev.tail1234.ts.net', 'http://localhost:8099')
+PeerOrigins = @('https://dev.tail1234.ts.net', 'http://localhost:8099')   # 8099 = the other machine's port
 ```
 
 `tailscale serve` forwards to the copy on loopback, so the peer needs no firewall rule. Opening the page as
