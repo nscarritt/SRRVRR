@@ -224,3 +224,20 @@ Describe 'T90-14 Role and DisplayName are documented' {
     }
 }
 #endregion 90
+
+#region 128 Side by side (#128)
+Describe 'T128-08 side by side is documented' {
+    It 'T128-08 the example config names PeerUrl and PeerOrigins, the README table has both rows, and the README has a Side by side section linked from its contents' {
+        $example = [IO.File]::ReadAllText((Join-Path $Root 'SRRVRR.config.example.psd1'))
+        $rows = @{}
+        foreach ($m in [regex]::Matches($Readme, '(?m)^\| `(\w+)` \| `([^`]*)` \| (.*)\|\s*$')) { $rows[$m.Groups[1].Value] = $m.Groups[2].Value }
+        foreach ($k in 'PeerUrl', 'PeerOrigins') {
+            $example | Should -Match ('(?m)^\s*' + $k + '\s*=') -Because "the example config sets $k"
+            $rows.ContainsKey($k) | Should -BeTrue -Because "the README settings table has a $k row"
+        }
+        $Readme | Should -Match '(?m)^## Side by side\s*$'
+        $Readme | Should -Match '(?m)^- \[Side by side\]\(#side-by-side\)'
+        (Get-Section $Readme 'Side by side') | Should -Match 'PeerOrigins'
+    }
+}
+#endregion 128

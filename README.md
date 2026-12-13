@@ -26,6 +26,7 @@ Current version: **1.1.0**. See the [changelog](CHANGELOG.md) for what changed i
 - [Security warning: public IP addresses](#security-warning-public-ip-addresses)
   - [Disclaimer and limitation of liability](#disclaimer-and-limitation-of-liability)
 - [Remote access with Tailscale](#remote-access-with-tailscale)
+- [Side by side](#side-by-side)
 - [Arranging the page](#arranging-the-page)
 - [Icons and adding SRRVRR to a phone](#icons-and-adding-srrvrr-to-a-phone)
 - [Processes table](#processes-table)
@@ -378,6 +379,40 @@ Without step 3 SRRVRR refuses the page (421): the proxy sends its own name in th
 when you list it. The Maintenance and Valheim buttons use the same list for their `Origin` check. The firewall rule can stay
 at `LocalSubnet`: the proxy reaches SRRVRR over the loopback address. Keep `ValheimControlToken` set: the tailnet decides who
 can reach the page, and the token is a second lock on the Valheim buttons.
+
+## Side by side
+
+One page can show two SRRVRR machines, like your server and your dev PC, each in its own column. This machine is first;
+the other is the peer. Your browser reads the peer directly, so SRRVRR makes no new outbound connection.
+
+Setup, on each machine (do the [Tailscale setup](#remote-access-with-tailscale) first, on both):
+
+1. Run `tailscale serve --bg <port>` on both machines, and put each machine's own tailnet name in its `AllowedHostNames`.
+2. Set `PeerUrl` to the other machine's `https://` address, like `https://dev.tail1234.ts.net` (no path, no trailing slash).
+3. Set `PeerOrigins` to the page addresses that may read this machine: the other machine's `https://` address, plus
+   `http://localhost:<port>` if you also open this machine's page that way. Restart SRRVRR.
+
+```powershell
+PeerUrl     = 'https://dev.tail1234.ts.net'
+PeerOrigins = @('https://dev.tail1234.ts.net', 'http://localhost:8099')
+```
+
+`tailscale serve` forwards to the copy on loopback, so the peer needs no firewall rule. Opening the page as
+`http://localhost:<port>` needs that origin in the peer's `PeerOrigins`.
+
+What you see:
+
+- From 900 px wide, two columns, this machine first, each with a header: name, status, uptime and version. Below 900 px
+  one column, with a switch naming both machines (each browser remembers it).
+- Range, zoom, Back and the hover line are shared by both columns. Banners (and the ding) from the peer start with its name.
+- One layout for both columns; in two columns every tile is full width. **Edit layout** works in this machine's column.
+- Maintenance and the Valheim buttons are only in the column of the machine whose page you opened; the peer column only says
+  "Maintenance on until ..." when it is on.
+- If the peer can't be read, its column says "Can't read" with the peer's address and this page's origin, and which
+  `PeerOrigins` must list it, and tries again every 5 seconds. This machine's column keeps updating. A peer older than
+  1.2.0 shows the same message.
+
+With `PeerUrl` empty (the default) the page shows only this machine, exactly as before.
 
 ## Arranging the page
 
