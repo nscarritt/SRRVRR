@@ -1237,7 +1237,9 @@ async function tick(v) {
     showEvents(v, s);
     H('status').className = s.error ? 'bad' : '';
     H('status').textContent = s.error ? 'Counter error: ' + s.error : (s.ready ? 'Live \u00b7 updates every second' : 'Starting\u2026');
+    if (!v.local) v.root.classList.toggle('stale', peerStale(vs.failures));
   } catch (e) {
+    if (!v.local) v.root.classList.toggle('stale', peerStale(vs.failures + 1));   // the numbers shown are old: dimmed until the next good read
     if (!v.local && read) {
       // The peer answered but its answer couldn't be drawn: not down, so no history refetch; tried again in 5 s.
       vs.failures++;
@@ -1475,6 +1477,8 @@ function peerDownText(peerUrl, pageOrigin) {
 }
 // The peer column's status when its copy answered but the answer couldn't be drawn (name: its name or address).
 const peerDrawText = name => name + " answered but couldn't be drawn.";
+// The peer's column shows old numbers while its reads fail (from the first failure to the next good read): dimmed.
+const peerStale = failures => failures > 0;
 // The peer's next /stats: the normal pace after a success, every 5 s while it fails.
 const pollDelayMs = failures => failures ? 5000 : 500;
 // A tile's width as shown: its saved size in one column, full width in two.
@@ -1508,7 +1512,7 @@ function addPeer(peerUrl) {
     col.appendChild(hd); col.appendChild(root); cols.appendChild(col);
     const b = document.createElement('button');
     b.type = 'button'; b.dataset.c = c;
-    b.onclick = () => { chosenCol = c; saveColumn(store(), c); applyColumns(true); };
+    b.onclick = () => { chosenCol = c; saveColumn(store(), c); if (c === 'peer' && editing) leaveEdit(); applyColumns(true); };   // the peer column has no handles: leave editing
     sw.appendChild(b);
     return b;
   };
@@ -1560,5 +1564,5 @@ if (typeof module !== 'undefined') {
   Object.assign(module.exports, { LAYOUT_TILES, normalizeLayout, shiftTile, moveTileBefore, setTileSize, setTileHidden, trayItems, loadLayout, saveLayout, GRAPH_LINES, graphValues, boxLeft });
 }
 if (typeof module !== 'undefined') {
-  Object.assign(module.exports, { columnLayout, columnFromStorage, saveColumn, peerMaintText, peerDownText, peerDrawText, pollDelayMs, shownTileSize });
+  Object.assign(module.exports, { columnLayout, columnFromStorage, saveColumn, peerMaintText, peerDownText, peerDrawText, peerStale, pollDelayMs, shownTileSize });
 }

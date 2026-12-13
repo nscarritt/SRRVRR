@@ -165,6 +165,13 @@ test('T128-27 peerDrawText: a peer that answered but couldn\'t be drawn is named
   assert.ok(!t('DEV').includes("Can't read"));
 });
 
+test('T128-27 peerStale: the peer column is dimmed from the first failed read until the next good one', () => {
+  const s = fn('peerStale');
+  assert.strictEqual(s(0), false);
+  assert.strictEqual(s(1), true);
+  assert.strictEqual(s(7), true);
+});
+
 test('T128-27 pollDelayMs: the normal pace after a success, 5 s while failing', () => {
   const d = fn('pollDelayMs');
   assert.strictEqual(d(0), 500);
