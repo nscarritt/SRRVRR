@@ -399,14 +399,16 @@ PeerOrigins = @('https://dev.tail1234.ts.net', 'http://localhost:8099')   # 8099
 ```
 
 `tailscale serve` forwards to the copy on loopback, so the peer needs no firewall rule. Opening the page as
-`http://localhost:<port>` needs that origin in the peer's `PeerOrigins`.
+`http://localhost:<port>` needs that origin in the peer's `PeerOrigins`. A `http://localhost:<port>` entry in
+`PeerOrigins` lets any page served at that address, in any browser that can reach this machine, read its stats.
 
 What you see:
 
 - From 900 px wide, two columns, this machine first, each with a header: name, status, uptime and version. Below 900 px
   one column, with a switch naming both machines (each browser remembers it).
 - Range, zoom, Back and the hover line are shared by both columns. Banners (and the ding) from the peer start with its name.
-- One layout for both columns; in two columns every tile is full width. **Edit layout** works in this machine's column.
+- One layout for both columns; in two columns every tile is full width (so the **Size** button is hidden there).
+  **Edit layout** works in this machine's column; with one column shown, it switches to this machine's.
 - Maintenance and the Valheim buttons are only in the column of the machine whose page you opened; the peer column only says
   "Maintenance on until ..." when it is on.
 - If the peer can't be read, its column says "Can't read" with the peer's address and this page's origin, and which

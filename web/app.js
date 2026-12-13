@@ -508,7 +508,7 @@ function renderStats(v, s) {
   const memPct = 100 * s.memUsed / s.memTotal;
   $('memV').textContent = memPct.toFixed(0) + '%';
   $('memIcon').dataset.v = s.memVendor || '';
-  $('memLogo').className = 'blogo' + (s.memVendor ? ' blogo-' + s.memVendor : '');
+  $('memLogo').className = 'blogo' + (s.memVendor ? ' blogo-' + String(s.memVendor).replace(/[^a-z0-9-]/g, '') : '');   // another machine's /stats: [a-z0-9-] only
   $('memLogo').title = s.memLabel || '';
   $('memS').textContent = (s.memLabel ? s.memLabel + dot : '') + gb(s.memUsed) + ' / ' + gb(s.memTotal) + ' GB in use';
   // Hover: each stick's slot, maker, part number, size and the speed it runs at now.
@@ -597,35 +597,38 @@ function renderDrives(s, q, ioPeak) {
 // Text from other programs (show titles, player names) is escaped before it goes into the page.
 const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+// A count or measure from /stats as a number, 0 for anything else: another machine's /stats may hold anything (#128).
+const num = v => Number(v) || 0;
 // One muted line under a running process: a short summary, details on hover.
 function detail(p, a) {
   if (!a) return '';
   let text = '', hover = [];
+  const cores = p.coresUsed != null ? ' &middot; using ' + num(p.coresUsed).toFixed(1) + ' cores' : '';
   if (a.error) {
     // A running server that stops answering is a real problem (amber); setup differences stay quiet.
     text = (p.name === 'Valheim' ? 'Player count' : esc(p.name) + ' details') + ' unavailable (' + esc(a.error) + ')' +
-      (p.name === 'Valheim' && p.coresUsed != null ? ' &middot; using ' + p.coresUsed.toFixed(1) + ' cores' : '');
+      (p.name === 'Valheim' ? cores : '');
     if (a.alert) text = '<span class="warn">' + text + '</span>';
   }
   else if (p.name === 'Valheim') {
-    const slow = a.replyMs >= 250;      // a sluggish reply suggests the game loop is struggling
-    text = (a.players ? plural(a.players, 'player') : 'No players') +
-      ' &middot; ' + (slow ? '<span class="warn">' : '') + 'responding in ' + a.replyMs + ' ms' + (slow ? '</span>' : '') +
-      (p.coresUsed != null ? ' &middot; using ' + p.coresUsed.toFixed(1) + ' cores' : '');
-    hover = (a.names || []).map(n => n.name + ' (' + since(n.minutes * 60) + ')');
-    if (a.players && !hover.length) hover = ['Player names not reported by the server'];
+    const players = num(a.players), replyMs = num(a.replyMs), slow = replyMs >= 250;   // a sluggish reply suggests the game loop is struggling
+    text = (players ? plural(players, 'player') : 'No players') +
+      ' &middot; ' + (slow ? '<span class="warn">' : '') + 'responding in ' + replyMs + ' ms' + (slow ? '</span>' : '') + cores;
+    hover = (Array.isArray(a.names) ? a.names : []).map(n => (n && n.name) + ' (' + since(num(n && n.minutes) * 60) + ')');
+    if (players && !hover.length) hover = ['Player names not reported by the server'];
   }
   else if (p.name === 'Plex') {
-    text = a.streams ? plural(a.streams, 'stream') + ' &middot; ' +
-      (a.transcoding ? a.transcoding + ' transcoding' : 'direct play') : 'No one watching';
-    hover = (a.items || []).map(i => i.user + ': ' + i.title + (plexDevice(i) ? ' on ' + plexDevice(i) : '') + ' (' + (i.playback || 'direct play') + ')');
+    const streams = num(a.streams), transcoding = num(a.transcoding);
+    text = streams ? plural(streams, 'stream') + ' &middot; ' +
+      (transcoding ? transcoding + ' transcoding' : 'direct play') : 'No one watching';
+    hover = (Array.isArray(a.items) ? a.items : []).filter(i => i && typeof i === 'object').map(i => i.user + ': ' + i.title + (plexDevice(i) ? ' on ' + plexDevice(i) : '') + ' (' + (i.playback || 'direct play') + ')');
   }
   if (!text) return '';
   return '<tr class="detail"><td colspan="6" title="' + hover.map(esc).join('&#10;') + '">' + text + '</td></tr>';
 }
 function renderProcs(s, $) {
-  const pct = v => (v < 10 ? v.toFixed(1) : v.toFixed(0)) + '%';
-  const rate = v => v == null ? 'n/a' : bits(v);
+  const pct = v => { v = num(v); return (v < 10 ? v.toFixed(1) : v.toFixed(0)) + '%'; };
+  const rate = v => v == null ? 'n/a' : bits(num(v));
   const name = p => (p.icon ? '<i class="plogo plogo-' + String(p.icon).replace(/[^a-z0-9-]/g, '') + '"></i>' : '') + esc(p.name);   // another machine's /stats: escaped
   $('procs').innerHTML = (s.services || []).map(p => p.online
     ? '<tr><td>' + name(p) + '</td><td>' + pct(p.cpu) + '</td><td>' + pct(p.mem) + '</td><td>' +
@@ -799,7 +802,8 @@ function maintenanceText(m, timeZone) {
 // The peer column's Maintenance line (side by side): words only, the control stays on the peer's own page.
 function peerMaintText(m, timeZone) {
   if (!m || !m.on) return '';
-  return 'Maintenance on until ' + fmtTime(m.untilMs, timeZone);
+  const t = fmtTime(m.untilMs, timeZone);
+  return t ? 'Maintenance on until ' + t : 'Maintenance on';
 }
 function maintenanceError(status) {
   return status === 429 ? 'Too many changes, try again in a few seconds.'
@@ -938,8 +942,12 @@ function scheduleDraw() {
   drawPending = true;
   requestAnimationFrame(() => { drawPending = false; drawGraphs(); });
 }
-// Every view's graphs.
-function drawGraphs() { for (const v of views) v.drawGraphs(); }
+// Every view's graphs. One view that can't be drawn (a peer's odd data) never stops the others, or the caller (a range change, a zoom).
+function drawGraphs() {
+  for (const v of views) {
+    try { v.drawGraphs(); } catch (e) { console.error(e); }
+  }
+}
 const GRAPHS = ['cpuC', 'memC', 'gpuC', 'netC', 'vramC', 'actC'];
 // What one view's graphs show: {lines (name -> values), len, span, view (1h, 6h, 24h) or null, endMs (live: the newest second)}.
 function shownLines(vs, time) {
@@ -1211,9 +1219,11 @@ function pushReading(s, vs) {
 }
 async function tick(v) {
   const vs = v.state, H = v.h;
+  let read = false;                  // the peer: its /stats was read, so a failure after this is in drawing it
   try {
     const s = await (await viewFetch(v, statsUrl(vs.eventSince))).json();
-    if (v.local && typeof s.peerUrl === 'string' && s.peerUrl && !peerView) addPeer(s.peerUrl);   // side by side: this copy names a peer
+    read = true;
+    if (v.local && typeof s.peerUrl === 'string' && s.peerUrl && !peerAdded) addPeer(s.peerUrl);   // side by side: this copy names a peer
     vs.failures = 0;
     if (v.colBtn) v.colBtn.textContent = hostTitle(s);
     if (shouldRefetchHistory(vs.wasDown, true) || needsHistory(vs.lastSecMs, s.ts)) await loadHistory(v);
@@ -1228,6 +1238,14 @@ async function tick(v) {
     H('status').className = s.error ? 'bad' : '';
     H('status').textContent = s.error ? 'Counter error: ' + s.error : (s.ready ? 'Live \u00b7 updates every second' : 'Starting\u2026');
   } catch (e) {
+    if (!v.local && read) {
+      // The peer answered but its answer couldn't be drawn: not down, so no history refetch; tried again in 5 s.
+      vs.failures++;
+      H('status').className = 'bad';
+      H('status').textContent = peerDrawText((v.colBtn && v.colBtn.textContent) || v.base);
+      setTimeout(() => tick(v), pollDelayMs(vs.failures));
+      return;
+    }
     vs.wasDown = true; vs.failures++;
     H('status').className = 'bad';
     // The peer: a refusal (no CORS for this origin), a dead copy and a hang (8 s) look alike to the page, so one message.
@@ -1381,6 +1399,8 @@ function showTray() {
 }
 function enterEdit() {
   editing = true; document.body.classList.add('editing'); $('editBar').hidden = false; $('editBtn').hidden = true;
+  // The handles are in the local column only: with one column shown and it the peer's, show (and remember) the local one.
+  if (peerView && !twoCols && shownCol !== 'local') { chosenCol = 'local'; saveColumn(store(), 'local'); applyColumns(true); }
   layoutMessage(''); ensureTileBars(); showTray();
 }
 function leaveEdit() {
@@ -1453,14 +1473,19 @@ function saveColumn(storage, c) { try { storage.setItem(COLUMN_KEY, String(c)); 
 function peerDownText(peerUrl, pageOrigin) {
   return "Can't read " + peerUrl + '. Check that SRRVRR is running there and that its PeerOrigins lists ' + pageOrigin + '.';
 }
+// The peer column's status when its copy answered but the answer couldn't be drawn (name: its name or address).
+const peerDrawText = name => name + " answered but couldn't be drawn.";
 // The peer's next /stats: the normal pace after a success, every 5 s while it fails.
 const pollDelayMs = failures => failures ? 5000 : 500;
 // A tile's width as shown: its saved size in one column, full width in two.
 const shownTileSize = (size, two) => two ? 'wide' : size;
-let peerView = null, twoCols = false, chosenCol = null, shownCol = 'local';
+let peerView = null, peerAdded = false, twoCols = false, chosenCol = null, shownCol = 'local';
 // The two columns and the peer's view. The local column's header is the colhead template with the page header's own fields
-// (they keep their ids) in its slots; the peer's is the template as it is (data-k only).
+// (they keep their ids) in its slots; the peer's is the template as it is (data-k only). Runs at most once, even if it
+// fails part way (peerAdded).
 function addPeer(peerUrl) {
+  if (peerAdded) return;
+  peerAdded = true;
   const local = views[0], main = local.root, tpl = $('colhead');
   if (!tpl || !tpl.content || !main) return;
   const head = () => tpl.content.firstElementChild.cloneNode(true);
@@ -1535,5 +1560,5 @@ if (typeof module !== 'undefined') {
   Object.assign(module.exports, { LAYOUT_TILES, normalizeLayout, shiftTile, moveTileBefore, setTileSize, setTileHidden, trayItems, loadLayout, saveLayout, GRAPH_LINES, graphValues, boxLeft });
 }
 if (typeof module !== 'undefined') {
-  Object.assign(module.exports, { columnLayout, columnFromStorage, saveColumn, peerMaintText, peerDownText, pollDelayMs, shownTileSize });
+  Object.assign(module.exports, { columnLayout, columnFromStorage, saveColumn, peerMaintText, peerDownText, peerDrawText, pollDelayMs, shownTileSize });
 }

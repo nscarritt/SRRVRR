@@ -1053,7 +1053,7 @@ Design: `docs\specs\2026-12-13-srrvrr-side-by-side-design.md`. T128-01 to T128-0
 | T128-06 | PA5, PA6 | U | GET `/stats` with a listed Origin and a foreign Host; POST `/valheim` with a listed Origin | 421 with no CORS header; the Valheim answer is unchanged and has no CORS header | - |
 | T128-07 | PA7 | U | GET `/stats` with `PeerUrl` set, and empty | `peerUrl` equals the setting; absent when empty; every other field as before (the v0.6.0 shape test still passes) | - |
 | T128-08 | PA8 | S | `SRRVRR.config.example.psd1` and the README settings table | Both settings appear with their defaults; the README has a Side by side section | - |
-| T128-20 | CC1 | U | Every JS test from v1.1.0 (`tests\js`) after the conversion | All pass; any that named a DOM id is updated, none removed or weakened | - |
+| T128-20 | CC1 | U | Every JS test from v1.1.0 (`tests\js`) after the conversion; the render functions given a hostile `/stats` (markup in its text and numbers) | All pass; any that named a DOM id is updated, none removed or weakened; no markup from the data reaches the page, and normal values draw as before | - |
 | T128-21 | CC2, CC4 | U | The view URL helper with base `''` and `https://dev.tail1234.ts.net` for `/stats`, `/stats?since=5`, `/history?range=1h`, `/events?days=2` | `''` gives today's paths; the base gives the full address, never a doubled slash | - |
 | T128-22 | CC2, CC3 | U | Two view states; readings pushed into one; its events cursor advanced; its range data set | The other view's buffers, cursor and range data are unchanged | - |
 | T128-23 | SB2 | U | The page time view changed (range, zoom, Back) with two views | Both views' fetch decisions (`rangeFetchDue`) use the same range and zoom | - |

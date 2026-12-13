@@ -144,6 +144,8 @@ test('T128-26 peerMaintText: empty when off or missing; "Maintenance on until" a
   assert.strictEqual(pm({ on: true, untilMs: until }, 'America/New_York'), 'Maintenance on until 10:30 AM');
   assert.strictEqual(pm(undefined, 'UTC'), '', 'an older peer with no maintenance field');
   assert.strictEqual(pm(null, 'UTC'), '');
+  assert.strictEqual(pm({ on: true }, 'UTC'), 'Maintenance on', 'on with no untilMs: no dangling "until", as maintenanceText');
+  assert.strictEqual(pm({ on: true, untilMs: 'soon' }, 'UTC'), 'Maintenance on');
 });
 // #endregion
 
@@ -154,6 +156,13 @@ test('T128-27 peerDownText names the peer\'s address and this page\'s origin', (
     "Can't read https://dev.tail1234.ts.net. Check that SRRVRR is running there and that its PeerOrigins lists https://alexandria.tail1234.ts.net.");
   assert.strictEqual(t('http://localhost:8192', 'http://localhost:8191'),
     "Can't read http://localhost:8192. Check that SRRVRR is running there and that its PeerOrigins lists http://localhost:8191.");
+});
+
+test('T128-27 peerDrawText: a peer that answered but couldn\'t be drawn is named, without the "can\'t read" advice', () => {
+  const t = fn('peerDrawText');
+  assert.strictEqual(t('DEV'), "DEV answered but couldn't be drawn.");
+  assert.strictEqual(t('http://localhost:8192'), "http://localhost:8192 answered but couldn't be drawn.");
+  assert.ok(!t('DEV').includes("Can't read"));
 });
 
 test('T128-27 pollDelayMs: the normal pace after a success, 5 s while failing', () => {
@@ -205,5 +214,39 @@ test('T128-20 renderProcs escapes a process name and keeps only [a-z0-9-] of its
   assert.ok(!html.includes('onclick="'), 'no attribute from the icon');
   rp({ services: [row('Plex', 'plex', true)], hasGpu: true }, q);
   assert.ok(els.procs.innerHTML.startsWith('<tr><td><i class="plogo plogo-plex"></i>Plex</td>'), 'a normal row is unchanged');
+});
+
+test('T128-20 renderProcs puts no markup from a hostile /stats in any number it shows; normal values give the same HTML as before', () => {
+  const rp = fn('renderProcs');
+  const els = { procs: { innerHTML: '' }, procCard: { hidden: true }, procNote: { hidden: true, textContent: '' } }, q = n => els[n];
+  const bad = '<img src=x onerror=alert(1)>';
+  const row = (name, icon) => ({ name, icon, online: true, cpu: bad, mem: bad, gpu: bad, tx: bad, rx: bad, coresUsed: bad });
+  const hostile = (valheim, plex) => ({ hasGpu: true, services: [row('Valheim', 'valheim'), row('Plex', 'plex')], activity: { Valheim: valheim, Plex: plex } });
+  for (const s of [
+    hostile({ players: bad, replyMs: bad, names: [{ name: 'Ann', minutes: bad }] }, { streams: bad, transcoding: bad, items: [{ user: 'Bo', title: 'Film' }] }),
+    hostile({ players: 1, replyMs: bad, names: bad }, { streams: 1, transcoding: bad, items: bad }),
+    hostile({ error: 'timeout', alert: true }, { error: 'no token' }),
+  ]) {
+    assert.doesNotThrow(() => rp(s, q));
+    const html = els.procs.innerHTML;
+    assert.ok(!html.includes('<img') && !html.includes('onerror'), 'nothing from the numbers: ' + html);
+  }
+  // The same rows with normal values, as v1.1.0 drew them.
+  rp({ hasGpu: true, services: [
+    { name: 'Valheim', icon: 'valheim', online: true, cpu: 12.3, mem: 4.5, gpu: 0, tx: 1000, rx: 2000, coresUsed: 1.5 },
+    { name: 'Plex', icon: 'plex', online: true, cpu: 3, mem: 1, gpu: 2, tx: null, rx: 0 }],
+  activity: { Valheim: { players: 2, replyMs: 40, names: [{ name: 'Ann', minutes: 5 }] },
+    Plex: { streams: 2, transcoding: 1, items: [{ user: 'Bo', title: 'Film', device: 'TV', app: 'Plex Web', playback: 'transcode' }] } } }, q);
+  assert.strictEqual(els.procs.innerHTML,
+    '<tr><td><i class="plogo plogo-valheim"></i>Valheim</td><td>12%</td><td>4.5%</td><td>0.0%</td><td class="up">8 Kbps</td><td class="down">16 Kbps</td></tr>' +
+    '<tr class="detail"><td colspan="6" title="Ann (5 minutes)">2 players &middot; responding in 40 ms &middot; using 1.5 cores</td></tr>' +
+    '<tr><td><i class="plogo plogo-plex"></i>Plex</td><td>3.0%</td><td>1.0%</td><td>2.0%</td><td class="up">n/a</td><td class="down">0 bps</td></tr>' +
+    '<tr class="detail"><td colspan="6" title="Bo: Film on TV (Plex Web) (transcode)">2 streams &middot; 1 transcoding</td></tr>');
+  rp({ hasGpu: false, services: [{ name: 'Valheim', icon: 'valheim', online: true, cpu: 1, mem: 1, gpu: 0, tx: 0, rx: 0, coresUsed: 2 }],
+    activity: { Valheim: { players: 0, replyMs: 300 } } }, q);
+  assert.ok(els.procs.innerHTML.endsWith('<tr class="detail"><td colspan="6" title="">No players &middot; <span class="warn">responding in 300 ms</span> &middot; using 2.0 cores</td></tr>'), els.procs.innerHTML);
+  rp({ hasGpu: false, services: [{ name: 'Valheim', online: true, cpu: 1, mem: 1, gpu: 0, tx: 0, rx: 0, coresUsed: 2 }],
+    activity: { Valheim: { error: 'timeout', alert: true } } }, q);
+  assert.ok(els.procs.innerHTML.endsWith('<tr class="detail"><td colspan="6" title=""><span class="warn">Player count unavailable (timeout) &middot; using 2.0 cores</span></td></tr>'), els.procs.innerHTML);
 });
 // #endregion

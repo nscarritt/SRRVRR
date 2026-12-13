@@ -170,6 +170,7 @@ body.peer header,body.peer #editBar,body.peer #tray{max-width:2200px}
 #colSwitch button[aria-pressed="true"]{color:var(--text);background:var(--border)}
 #cols{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;max-width:2200px;margin:0 auto;padding:0 24px}
 #cols.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+#cols.two .tsize{display:none}
 .col{min-width:0}
 .colhead{padding:14px 0 0}
 .colhead h2{font-size:18px;margin:0;font-weight:600;display:inline}
