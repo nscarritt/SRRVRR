@@ -9,6 +9,8 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-15
+
 ### Added
 - **A green OK for a problem that ended.** Plex or Valheim back, a drive with space again and video memory no longer spilling are now OK (green, on the Flagged list and in Discord), not warnings or info. These notices now go to Discord too, to the channel the problem went to. The API's `severity` has a new value, `ok`. (#133)
 - **The SRRVRR logo as the Discord avatar,** and a failed reading's notice now names the reading and the cause. (#133)
@@ -534,7 +536,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/nscarritt/SRRVRR/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/nscarritt/SRRVRR/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/nscarritt/SRRVRR/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/nscarritt/SRRVRR/compare/v1.0.0...v1.1.0
