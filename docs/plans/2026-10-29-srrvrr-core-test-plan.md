@@ -1056,6 +1056,12 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T133-06 | AL1 | U | `flaggedHtml` with an ok and a warn event | A green OK row and a Warning row | - |
 | T133-07 | AL3 | M | Leave a banner on screen | It closes by itself after 15 minutes, and its close button still works | - |
 | T133-08 | AL2 | M | Cause a reading to fail (on a PC without the temperature driver) and a problem to end | The Discord notice names the reading and the cause; the end of a problem is a green OK in the right channel, with the SRRVRR logo as the avatar | - |
+| T133-09 | AL4 | U | `Resolve-ValheimOffline` for Valheim offline with no stop request, one 9 min 59 s and one 10 min 1 s old, one from the future, and for Plex, a back event and an event with no data | Error unless the Stop button ran in the last 10 minutes; anything else unchanged | - |
+| T133-10 | AL4 | U | `Get-ShutdownVerdict` before and after the boot time, with and without an unexpected-shutdown log | killed, power-loss or restart | - |
+| T133-11 | AL4 | U | The running marker: write, read, remove, a bad file, a bad folder | Round trip; never a throw | - |
+| T133-12 | AL4 | U | `Get-EventTypes` for crashed, unclean-shutdown and valheim-offline-unexpected | Error (flag), bannered, logged | - |
+| T133-13 | AL4 | U | `bannerFor` for the three new types | Titles that say what happened, with the reason and exit code | - |
+| T133-14 | AL4 | M | Stop SRRVRR with its Stop shortcut; then end its process from Task Manager and start it again; then stop Valheim with the page's button and again from the game's console | The shortcut: a warning. The killed process: an Error on the next start, naming it. The button: a warning. The console: an Error, in the Valheim channel | - |
 
 ## 7. Traceability
 
@@ -1283,9 +1289,10 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | GI2 | Graph ID (after v1.0.0) | The box sits beside the hover line on every graph and stays on the canvas | T124-03, T124-04 |
 | AL1 | Alerting (#133) | A problem that ended is a green OK, SRRVRR stopping is a warning, and ended problems go to the channel of the problem | T133-01, T133-02, T133-06 |
 | AL2 | Alerting (#133) | Discord notices carry the logo and name the cause of a failed reading | T133-03, T133-04, T133-08 |
+| AL4 | Alerting (#133) | SRRVRR or Valheim ending without anyone asking is an Error; asked for, a warning | T133-09 to T133-14 |
 | AL3 | Alerting (#133) | A banner on the page closes after 15 minutes | T133-05, T133-07 |
 
-**Coverage of this table:** 218 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 3 for alerting); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 219 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

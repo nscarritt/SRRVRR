@@ -74,6 +74,8 @@ function Write-SrrLog([string]$Level, [string]$Source, [string]$Message, [switch
 }
 # The data folder (modules\DataFolder.psm1) is set up after the settings; until then logs wait in memory.
 $dataFolder = $null
+$script:runMarkerPath = $null   # the running marker (#133), set once the data folder is known
+$script:valheimStopAtMs = 0   # when the page's Stop button last ran (#133)
 function Switch-DataToFallback([string]$Why) {
     $script:dataFolder.Path = $PSScriptRoot; $script:dataFolder.IsFallback = $true
     if ($script:dataDrives) { $script:dataDrives.Paths = @($settings.DataPath, $PSScriptRoot) | Where-Object { $_ } }
@@ -178,8 +180,10 @@ function Exit-SRRVRR([int]$Code, [string]$Reason) {
         $pending = $srrThrottle.Flush()
         foreach ($k in $pending.Keys) { $src, $msg = $k -split '\|', 2; Write-SrrLog 'ERROR' $src "$msg (repeated $($pending[$k]) more times)" -Always }
     }
-    Add-SrrEvent 'stopped' @{ reason = $Reason; exitCode = $Code }
+    # A clean stop is a warning, anything else (a crash, a refusal, a bad setting) is an error (#133).
+    Add-SrrEvent $(if ($Code -eq 0) { 'stopped' } else { 'crashed' }) @{ reason = $Reason; exitCode = $Code }
     Invoke-EventDrain
+    if ($script:runMarkerPath) { Remove-RunMarker $script:runMarkerPath }
     $line = if (Get-Command Format-StopLine -ErrorAction SilentlyContinue) { Format-StopLine -Reason $Reason -Code $Code } else { "stopped: $Reason (exit $Code)" }
     Write-SrrLog $(if ($Code) { 'ERROR' } else { 'INFO' }) 'srrvrr' $line -Always
     exit $Code
@@ -330,6 +334,7 @@ function Invoke-ValheimRequest($Headers, [string]$Body, [string]$Address) {
     if ($r.Run) {
         $type = if ($r.Run.action -eq 'refused') { 'valheim-control-refused' } else { "valheim-$($r.Run.action)" }
         Add-SrrEvent $type @{ address = $r.Run.address } "$type|$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())"
+        if ($r.Run.action -eq 'stop') { $script:valheimStopAtMs = [DateTimeOffset]::Now.ToUnixTimeMilliseconds() }   # so Valheim going offline now is a warning, not an error
     }
     $r
 }
@@ -1318,6 +1323,26 @@ try {
 }
 Add-SrrEvent 'started' @{ copy = $copyKind }
 
+# Was the last run closed without SRRVRR knowing (killed, or the PC lost power)? It left its marker behind (#133).
+$script:runMarkerPath = [IO.Path]::Combine($dataFolder.Path, 'state', 'running.json')
+try {
+    $leftover = Read-RunMarker $script:runMarkerPath
+    if ($leftover -and $leftover.ProcessId -ne $PID) {
+        $bootMs = ([DateTimeOffset]$bootTime).ToUnixTimeMilliseconds()
+        $badShutdown = $false
+        if ($leftover.StartedMs -lt $bootMs) {   # the PC restarted since: did Windows log an unexpected shutdown (event 6008)?
+            $badShutdown = [bool](Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 6008; StartTime = ([DateTime]$bootTime).AddMinutes(-1) } -MaxEvents 1 -ErrorAction SilentlyContinue)
+        }
+        $ran = [DateTimeOffset]::FromUnixTimeMilliseconds($leftover.StartedMs).ToLocalTime().ToString('g')
+        switch (Get-ShutdownVerdict -MarkerStartedMs $leftover.StartedMs -BootMs $bootMs -UnexpectedShutdownLogged $badShutdown) {
+            'killed' { Add-SrrEvent 'unclean-shutdown' @{ reason = "SRRVRR was closed without warning (killed or crashed hard); it had been running since $ran" } }
+            'power-loss' { Add-SrrEvent 'unclean-shutdown' @{ reason = "the PC shut down unexpectedly (power loss or crash); SRRVRR had been running since $ran" } }
+            default { Add-SrrEvent 'stopped' @{ reason = 'the PC was restarted'; exitCode = 0 } }
+        }
+    }
+    [void](Write-RunMarker $script:runMarkerPath ([DateTimeOffset]::Now.ToUnixTimeMilliseconds()) $PID)
+} catch { Write-SrrError 'events' "couldn't check how the last run ended: $($_.Exception.Message)" }
+
 # A spinner on the last console line shows the monitor is alive. Skipped when
 # output goes to a file instead of a console window.
 $spinner = -not [Console]::IsOutputRedirected
@@ -1427,7 +1452,7 @@ function Invoke-Watch {
     }
     # Events decided on the server, with or without a page open (spec section 4).
     $reading = Get-DetectionReading
-    try { foreach ($e in Get-StateEvents -Old $script:lastReading -New $reading) { Add-SrrQueueItem -Queue $eventQueue -Item $e } }
+    try { foreach ($e in Get-StateEvents -Old $script:lastReading -New $reading) { Add-SrrQueueItem -Queue $eventQueue -Item (Resolve-ValheimOffline -Event $e -StopRequestedMs ([long]$script:valheimStopAtMs) -NowMs ([DateTimeOffset]::Now.ToUnixTimeMilliseconds())) } }
     catch { Write-SrrError 'events' "couldn't compare the readings: $($_.Exception.Message)" }
     if ($rolePlan.Workstation) {
         try { foreach ($r in @(Get-WorkstationEvents -Old $script:lastReading -New $reading)) { Add-SrrEvent $r.Type $r.Data $r.Key } }

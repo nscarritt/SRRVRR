@@ -750,6 +750,9 @@ function bannerFor(e) {
     case 'valheim-control-refused': return b('', 'Valheim button refused (wrong token)', [d.address]);
     case 'started': return b('', 'SRRVRR started', [d.reason]);
     case 'stopped': return b('', 'SRRVRR stopped', [d.reason]);
+    case 'crashed': return b('', 'SRRVRR stopped unexpectedly', [d.reason, d.exitCode ? 'exit code ' + d.exitCode : '']);
+    case 'unclean-shutdown': return b('', 'SRRVRR was not closed cleanly', [d.reason]);
+    case 'valheim-offline-unexpected': return b('', 'Valheim went offline and nobody stopped it', []);
   }
   return b('', String((e && e.type) || 'Event').replace(/-/g, ' '), []);
 }
@@ -825,7 +828,7 @@ $('vStart').onclick = () => valheimControl('start');
 $('vStop').onclick = () => valheimControl('stop');
 // --- The Flagged list: the logged events of the last 31 days (fewer if the logs are kept fewer), newest first.
 const flaggedDays = keep => Math.min(31, keep >= 1 ? Math.floor(keep) : 31);
-const SEVERITY = {flag: 'Flag', warn: 'Warning', ok: 'OK', info: 'Info'};
+const SEVERITY = {flag: 'Error', warn: 'Warning', ok: 'OK', info: 'Info'};
 const flaggedError = status => '<div class="ferr">Couldn\'t load the Flagged list' +
   (status === 400 ? ': the server didn\'t accept the request (400).' : status ? ' (error ' + status + ').' : '.') + '</div>';
 function flaggedHtml(events, days, timeZone) {

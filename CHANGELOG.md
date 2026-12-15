@@ -14,7 +14,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 - **The SRRVRR logo as the Discord avatar,** and a failed reading's notice now names the reading and the cause. (#133)
 
 ### Changed
-- **SRRVRR stopping is a warning** (it was info). (#133)
+- **SRRVRR stopping is a warning** when it was closed on purpose (it was info), and an **Error** when it was not: a crash or refusal to start now raises `crashed`, and a run that was killed or lost power is reported at the next start (a marker file in the data folder's `state` folder; a planned Windows restart is only a warning). (#133)
+- **Valheim going offline is an Error** unless the page's Stop button was used in the last 10 minutes (then a warning). It goes to the Valheim channel. A stop from the game's console or the autostart scripts counts as unexpected unless Maintenance is on. (#133)
+- **The red `flag` severity is shown as "Error"** on the page and in Discord (the API value is unchanged). Discord notices carry the severity as a footer. (#133)
 - **Banners stay 15 minutes** on the page before they close by themselves (it was 60 seconds). (#133)
 
 ### Fixed

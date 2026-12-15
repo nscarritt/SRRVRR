@@ -329,3 +329,49 @@ Describe 'Alert severities (#133)' {
         (New-TypedEvent -Type 'service-back' -Data @{ name = 'Plex' }).severity | Should -Be 'ok'
     }
 }
+
+Describe 'Stops that nobody asked for (#133)' {
+    BeforeAll { $script:Now = 1700000000000L }
+    It 'T133-09 Valheim going offline is an error unless the Stop button ran in the last 10 minutes' {
+        $off = New-TypedEvent -Type 'service-offline' -Data @{ name = 'Valheim' } -Key 'service-offline|Valheim' -Group 'service|Valheim'
+        $e = Resolve-ValheimOffline -Event $off -StopRequestedMs 0 -NowMs $script:Now
+        $e.type | Should -Be 'valheim-offline-unexpected'; $e.severity | Should -Be 'flag'; $e.banner | Should -BeTrue; $e.logged | Should -BeTrue
+        $e.data.name | Should -Be 'Valheim'; $e.key | Should -Be 'service-offline|Valheim'; $e.group | Should -Be 'service|Valheim'
+        (Resolve-ValheimOffline -Event $off -StopRequestedMs ($script:Now - 599000) -NowMs $script:Now).type | Should -Be 'service-offline'
+        (Resolve-ValheimOffline -Event $off -StopRequestedMs ($script:Now - 601000) -NowMs $script:Now).type | Should -Be 'valheim-offline-unexpected'
+        (Resolve-ValheimOffline -Event $off -StopRequestedMs ($script:Now + 5000) -NowMs $script:Now).type | Should -Be 'valheim-offline-unexpected' -Because 'a stop request from the future is a clock step, not a request'
+    }
+    It 'T133-09 anything else comes back unchanged' {
+        $plex = New-TypedEvent -Type 'service-offline' -Data @{ name = 'Plex' } -Key 'service-offline|Plex'
+        (Resolve-ValheimOffline -Event $plex -StopRequestedMs 0 -NowMs $script:Now).type | Should -Be 'service-offline'
+        $back = New-TypedEvent -Type 'service-back' -Data @{ name = 'Valheim' } -Key 'service-back|Valheim'
+        (Resolve-ValheimOffline -Event $back -StopRequestedMs 0 -NowMs $script:Now).type | Should -Be 'service-back'
+        $noData = New-TypedEvent -Type 'service-offline' -Key 'service-offline|x'
+        (Resolve-ValheimOffline -Event $noData -StopRequestedMs 0 -NowMs $script:Now).type | Should -Be 'service-offline'
+    }
+    It 'T133-10 a leftover marker means killed, power loss or a planned restart' {
+        Get-ShutdownVerdict -MarkerStartedMs 2000 -BootMs 1000 -UnexpectedShutdownLogged $false | Should -Be 'killed'
+        Get-ShutdownVerdict -MarkerStartedMs 2000 -BootMs 1000 -UnexpectedShutdownLogged $true | Should -Be 'killed'
+        Get-ShutdownVerdict -MarkerStartedMs 500 -BootMs 1000 -UnexpectedShutdownLogged $true | Should -Be 'power-loss'
+        Get-ShutdownVerdict -MarkerStartedMs 500 -BootMs 1000 -UnexpectedShutdownLogged $false | Should -Be 'restart'
+        Get-ShutdownVerdict -MarkerStartedMs 1000 -BootMs 1000 -UnexpectedShutdownLogged $false | Should -Be 'killed'
+    }
+    It 'T133-11 the marker is written, read and removed, and a bad folder or file is no marker, never a throw' {
+        $p = Join-Path $TestDrive 'state\running.json'
+        Read-RunMarker $p | Should -BeNullOrEmpty
+        Write-RunMarker $p 1700000000000 4242 | Should -BeTrue
+        $m = Read-RunMarker $p
+        $m.StartedMs | Should -Be 1700000000000; $m.ProcessId | Should -Be 4242
+        Remove-RunMarker $p; Test-Path $p | Should -BeFalse
+        Remove-RunMarker $p
+        Set-Content -LiteralPath $p -Value 'not json' -Encoding ASCII
+        Read-RunMarker $p | Should -BeNullOrEmpty
+        Set-Content -LiteralPath $p -Value '{"other":1}' -Encoding ASCII
+        Read-RunMarker $p | Should -BeNullOrEmpty
+        Write-RunMarker 'Z:\no\such\drive\running.json' 1 1 | Should -BeFalse
+    }
+    It 'T133-12 the three new types are errors with a banner, logged' {
+        $t = Get-EventTypes
+        foreach ($n in 'crashed', 'unclean-shutdown', 'valheim-offline-unexpected') { $t[$n].Severity | Should -Be 'flag' -Because $n; $t[$n].Banner | Should -BeTrue; $t[$n].Logged | Should -BeTrue }
+    }
+}

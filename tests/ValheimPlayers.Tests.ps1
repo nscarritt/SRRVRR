@@ -159,6 +159,12 @@ Describe 'Alert notices (#133)' {
         (New-NoticePayload -Event (New-NoticeEvent 'drive-full' 'flag') -Machine 'ALEXANDRIA' | ConvertFrom-Json).embeds[0].color | Should -Be 15548997
         (New-NoticePayload -Event (New-NoticeEvent 'vram-spill' 'warn') -Machine 'BLACKMESA' | ConvertFrom-Json).embeds[0].color | Should -Be 16705372
         $ok.avatar_url | Should -Match '^https://raw\.githubusercontent\.com/nscarritt/SRRVRR/main/web/img/srrvrr-512\.png$'
+        $ok.embeds[0].footer.text | Should -Be 'OK'
+        (New-NoticePayload -Event (New-NoticeEvent 'crashed' 'flag') -Machine 'A' | ConvertFrom-Json).embeds[0].footer.text | Should -Be 'Error'
+        (New-NoticePayload -Event (New-NoticeEvent 'stopped' 'warn') -Machine 'A' | ConvertFrom-Json).embeds[0].footer.text | Should -Be 'Warning'
+        Get-NoticeRoute (New-NoticeEvent 'valheim-offline-unexpected' 'flag') | Should -Be 'valheim'
+        Get-NoticeRoute (New-NoticeEvent 'crashed' 'flag') | Should -Be 'general'
+        Get-NoticeRoute (New-NoticeEvent 'unclean-shutdown' 'flag') | Should -Be 'general'
         $join = New-DiscordPayload -Type 'join' -Name 'Ragnar' -Id '76561198000000001' -Time ([DateTimeOffset]::FromUnixTimeSeconds(1700000000)) | ConvertFrom-Json
         $join.avatar_url | Should -Be $ok.avatar_url
     }

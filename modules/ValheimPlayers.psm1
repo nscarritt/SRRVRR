@@ -162,8 +162,9 @@ function New-NoticePayload {
     $text = ($details -join "`n") -replace '[\x00-\x09\x0b-\x1f`*_~|>\\]', ''
     if ($text.Length -gt 1000) { $text = $text.Substring(0, 1000) }
     $color = switch ($Event.severity) { 'flag' { 15548997 } 'warn' { 16705372 } 'ok' { 5763719 } default { 9807270 } }
+    $label = switch ($Event.severity) { 'flag' { 'Error' } 'warn' { 'Warning' } 'ok' { 'OK' } default { 'Info' } }
     $embed = [ordered]@{
-        title = "${Machine}: $($Event.type)"; description = $text; color = $color
+        title = "${Machine}: $($Event.type)"; description = $text; color = $color; footer = @{ text = $label }
         timestamp = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$Event.time).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
     }
     ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; avatar_url = $script:AvatarUrl; allowed_mentions = @{ parse = @() }; embeds = @($embed) })

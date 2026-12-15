@@ -111,8 +111,49 @@ $script:EventTypes = @{
     'ai-job-done' = @{ Severity = 'info'; Banner = $true; Logged = $false }
     'ai-stopped-answering' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
     'started' = @{ Severity = 'info'; Banner = $false; Logged = $true }
-    'stopped' = @{ Severity = 'warn'; Banner = $false; Logged = $true }
+    'stopped' = @{ Severity = 'warn'; Banner = $false; Logged = $true }   # a clean stop (exit code 0)
+    'crashed' = @{ Severity = 'flag'; Banner = $true; Logged = $true }   # #133: SRRVRR ended with a non-zero exit code
+    'unclean-shutdown' = @{ Severity = 'flag'; Banner = $true; Logged = $true }   # #133: the last run left its marker behind (killed, or the PC lost power)
+    'valheim-offline-unexpected' = @{ Severity = 'flag'; Banner = $true; Logged = $true }   # #133: Valheim went offline and nobody asked it to
 }
+
+# Valheim going offline is a warning when somebody asked for it (the page's Stop button, within WindowMs) and an error
+# when nobody did. Any other event comes back as it was.
+function Resolve-ValheimOffline {
+    param([Parameter(Mandatory)]$Event, [long]$StopRequestedMs, [Parameter(Mandatory)][long]$NowMs, [long]$WindowMs = 600000)
+    if ($Event.type -ne 'service-offline') { return $Event }
+    if ((Get-Field $Event.data 'name') -ne 'Valheim') { return $Event }
+    if ($StopRequestedMs -gt 0 -and $NowMs -ge $StopRequestedMs -and ($NowMs - $StopRequestedMs) -le $WindowMs) { return $Event }
+    New-TypedEvent -Type 'valheim-offline-unexpected' -Data $Event.data -Key $Event.key -Group $Event.group
+}
+
+# What the marker left from the last run means. The PC did not restart since it was written (it started after the boot):
+# SRRVRR was killed. The PC did restart: a power loss or crash if Windows logged an unexpected shutdown, else a planned restart.
+function Get-ShutdownVerdict {
+    param([long]$MarkerStartedMs, [long]$BootMs, [bool]$UnexpectedShutdownLogged)
+    if ($MarkerStartedMs -ge $BootMs) { return 'killed' }
+    if ($UnexpectedShutdownLogged) { return 'power-loss' }
+    'restart'
+}
+
+# The marker: written at start, removed on any stop SRRVRR itself reports. Never throws; a folder that can't be written is no marker.
+function Write-RunMarker([string]$Path, [long]$StartedMs, [int]$ProcessId) {
+    try {
+        $dir = Split-Path -Parent $Path
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        [IO.File]::WriteAllText($Path, (ConvertTo-Json -Compress -InputObject ([ordered]@{ startedMs = $StartedMs; pid = $ProcessId })))
+        $true
+    } catch { $false }
+}
+function Read-RunMarker([string]$Path) {
+    try {
+        if (-not (Test-Path -LiteralPath $Path)) { return $null }
+        $j = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+        if ($null -eq $j.startedMs) { return $null }
+        @{ StartedMs = [long]$j.startedMs; ProcessId = [int]$j.pid }
+    } catch { $null }
+}
+function Remove-RunMarker([string]$Path) { try { if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force } } catch { $null = $_ } }
 
 function Get-EventTypes { $script:EventTypes.Clone() }
 
@@ -222,4 +263,4 @@ function New-EventLogWriter {
 }
 
 Export-ModuleMember -Function New-EventId, New-SrrEvent, New-SrrError, New-SrrQueue, Add-SrrQueueItem, New-EventStore, Invoke-QueueDrain,
-    Get-EventTypes, New-TypedEvent, Get-StateEvents, ConvertTo-LoggedEvent, New-EventLogWriter
+    Get-EventTypes, New-TypedEvent, Get-StateEvents, Resolve-ValheimOffline, Get-ShutdownVerdict, Write-RunMarker, Read-RunMarker, Remove-RunMarker, ConvertTo-LoggedEvent, New-EventLogWriter

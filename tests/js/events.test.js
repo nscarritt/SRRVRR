@@ -287,8 +287,17 @@ test('T133-05 a banner stays 15 minutes (900 visible seconds), and the close is 
 
 test('T133-06 the Flagged list shows an ok event as a green OK, and the other severities as before', () => {
   assert.strictEqual(app.SEVERITY.ok, 'OK');
+  assert.strictEqual(app.SEVERITY.flag, 'Error');
   const html = app.flaggedHtml([{ id: 2, time: 0, type: 'service-back', severity: 'ok', data: { name: 'Plex' } },
     { id: 1, time: 0, type: 'service-offline', severity: 'warn', data: { name: 'Plex' } }], 31, 'UTC');
   assert.match(html, /class="fsev ok">OK</);
   assert.match(html, /class="fsev warn">Warning</);
+});
+
+test('T133-13 the banners for an unexpected stop name what happened', () => {
+  const t = (type, data) => plain(app.bannerFor({ id: 1, banner: true, type, data }));
+  assert.strictEqual(t('crashed', { reason: 'crash: boom', exitCode: 1 }).title, 'SRRVRR stopped unexpectedly');
+  assert.deepStrictEqual(t('crashed', { reason: 'crash: boom', exitCode: 1 }).lines, ['crash: boom', 'exit code 1']);
+  assert.strictEqual(t('unclean-shutdown', { reason: 'killed' }).title, 'SRRVRR was not closed cleanly');
+  assert.strictEqual(t('valheim-offline-unexpected', { name: 'Valheim' }).title, 'Valheim went offline and nobody stopped it');
 });
