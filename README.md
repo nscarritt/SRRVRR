@@ -392,8 +392,8 @@ page says so and the layout lasts until you close it.
 
 ## Icons and adding SRRVRR to a phone
 
-SRRVRR has one mark, used in the browser tab, on a phone's home screen and on the Windows shortcut. The art is a
-placeholder that `tools\New-Icons.ps1` draws and anyone can replace by changing that script and `web\img\srrvrr.svg`.
+SRRVRR has one mark, used in the browser tab, on a phone's home screen and on the Windows shortcut. The art is the
+final logo, `tools\icon\srrvrr-master.png` (the mark on a transparent background). To change it, replace that file and run `tools\New-Icons.ps1`.
 
 - **iPhone:** open the page in Safari, Share, **Add to Home Screen**. The name is the one at the top of the page
   (`DisplayName`), so a server, a workstation and a test copy are told apart.
