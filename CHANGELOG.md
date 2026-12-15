@@ -9,6 +9,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Added
+- **The final SRRVRR logo.** The blue and navy S replaces the placeholder in the browser tab, the phone home screen, the installed-app icon and the Windows shortcut. Each icon is the logo on a white rounded tile, so it reads on a dark taskbar or tab. The SVG favicon is gone (the PNG and `.ico` files carry it). To change it, replace `tools\icon\srrvrr-master.png` and run `tools\New-Icons.ps1`. (#121)
+
 ## [1.1.0] - 2026-12-12
 
 ### Added
