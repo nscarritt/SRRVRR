@@ -131,3 +131,12 @@ Describe 'General Discord notices' {
         { Test-SrrSettings $s } | Should -Throw '*DiscordNoticeWebhookUrl*'
     }
 }
+
+Describe 'The Discord sender' {
+    It 'T131-01 Send-DiscordWebhook under strict mode returns a task, and a refused connection is reported as a problem, never a throw' {
+        $task = Send-DiscordWebhook 'http://127.0.0.1:9/api/webhooks/1' '{}'
+        $task | Should -Not -BeNullOrEmpty
+        try { [void]$task.Wait(15000) } catch { $null = $_ }
+        Get-DiscordTaskProblem $task | Should -Be 'Discord could not be reached.'
+    }
+}
