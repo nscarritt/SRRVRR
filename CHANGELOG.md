@@ -9,6 +9,16 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Added
+- **A green OK for a problem that ended.** Plex or Valheim back, a drive with space again and video memory no longer spilling are now OK (green, on the Flagged list and in Discord), not warnings or info. These notices now go to Discord too, to the channel the problem went to. The API's `severity` has a new value, `ok`. (#133)
+- **The SRRVRR logo as the Discord avatar,** and a failed reading's notice now names the reading and the cause. (#133)
+
+### Changed
+- **SRRVRR stopping is a warning** when it was closed on purpose (it was info), and an **Error** when it was not: a crash or refusal to start now raises `crashed`, and a run that was killed or lost power is reported at the next start (a marker file in the data folder's `state` folder; a planned Windows restart is only a warning). (#133)
+- **Valheim going offline is an Error** unless the page's Stop button was used in the last 10 minutes (then a warning). It goes to the Valheim channel. A stop from the game's console or the autostart scripts counts as unexpected unless Maintenance is on. (#133)
+- **The red `flag` severity is shown as "Error"** on the page and in Discord (the API value is unchanged). Discord notices carry the severity as a footer. (#133)
+- **Banners stay 15 minutes** on the page before they close by themselves (it was 60 seconds). (#133)
+
 ## [1.2.0] - 2026-12-15
 
 ### Added

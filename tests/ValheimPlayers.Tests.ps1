@@ -112,7 +112,7 @@ Describe 'General Discord notices' {
         Get-NoticeRoute (New-TestEvent 'service-offline' 'warn' @{ name = 'Plex' }) | Should -Be 'general'
         Get-NoticeRoute (New-TestEvent 'drive-full' 'flag') | Should -Be 'general'
         Get-NoticeRoute (New-TestEvent 'started' 'info') | Should -Be 'general'
-        Get-NoticeRoute (New-TestEvent 'drive-space-ok' 'info') | Should -BeNullOrEmpty
+        Get-NoticeRoute (New-TestEvent 'maintenance-on' 'info') | Should -BeNullOrEmpty
     }
     It 'T110-14 sends nothing while Maintenance is on' {
         Get-NoticeRoute (New-TestEvent 'drive-full' 'flag' @{} $true) | Should -BeNullOrEmpty
@@ -138,5 +138,42 @@ Describe 'The Discord sender' {
         $task | Should -Not -BeNullOrEmpty
         try { [void]$task.Wait(15000) } catch { $null = $_ }
         Get-DiscordTaskProblem $task | Should -Be 'Discord could not be reached.'
+    }
+}
+
+Describe 'Alert notices (#133)' {
+    BeforeAll {
+        Import-Module (Join-Path (Get-RepoRoot) 'modules\ValheimPlayers.psm1') -Force
+        function New-NoticeEvent($Type, $Severity, $Data = @{}) { [pscustomobject]@{ type = $Type; severity = $Severity; data = $Data; maintenance = $false; time = 1700000000000 } }
+    }
+    It 'T133-02 a problem that ended is told to the channel the problem went to' {
+        Get-NoticeRoute (New-NoticeEvent 'service-back' 'ok' @{ name = 'Plex' }) | Should -Be 'general'
+        Get-NoticeRoute (New-NoticeEvent 'service-back' 'ok' @{ name = 'Valheim' }) | Should -Be 'valheim'
+        Get-NoticeRoute (New-NoticeEvent 'drive-space-ok' 'ok' @{ drive = 'D:' }) | Should -Be 'general'
+        Get-NoticeRoute (New-NoticeEvent 'vram-spill-ended' 'ok') | Should -Be 'general'
+        Get-NoticeRoute (New-NoticeEvent 'stopped' 'warn') | Should -Be 'general'
+    }
+    It 'T133-03 every notice carries the logo as its avatar, and an ok notice is green' {
+        $ok = New-NoticePayload -Event (New-NoticeEvent 'service-back' 'ok' @{ name = 'Plex' }) -Machine 'ALEXANDRIA' | ConvertFrom-Json
+        $ok.embeds[0].color | Should -Be 5763719
+        (New-NoticePayload -Event (New-NoticeEvent 'drive-full' 'flag') -Machine 'ALEXANDRIA' | ConvertFrom-Json).embeds[0].color | Should -Be 15548997
+        (New-NoticePayload -Event (New-NoticeEvent 'vram-spill' 'warn') -Machine 'BLACKMESA' | ConvertFrom-Json).embeds[0].color | Should -Be 16705372
+        $ok.avatar_url | Should -Match '^https://raw\.githubusercontent\.com/nscarritt/SRRVRR/main/web/img/srrvrr-512\.png$'
+        $ok.embeds[0].footer.text | Should -Be 'OK'
+        (New-NoticePayload -Event (New-NoticeEvent 'crashed' 'flag') -Machine 'A' | ConvertFrom-Json).embeds[0].footer.text | Should -Be 'Error'
+        (New-NoticePayload -Event (New-NoticeEvent 'stopped' 'warn') -Machine 'A' | ConvertFrom-Json).embeds[0].footer.text | Should -Be 'Warning'
+        Get-NoticeRoute (New-NoticeEvent 'valheim-offline-unexpected' 'flag') | Should -Be 'valheim'
+        Get-NoticeRoute (New-NoticeEvent 'crashed' 'flag') | Should -Be 'general'
+        Get-NoticeRoute (New-NoticeEvent 'unclean-shutdown' 'flag') | Should -Be 'general'
+        $join = New-DiscordPayload -Type 'join' -Name 'Ragnar' -Id '76561198000000001' -Time ([DateTimeOffset]::FromUnixTimeSeconds(1700000000)) | ConvertFrom-Json
+        $join.avatar_url | Should -Be $ok.avatar_url
+    }
+    It 'T133-04 a failed reading says which reading failed and why' {
+        $p = { param($e) (New-NoticePayload -Event (New-NoticeEvent 'sampler-error' 'warn' @{ source = 'slow-sampler'; error = $e }) -Machine 'BLACKMESA' | ConvertFrom-Json).embeds[0].description }
+        & $p 'tempError: the PawnIO driver is missing; run Install Temperature Sensors.bat' | Should -Be 'Temperatures failed: the PawnIO driver is missing; run Install Temperature Sensors.bat'
+        & $p 'drivesError: Access is denied' | Should -Be 'Drives failed: Access is denied'
+        & $p 'workstationError: workstation readings unavailable' | Should -Be 'Workstation readings failed: workstation readings unavailable'
+        & $p 'something odd' | Should -Be 'A reading failed: something odd'
+        (New-NoticePayload -Event (New-NoticeEvent 'worker-stopped' 'warn' @{ error = 'boom' }) -Machine 'BLACKMESA' | ConvertFrom-Json).embeds[0].description | Should -Be 'A background worker stopped: boom'
     }
 }

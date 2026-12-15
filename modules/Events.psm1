@@ -14,7 +14,7 @@ function New-EventId {
 # when it's also the last kept in its group, so offline, back, offline again are three events.
 function New-SrrEvent {
     param(
-        [string]$Type, [ValidateSet('info', 'warn', 'flag')][string]$Severity, [string]$Key, [hashtable]$Data = @{},
+        [string]$Type, [ValidateSet('info', 'ok', 'warn', 'flag')][string]$Severity, [string]$Key, [hashtable]$Data = @{},
         [bool]$Banner = $false, [bool]$Logged = $false, [string]$Group
     )
     if (-not $Type) { throw 'An event needs a type.' }
@@ -82,24 +82,24 @@ function Invoke-QueueDrain {
     $kept.Count
 }
 
-# The starting set of events (spec section 4): severity, whether it shows a banner, whether it's logged.
+# The starting set of events (spec section 4, with the alerting changes of #133): severity (info, ok for a problem that has ended, warn, flag), whether it shows a banner, whether it's logged.
 $script:EventTypes = @{
     'player-join' = @{ Severity = 'info'; Banner = $true; Logged = $false }
     'player-leave' = @{ Severity = 'info'; Banner = $true; Logged = $false }
     'service-offline' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
-    'service-back' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
+    'service-back' = @{ Severity = 'ok'; Banner = $true; Logged = $true }
     'query-stopped' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
-    'query-back' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
+    'query-back' = @{ Severity = 'ok'; Banner = $true; Logged = $true }
     'restart-pending' = @{ Severity = 'info'; Banner = $false; Logged = $true }
     'drive-health' = @{ Severity = 'flag'; Banner = $true; Logged = $true }
     'data-drive-missing' = @{ Severity = 'flag'; Banner = $true; Logged = $true }
     'drive-filling' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
     'drive-full' = @{ Severity = 'flag'; Banner = $true; Logged = $true }
-    'drive-space-ok' = @{ Severity = 'info'; Banner = $false; Logged = $true }
+    'drive-space-ok' = @{ Severity = 'ok'; Banner = $false; Logged = $true }
     'data-fallback' = @{ Severity = 'flag'; Banner = $true; Logged = $true }
     'share-found' = @{ Severity = 'flag'; Banner = $true; Logged = $true }
     'vram-spill' = @{ Severity = 'warn'; Banner = $true; Logged = $true }   # 91
-    'vram-spill-ended' = @{ Severity = 'info'; Banner = $false; Logged = $true }   # 91
+    'vram-spill-ended' = @{ Severity = 'ok'; Banner = $false; Logged = $true }   # 91
     'history-save-failed' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
     'sampler-error' = @{ Severity = 'warn'; Banner = $false; Logged = $true }
     'worker-stopped' = @{ Severity = 'warn'; Banner = $false; Logged = $true }
@@ -111,8 +111,49 @@ $script:EventTypes = @{
     'ai-job-done' = @{ Severity = 'info'; Banner = $true; Logged = $false }
     'ai-stopped-answering' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
     'started' = @{ Severity = 'info'; Banner = $false; Logged = $true }
-    'stopped' = @{ Severity = 'info'; Banner = $false; Logged = $true }
+    'stopped' = @{ Severity = 'warn'; Banner = $false; Logged = $true }   # a clean stop (exit code 0)
+    'crashed' = @{ Severity = 'flag'; Banner = $true; Logged = $true }   # #133: SRRVRR ended with a non-zero exit code
+    'unclean-shutdown' = @{ Severity = 'flag'; Banner = $true; Logged = $true }   # #133: the last run left its marker behind (killed, or the PC lost power)
+    'valheim-offline-unexpected' = @{ Severity = 'flag'; Banner = $true; Logged = $true }   # #133: Valheim went offline and nobody asked it to
 }
+
+# Valheim going offline is a warning when somebody asked for it (the page's Stop button, within WindowMs) and an error
+# when nobody did. Any other event comes back as it was.
+function Resolve-ValheimOffline {
+    param([Parameter(Mandatory)]$Event, [long]$StopRequestedMs, [Parameter(Mandatory)][long]$NowMs, [long]$WindowMs = 600000)
+    if ($Event.type -ne 'service-offline') { return $Event }
+    if ((Get-Field $Event.data 'name') -ne 'Valheim') { return $Event }
+    if ($StopRequestedMs -gt 0 -and $NowMs -ge $StopRequestedMs -and ($NowMs - $StopRequestedMs) -le $WindowMs) { return $Event }
+    New-TypedEvent -Type 'valheim-offline-unexpected' -Data $Event.data -Key $Event.key -Group $Event.group
+}
+
+# What the marker left from the last run means. The PC did not restart since it was written (it started after the boot):
+# SRRVRR was killed. The PC did restart: a power loss or crash if Windows logged an unexpected shutdown, else a planned restart.
+function Get-ShutdownVerdict {
+    param([long]$MarkerStartedMs, [long]$BootMs, [bool]$UnexpectedShutdownLogged)
+    if ($MarkerStartedMs -ge $BootMs) { return 'killed' }
+    if ($UnexpectedShutdownLogged) { return 'power-loss' }
+    'restart'
+}
+
+# The marker: written at start, removed on any stop SRRVRR itself reports. Never throws; a folder that can't be written is no marker.
+function Write-RunMarker([string]$Path, [long]$StartedMs, [int]$ProcessId) {
+    try {
+        $dir = Split-Path -Parent $Path
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        [IO.File]::WriteAllText($Path, (ConvertTo-Json -Compress -InputObject ([ordered]@{ startedMs = $StartedMs; pid = $ProcessId })))
+        $true
+    } catch { $false }
+}
+function Read-RunMarker([string]$Path) {
+    try {
+        if (-not (Test-Path -LiteralPath $Path)) { return $null }
+        $j = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+        if ($null -eq $j.startedMs) { return $null }
+        @{ StartedMs = [long]$j.startedMs; ProcessId = [int]$j.pid }
+    } catch { $null }
+}
+function Remove-RunMarker([string]$Path) { try { if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force } } catch { $null = $_ } }
 
 function Get-EventTypes { $script:EventTypes.Clone() }
 
@@ -222,4 +263,4 @@ function New-EventLogWriter {
 }
 
 Export-ModuleMember -Function New-EventId, New-SrrEvent, New-SrrError, New-SrrQueue, Add-SrrQueueItem, New-EventStore, Invoke-QueueDrain,
-    Get-EventTypes, New-TypedEvent, Get-StateEvents, ConvertTo-LoggedEvent, New-EventLogWriter
+    Get-EventTypes, New-TypedEvent, Get-StateEvents, Resolve-ValheimOffline, Get-ShutdownVerdict, Write-RunMarker, Read-RunMarker, Remove-RunMarker, ConvertTo-LoggedEvent, New-EventLogWriter

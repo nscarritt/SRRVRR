@@ -962,7 +962,7 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T110-09 | VP3 | U | `New-DiscordPayload` for a join with a name holding `@everyone`, back-ticks and an asterisk | The title has the cleaned name; the description has the Steam ID and the time; `allowed_mentions.parse` is empty; the timestamp is ISO UTC | - |
 | T110-10 | VP3 | U | `New-DiscordPayload` for a leave with a 100-character name | Says left; the name is cut to 40 characters | - |
 | T110-11 | VP4 | U | `Test-SrrSettings` with `DiscordWebhookUrl` empty, a discord.com webhook address, and another host | The first two pass; the last is refused naming `DiscordWebhookUrl` | - |
-| T110-12 | VP3 | S | `modules\ValheimPlayers.psm1` source | No AI-server reader or 127.0.0.1 address; the only address in the code is the Steam profile link | - |
+| T110-12 | VP3 | S | `modules\ValheimPlayers.psm1` source | No AI-server reader or 127.0.0.1 address; the only addresses in the code are the Steam profile link and the logo's public address (the avatar Discord shows, #133) | - |
 | T110-13 | VP5 | U | `Get-NoticeRoute` for Valheim, Plex, drive, start and info events | Valheim events to the Valheim channel; other warnings, flags, start and stop to the general one; other info to none | - |
 | T110-14 | VP5 | U | `Get-NoticeRoute` with Maintenance on | No route | - |
 | T110-15 | VP5 | U | `New-NoticePayload` with `@everyone` and back-ticks in the data | Title names the machine; no mentions parsed; back-ticks removed | - |
@@ -1075,6 +1075,25 @@ Design: `docs\specs\2026-12-13-srrvrr-side-by-side-design.md`. T128-01 to T128-0
 | T128-34 | SB5, SB6 | M | Raise an event on the peer copy (stop and start a watched process, or Maintenance); turn the peer's Maintenance on from its own page | The banner (and ding when sound is on) appears with the peer's name; the peer column says Maintenance is on and has no control; Valheim buttons only in the local column | NTB |
 | T128-35 | SB7 | M | Stop the peer copy, wait 30 s, start it again; then a peer whose `PeerOrigins` lacks this page's origin | The peer column says it can't be read, naming both addresses; the local column keeps updating; the peer column recovers by itself; the second case shows the same message | NTB |
 | T128-36 | PA8 | M | The owner, after install: Tailscale and `tailscale serve` on the server and the dev PC; the settings from the README; the phone on the tailnet | The server's https page shows both machines, on the phone and on the PC | - |
+
+### 6.27 Alerting (#133)
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T133-01 | AL1 | U | `Get-EventTypes` and `New-TypedEvent` for the ended, started and stopped types | service-back, query-back, drive-space-ok and vram-spill-ended are ok; stopped is warn; started and the Valheim start and stop stay info | - |
+| T133-02 | AL1 | U | `Get-NoticeRoute` for ok events from Plex, Valheim, a drive and video memory, and for stopped | Each goes where its problem went: Valheim ones to the Valheim channel, the rest to the general one | - |
+| T133-03 | AL2 | U | `New-NoticePayload` for ok, flag and warn, and `New-DiscordPayload` | ok is green, flag and warn keep their colours; every payload carries the logo's public address as `avatar_url` | - |
+| T133-04 | AL2 | U | `New-NoticePayload` for a sampler-error of each reading and an odd one, and for worker-stopped | The notice names the reading and its cause in words | - |
+| T133-05 | AL3 | U | `BANNER_SECONDS` and `bannerTicker` | 900 visible seconds | - |
+| T133-06 | AL1 | U | `flaggedHtml` with an ok and a warn event | A green OK row and a Warning row | - |
+| T133-07 | AL3 | M | Leave a banner on screen | It closes by itself after 15 minutes, and its close button still works | - |
+| T133-08 | AL2 | M | Cause a reading to fail (on a PC without the temperature driver) and a problem to end | The Discord notice names the reading and the cause; the end of a problem is a green OK in the right channel, with the SRRVRR logo as the avatar | - |
+| T133-09 | AL4 | U | `Resolve-ValheimOffline` for Valheim offline with no stop request, one 9 min 59 s and one 10 min 1 s old, one from the future, and for Plex, a back event and an event with no data | Error unless the Stop button ran in the last 10 minutes; anything else unchanged | - |
+| T133-10 | AL4 | U | `Get-ShutdownVerdict` before and after the boot time, with and without an unexpected-shutdown log | killed, power-loss or restart | - |
+| T133-11 | AL4 | U | The running marker: write, read, remove, a bad file, a bad folder | Round trip; never a throw | - |
+| T133-12 | AL4 | U | `Get-EventTypes` for crashed, unclean-shutdown and valheim-offline-unexpected | Error (flag), bannered, logged | - |
+| T133-13 | AL4 | U | `bannerFor` for the three new types | Titles that say what happened, with the reason and exit code | - |
+| T133-14 | AL4 | M | Stop SRRVRR with its Stop shortcut; then end its process from Task Manager and start it again; then stop Valheim with the page's button and again from the game's console | The shortcut: a warning. The killed process: an Error on the next start, naming it. The button: a warning. The console: an Error, in the Valheim channel | - |
 
 ## 7. Traceability
 
@@ -1320,8 +1339,12 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | PA6 | Side by side (v1.2.0) | The Host check runs first, unchanged | T128-06 |
 | PA7 | Side by side (v1.2.0) | `/stats` carries `peerUrl` when set | T128-07 |
 | PA8 | Side by side (v1.2.0) | The README and example config explain side by side over Tailscale https | T128-08, T128-36 |
+| AL1 | Alerting (#133) | A problem that ended is a green OK, SRRVRR stopping is a warning, and ended problems go to the channel of the problem | T133-01, T133-02, T133-06 |
+| AL2 | Alerting (#133) | Discord notices carry the logo and name the cause of a failed reading | T133-03, T133-04, T133-08 |
+| AL4 | Alerting (#133) | SRRVRR or Valheim ending without anyone asking is an Error; asked for, a warning | T133-09 to T133-14 |
+| AL3 | Alerting (#133) | A banner on the page closes after 15 minutes | T133-05, T133-07 |
 
-**Coverage of this table:** 215 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 219 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

@@ -140,10 +140,10 @@ Describe 'T50-14 history saves, sampler errors and workers' {
 }
 
 Describe 'T50-15 Maintenance, start and stop' {
-    It 'T50-15 info, not bannered, logged, with the reason' {
+    It 'T50-15 info (stopped is a warning since #133), not bannered, logged, with the reason' {
         foreach ($t in 'maintenance-on', 'maintenance-off', 'started', 'stopped') {
             $e = New-TypedEvent -Type $t -Data @{ reason = 'requested' }
-            $e.severity | Should -Be 'info'; $e.banner | Should -BeFalse; $e.logged | Should -BeTrue
+            $e.severity | Should -Be $(if ($t -eq 'stopped') { 'warn' } else { 'info' }); $e.banner | Should -BeFalse; $e.logged | Should -BeTrue
             $e.data.reason | Should -Be 'requested'
         }
     }
@@ -151,27 +151,29 @@ Describe 'T50-15 Maintenance, start and stop' {
 
 Describe 'T50-16 the spec''s table' {
     It 'T50-16 every event type the module defines matches the spec, and none is missing' {
-        # Copied from the spec, section 4: type, severity, banner, logged (less Plex streams, turned off in #57).
+        # Copied from the spec, section 4, with the severities changed by #133 (ended problems are ok, stopped is a warning): type, severity, banner, logged (less Plex streams, turned off in #57).
         $spec = @{
             'player-join' = 'info', $true, $false; 'player-leave' = 'info', $true, $false
-            'service-offline' = 'warn', $true, $true; 'service-back' = 'warn', $true, $true
-            'query-stopped' = 'warn', $true, $true; 'query-back' = 'warn', $true, $true
+            'service-offline' = 'warn', $true, $true; 'service-back' = 'ok', $true, $true
+            'query-stopped' = 'warn', $true, $true; 'query-back' = 'ok', $true, $true
             'restart-pending' = 'info', $false, $true
             'drive-health' = 'flag', $true, $true; 'data-drive-missing' = 'flag', $true, $true
             'data-fallback' = 'flag', $true, $true; 'share-found' = 'flag', $true, $true
             'history-save-failed' = 'warn', $true, $true
             'sampler-error' = 'warn', $false, $true; 'worker-stopped' = 'warn', $false, $true
             'maintenance-on' = 'info', $false, $true; 'maintenance-off' = 'info', $false, $true
-            'started' = 'info', $false, $true; 'stopped' = 'info', $false, $true
+            'started' = 'info', $false, $true; 'stopped' = 'warn', $false, $true
             # The v0.8.0 design, section 3: drive space.
             'drive-filling' = 'warn', $true, $true; 'drive-full' = 'flag', $true, $true
-            'drive-space-ok' = 'info', $false, $true
+            'drive-space-ok' = 'ok', $false, $true
             # The v0.10.0 workstation design, section 7: video memory spilling into RAM (#91).
-            'vram-spill' = 'warn', $true, $true; 'vram-spill-ended' = 'info', $false, $true
+            'vram-spill' = 'warn', $true, $true; 'vram-spill-ended' = 'ok', $false, $true
             # The same design, section 7: the AI server (#93).
             'ai-job-done' = 'info', $true, $false; 'ai-stopped-answering' = 'warn', $true, $true
             # The Valheim Start and Stop buttons: a request is logged, a wrong token is a warning.
             'valheim-start' = 'info', $false, $true; 'valheim-stop' = 'info', $false, $true; 'valheim-control-refused' = 'warn', $false, $true
+            # Alerting (#133): a stop nobody asked for is an error.
+            'crashed' = 'flag', $true, $true; 'unclean-shutdown' = 'flag', $true, $true; 'valheim-offline-unexpected' = 'flag', $true, $true
         }
         $types = Get-EventTypes
         @($types.Keys | Sort-Object) | Should -Be @($spec.Keys | Sort-Object)

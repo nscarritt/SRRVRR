@@ -230,7 +230,7 @@ test('T50-50 T63-06 the Flagged list: 20 events newest first, with severity and 
   assert.ok(html.indexOf('3:20 PM') < html.indexOf('3:19 PM'));
   assert.match(html, /Nov 4, 3:20 PM/);
   assert.ok(!/15:\d\d/.test(html));
-  assert.match(html, /class="fsev flag">Flag</);
+  assert.match(html, /class="fsev flag">Error</);
   assert.match(html, /class="fsev warn">Warning</);
   assert.match(html, /class="fsev info">Info</);
 });
@@ -276,4 +276,28 @@ test('T111-01 the Valheim button messages: started, wrong token, busy, rate limi
   assert.match(app.valheimMessage(403, 'start'), /403/);
   assert.match(app.valheimMessage(500, 'stop'), /stop Valheim \(error 500\)/);
   assert.match(app.valheimMessage(0, 'start'), /could not reach/i);
+});
+
+test('T133-05 a banner stays 15 minutes (900 visible seconds), and the close is that long', () => {
+  assert.strictEqual(app.BANNER_SECONDS, 900);
+  const tick = app.bannerTicker(() => false, app.BANNER_SECONDS);
+  for (let i = 0; i < 899; i++) assert.strictEqual(tick(), false, 'visible second ' + (i + 1));
+  assert.strictEqual(tick(), true);
+});
+
+test('T133-06 the Flagged list shows an ok event as a green OK, and the other severities as before', () => {
+  assert.strictEqual(app.SEVERITY.ok, 'OK');
+  assert.strictEqual(app.SEVERITY.flag, 'Error');
+  const html = app.flaggedHtml([{ id: 2, time: 0, type: 'service-back', severity: 'ok', data: { name: 'Plex' } },
+    { id: 1, time: 0, type: 'service-offline', severity: 'warn', data: { name: 'Plex' } }], 31, 'UTC');
+  assert.match(html, /class="fsev ok">OK</);
+  assert.match(html, /class="fsev warn">Warning</);
+});
+
+test('T133-13 the banners for an unexpected stop name what happened', () => {
+  const t = (type, data) => plain(app.bannerFor({ id: 1, banner: true, type, data }));
+  assert.strictEqual(t('crashed', { reason: 'crash: boom', exitCode: 1 }).title, 'SRRVRR stopped unexpectedly');
+  assert.deepStrictEqual(t('crashed', { reason: 'crash: boom', exitCode: 1 }).lines, ['crash: boom', 'exit code 1']);
+  assert.strictEqual(t('unclean-shutdown', { reason: 'killed' }).title, 'SRRVRR was not closed cleanly');
+  assert.strictEqual(t('valheim-offline-unexpected', { name: 'Valheim' }).title, 'Valheim went offline and nobody stopped it');
 });

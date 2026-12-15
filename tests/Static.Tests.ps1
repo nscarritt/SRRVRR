@@ -445,6 +445,6 @@ Describe 'T110-12 the Discord module talks only to Discord' {
     It 'T110-12 ValheimPlayers.psm1 never reaches the AI server, and its only address is the setting' {
         $code = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'modules\ValheimPlayers.psm1'))
         $code | Should -Not -Match '(?i)Read-LocalHttp|Invoke-WorkstationTick|127\.0\.0\.1|localhost'
-        foreach ($m in [regex]::Matches($code, '(?i)\b[a-z][a-z0-9+.-]*://[^\s''"`]*')) { $m.Value | Should -Match '^https://steamcommunity\.com/' }
+        foreach ($m in [regex]::Matches($code, '(?i)\b[a-z][a-z0-9+.-]*://[^\s''"`]*')) { $m.Value | Should -Match '^https://(steamcommunity\.com/|raw\.githubusercontent\.com/nscarritt/SRRVRR/main/web/img/srrvrr-512\.png$)' }   # the Steam link, and the logo Discord shows as the avatar (#133); SRRVRR never fetches either
     }
 }

@@ -698,8 +698,10 @@ function bannerTicker(hidden, seconds) {
   let left = seconds || 60;
   return () => !hidden() && --left <= 0;
 }
+// How long a banner stays: 15 minutes of the page being on screen.
+const BANNER_SECONDS = 900;
 // A banner: title, a line or two of detail, the time it happened, and a close button. It closes by itself
-// after 60 seconds of the page being on screen, so alerts that arrive in a background
+// after BANNER_SECONDS of the page being on screen, so alerts that arrive in a background
 // tab are still there when you come back. quiet: no ding (for small notes).
 function notify(icon, title, lines, quiet, time) {
   const el = document.createElement('div');
@@ -707,7 +709,7 @@ function notify(icon, title, lines, quiet, time) {
   el.innerHTML = (icon ? '<i class="plogo plogo-' + icon + '"></i>' : '') + '<div><b>' + esc(title) + '</b>' +
     bannerLines(lines, time).map(l => '<small>' + esc(l) + '</small>').join('') +
     '</div><button type="button" title="Dismiss" aria-label="Dismiss">&times;</button>';
-  const ticker = bannerTicker(() => document.hidden, 60);
+  const ticker = bannerTicker(() => document.hidden, BANNER_SECONDS);
   const timer = setInterval(() => { if (ticker()) close(); }, 1000);
   function close() { clearInterval(timer); el.classList.remove('show'); setTimeout(() => el.remove(), 400); }
   el.lastChild.onclick = close;
@@ -789,6 +791,9 @@ function eventBanner(e) {
     case 'valheim-control-refused': return b('', 'Valheim button refused (wrong token)', [d.address]);
     case 'started': return b('', 'SRRVRR started', [d.reason]);
     case 'stopped': return b('', 'SRRVRR stopped', [d.reason]);
+    case 'crashed': return b('', 'SRRVRR stopped unexpectedly', [d.reason, d.exitCode ? 'exit code ' + d.exitCode : '']);
+    case 'unclean-shutdown': return b('', 'SRRVRR was not closed cleanly', [d.reason]);
+    case 'valheim-offline-unexpected': return b('', 'Valheim went offline and nobody stopped it', []);
   }
   return b('', String((e && e.type) || 'Event').replace(/-/g, ' '), []);
 }
@@ -870,7 +875,7 @@ $('vStart').onclick = () => valheimControl('start');
 $('vStop').onclick = () => valheimControl('stop');
 // --- The Flagged list: the logged events of the last 31 days (fewer if the logs are kept fewer), newest first.
 const flaggedDays = keep => Math.min(31, keep >= 1 ? Math.floor(keep) : 31);
-const SEVERITY = {flag: 'Flag', warn: 'Warning', info: 'Info'};
+const SEVERITY = {flag: 'Error', warn: 'Warning', ok: 'OK', info: 'Info'};
 const flaggedError = status => '<div class="ferr">Couldn\'t load the Flagged list' +
   (status === 400 ? ': the server didn\'t accept the request (400).' : status ? ' (error ' + status + ').' : '.') + '</div>';
 function flaggedHtml(events, days, timeZone) {
@@ -878,7 +883,7 @@ function flaggedHtml(events, days, timeZone) {
   const list = events.filter(e => e && typeof e === 'object').sort((x, y) => (y.id || 0) - (x.id || 0));
   if (!list.length) return '<div class="fnone">Nothing flagged in the last ' + plural(days, 'day') + '.</div>';
   return list.slice(0, 100).map(e => {
-    const sev = ['flag', 'warn', 'info'].includes(e.severity) ? e.severity : 'info', t = bannerFor(e);
+    const sev = ['flag', 'warn', 'ok', 'info'].includes(e.severity) ? e.severity : 'info', t = bannerFor(e);
     return '<div class="frow"><span class="fsev ' + sev + '">' + SEVERITY[sev] + '</span><span class="ftime">' + esc(fmtTime(e.time, timeZone, true)) +
       '</span><span class="ftext" title="' + t.lines.map(esc).join('&#10;') + '">' + esc(t.title) +
       (e.maintenance ? ' <small>(during maintenance)</small>' : '') + '</span></div>';
@@ -1557,7 +1562,7 @@ for (const v of views) v.start();
 // For tests under Node: the page's pure functions (tests/js). Browsers have no 'module', so this does nothing there.
 if (typeof module !== 'undefined') {
   module.exports = { groupMarkers, markerTipAt, tipPosition, activityNames, activityKeyHtml, gpuKeyText, markerX, markersFor, alertCount, summaryText, eventsDue, stepPath, serverLinesOf, powerPercent, activityShown, bits, niceMax, zoomWindow, pointAt, readoutText, since, size, speed, rangeFromStorage, saveRange, historyUrl, mergeLive, needsRangeRefetch, rangeFetchDue, rangeTick, liveValues, visibleSlice, toSegments, fillFromHistory, shouldRefetchHistory, needsHistory,
-    statsUrl, nextSince, shouldBanner, viewUrl, renderProcs, newViewState, viewRangeState, pushReading, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, valheimMessage, fmtTime, bannerLines, bannerTicker,
+    statsUrl, nextSince, shouldBanner, viewUrl, renderProcs, newViewState, viewRangeState, pushReading, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, valheimMessage, fmtTime, bannerLines, bannerTicker, BANNER_SECONDS, SEVERITY,
     flaggedDays, flaggedHtml, flaggedError, soundFromStorage, saveSound, showVersion };
 }
 if (typeof module !== 'undefined') {
