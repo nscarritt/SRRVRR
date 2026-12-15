@@ -10,6 +10,9 @@
 # A connection that never got a character (a wrong password, a mod mismatch) is never announced, joined or left.
 Set-StrictMode -Version 2
 
+# The one HttpClient Send-DiscordWebhook reuses. Set here because strict mode refuses to read a variable that was never set.
+$script:Http = $null
+
 # One line of the log -> @{ Kind = 'connect' | 'name' | 'leave'; Id; Name } or $null.
 function ConvertFrom-ValheimLogLine([string]$Line) {
     if (-not $Line) { return $null }

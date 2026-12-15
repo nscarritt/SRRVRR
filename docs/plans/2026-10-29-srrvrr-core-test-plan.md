@@ -1019,7 +1019,7 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 |---|---|---|---|---|---|
 | T114-01 | IC1 | S | The five PNGs in `web\img` | Each exists and is square at 32, 180, 192, 512 and 512 (maskable) | - |
 | T114-02 | IC1 | S | `web\favicon.ico` and `SRRVRR.ico` | Valid icon headers holding 3 and 7 images | - |
-| T114-03 | IC1 | S | `web\img\srrvrr.svg` | Parses as XML; no link, `url(`, text, image or script | - |
+| T114-03 | IC1 | S | `tools\icon\srrvrr-master.png` | Is a 1024 by 1024 PNG with a transparent corner and an opaque centre; no SVG is left in `web\img` | - |
 | T114-04 | IC2 | S | The page head | Names the icons, the manifest and a theme colour; each file exists and is a served name | - |
 | T114-05 | IC2 | U | `GET /favicon.ico` with a good and a foreign Host; `/anything.ico` | 200 `image/x-icon`; 421; 404 | - |
 | T114-06 | IC3 | U | `New-WebManifest` with a plain, long, multi-word, odd and empty name | The name, a short name of at most 12 characters cut at a word, valid JSON, three icons, the default name | - |
@@ -1038,7 +1038,13 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T124-04 | GI2 | M | Hover each graph in Live, 15m, 1h, 6h and 24h, near the right edge, and with the mouse away | A values-only box beside the hover line on every graph; flipped at the right edge; no box off the graphs; the top line unchanged | - |
 | T124-05 | GI1 | M | Hover a Server page and a Workstation page | Each graph's box lists only its own lines in their colours, and matches the top line | - |
 
-### 6.25 Side by side: the server and the dev PC on one page (v1.2.0)
+### 6.25 The Discord sender (v1.1.1)
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T131-01 | VP5 | U | `Send-DiscordWebhook` called under strict mode, before any earlier send, to an address that refuses the connection | Returns a task (never throws about an unset variable); `Get-DiscordTaskProblem` then says Discord could not be reached | - |
+
+### 6.26 Side by side: the server and the dev PC on one page (v1.2.0)
 
 Design: `docs\specs\2026-12-13-srrvrr-side-by-side-design.md`. T128-01 to T128-08 are Pester; T128-20 to T128-28 are
 `node --test` (CI); T128-30 to T128-36 are the UAT in `docs\uat\128-side-by-side.md`.
@@ -1279,7 +1285,7 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | VC2 | Valheim buttons (post-0.12) | A token, the Maintenance guard and a 404 when off protect it | T111-04, T111-05, T111-06, T111-10 |
 | VC3 | Valheim buttons (post-0.12) | One run at a time, a rate limit, and plain failures | T111-08, T111-09 |
 | VC4 | Valheim buttons (post-0.12) | The page's buttons say plainly what happened | T111-01 |
-| VP5 | General Discord notices (post-0.12) | Warnings and flags go to the general channel, Valheim ones to the Valheim channel, none during Maintenance | T110-13 to T110-16 |
+| VP5 | General Discord notices (post-0.12) | Warnings and flags go to the general channel, Valheim ones to the Valheim channel, none during Maintenance | T110-13 to T110-16, T131-01 |
 | RA1 | Remote access (post-0.12) | A reverse proxy's name, listed in `AllowedHostNames`, passes the Host check on its own, and nothing else changes | T112-01, T112-02, T112-04 |
 | RA2 | Remote access (post-0.12) | The same name passes the Origin check over https, for the POST routes | T112-03 |
 | RA3 | Remote access (post-0.12) | `AllowedHostNames` is validated, up to 8 plain DNS names | T112-05 |

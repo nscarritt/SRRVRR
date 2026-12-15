@@ -14,7 +14,7 @@ draw from data passed in. Since v1.0.0 the `/stats` shape is frozen (fields may 
 rely on the other's.
 
 ## Requirements
-One testable sentence each. "Tests" are the ids in the core test plan, section 6.25; the ids in the first column are
+One testable sentence each. "Tests" are the ids in the core test plan, section 6.26; the ids in the first column are
 the ones traced in section 7.
 
 ### Card conversion (CC): the page draws one machine into one column

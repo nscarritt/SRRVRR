@@ -31,16 +31,19 @@ Describe 'T114 the SRRVRR mark' {
         Get-IcoCount (Join-Path $script:Root 'web\favicon.ico') | Should -Be 3
         Get-IcoCount (Join-Path $script:Root 'SRRVRR.ico') | Should -Be 7
     }
-    It 'T114-03 the SVG parses and has no link, url() or text' {
-        $raw = Get-Content -Raw (Join-Path $script:Img 'srrvrr.svg')
-        { [xml]$raw } | Should -Not -Throw
-        $raw | Should -Not -Match 'href|url\(|<text|<image|<script'
+    It 'T114-03 the master art is a 1024 square PNG with a transparent corner and an opaque centre, and no SVG is left' {
+        $path = Join-Path $script:Root 'tools\icon\srrvrr-master.png'
+        (Get-PngSize $path) -join 'x' | Should -Be '1024x1024'
+        Add-Type -AssemblyName System.Drawing
+        $bmp = [System.Drawing.Bitmap]::FromFile($path)
+        try { $bmp.GetPixel(2, 2).A | Should -Be 0; $bmp.GetPixel(370, 440).A | Should -Be 255 } finally { $bmp.Dispose() }
+        @(Get-ChildItem (Join-Path $script:Img '*.svg') -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'srrvrr*' }).Count | Should -Be 0
     }
     It 'T114-04 the page head names the icons, the manifest and a theme colour, and each file exists' {
         $html = Get-Content -Raw (Join-Path $script:Root 'web\index.html')
         $head = [regex]::Match($html, '(?s)<head>.*?</head>').Value
         $refs = [regex]::Matches($head, '<link rel="(?:icon|apple-touch-icon)" href="(/[^"]+)"') | ForEach-Object { $_.Groups[1].Value }
-        @($refs).Count | Should -BeGreaterOrEqual 3
+        @($refs).Count | Should -BeGreaterOrEqual 2
         foreach ($r in $refs) { (Get-StaticRoute $r) | Should -Not -BeNullOrEmpty -Because $r; Test-Path (Join-Path $script:Root ('web' + ($r -replace '/', '\'))) | Should -BeTrue -Because $r }
         $head | Should -Match '<link rel="manifest" href="/manifest.webmanifest">'
         $head | Should -Match '<meta name="theme-color"'

@@ -15,7 +15,7 @@ peer.
 copies (ports 8190-8199).
 
 **Spec:** `docs\specs\2026-12-13-srrvrr-side-by-side-design.md` (approved 2026-12-13). Test ids: core test plan section
-6.25 (T128-01 to T128-36), traced in section 7 (CC1-CC4, SB1-SB8, PA1-PA8).
+6.26 (T128-01 to T128-36), traced in section 7 (CC1-CC4, SB1-SB8, PA1-PA8).
 
 ## Global Constraints
 - ASCII only in every file (`tools\Test-Ascii.ps1`); no third-party code; no new outbound connection from SRRVRR.
@@ -68,7 +68,7 @@ copies (ports 8190-8199).
   `Access-Control-Max-Age: 600`, plus the usual `X-Content-Type-Options` and `Cache-Control`. Every other `OPTIONS` stays
   405 with no CORS header. CORS headers are merged into the result's existing headers, never replacing them.
 
-- [ ] **Step 1:** Write the failing Pester tests T128-01 to T128-08 with the inputs and expectations in test plan 6.25.
+- [ ] **Step 1:** Write the failing Pester tests T128-01 to T128-08 with the inputs and expectations in test plan 6.26.
 - [ ] **Step 2:** Run `Invoke-Pester` on the three files (as `Invoke-Checks.ps1` does). Expected: the new tests FAIL.
 - [ ] **Step 3:** Implement the settings checks. `PeerUrl`: `''` or matching `^https?://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$`,
   at most 200 characters. `PeerOrigins`: an array (a string is refused) of 0 to 8 entries, each matching the same
@@ -152,7 +152,7 @@ copies (ports 8190-8199).
   (`<div id="colSwitch">`, two buttons named by each machine's `hostName`) shows one column; the hidden one still polls.
   Edit handles only in the local column; `applyLayout` orders tiles in every column.
 
-- [ ] **Step 1:** Write `tests\js\sidebyside.test.js` with T128-23 to T128-28 as in test plan 6.25, using the exact values
+- [ ] **Step 1:** Write `tests\js\sidebyside.test.js` with T128-23 to T128-28 as in test plan 6.26, using the exact values
   above (widths 375, 899, 900, 1400; the exact `peerDownText` string; `pollDelayMs(0) === 500`, `pollDelayMs(1) === 5000`,
   `pollDelayMs(9) === 5000`; `shownTileSize('half', true) === 'wide'`, `shownTileSize('half', false) === 'half'`).
 - [ ] **Step 2:** Implement the pure functions, then the page behaviour.
