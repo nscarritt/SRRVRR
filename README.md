@@ -10,7 +10,7 @@ browser on your network.
 
 A PowerShell script and its modules. Nothing to install.
 
-Current version: **1.1.1**. See the [changelog](CHANGELOG.md) for what changed in each version.
+Current version: **1.2.0**. See the [changelog](CHANGELOG.md) for what changed in each version.
 
 ## Contents
 
@@ -26,6 +26,7 @@ Current version: **1.1.1**. See the [changelog](CHANGELOG.md) for what changed i
 - [Security warning: public IP addresses](#security-warning-public-ip-addresses)
   - [Disclaimer and limitation of liability](#disclaimer-and-limitation-of-liability)
 - [Remote access with Tailscale](#remote-access-with-tailscale)
+- [Side by side](#side-by-side)
 - [Arranging the page](#arranging-the-page)
 - [Icons and adding SRRVRR to a phone](#icons-and-adding-srrvrr-to-a-phone)
 - [Processes table](#processes-table)
@@ -199,6 +200,8 @@ replace `SRRVRR.ps1`, `Start SRRVRR.bat`, `Stop SRRVRR.bat`, `SRRVRR.ico`, `Crea
 | `ServerAppsFolder` | `'C:\ServerApps'` | Server only. The server apps folder: its `Logs` folder holds Valheim's console log. |
 | `ValheimControlToken` | `''` | Server only. `''` = no buttons. Otherwise a secret of 24 to 128 characters (letters, digits, `-`, `_`): the page then shows **Valheim Start** and **Stop** buttons in the header. The first press asks for the token once, and the browser remembers it. A button runs the server apps' `Start-ServerApps.ps1` or `Stop-ServerApps.ps1` with `-App Valheim`, so SRRVRR and Plex are never touched and the page stays up. SRRVRR must run as administrator or SYSTEM; otherwise the buttons stay off, with a line at startup. One run at a time, one request per address every 20 seconds. The token crosses your network in plain HTTP, like the rest of the page, so use a token you use nowhere else. Each request, and each wrong token, is logged with the address that sent it. |
 | `AllowedHostNames` | `@()` | Up to 8 full DNS names, like `@('alexandria.tail1234.ts.net')`, that a reverse proxy in front of SRRVRR puts in the `Host` and `Origin` headers (for example `tailscale serve`, which answers on https port 443 and forwards to this port). A listed name is accepted with no port, in any case, over `http` or `https`; every other name still has to be this machine's own, with SRRVRR's `Port`. No scheme, port, path, address or trailing dot. See [Remote access with Tailscale](#remote-access-with-tailscale). |
+| `PeerUrl` | `''` | `''` = the page shows only this machine. Otherwise the other machine's address, like `https://dev.tail1234.ts.net` or `http://localhost:8192`: no path, no query, no trailing slash, at most 200 characters. The page then shows that machine beside this one (side by side), reading it from your browser. |
+| `PeerOrigins` | `@()` | Up to 8 origins, like `@('https://alexandria.tail1234.ts.net')`, of pages that may read this machine's `/stats`, `/history` and `/events` from a browser (CORS). Scheme and port must match exactly (the host's case does not matter); no path, no trailing slash, no `*`. Empty = no other page may. Nothing else is ever opened: not the page files, the manifest or any button. |
 
 Example:
 
@@ -376,6 +379,43 @@ Without step 3 SRRVRR refuses the page (421): the proxy sends its own name in th
 when you list it. The Maintenance and Valheim buttons use the same list for their `Origin` check. The firewall rule can stay
 at `LocalSubnet`: the proxy reaches SRRVRR over the loopback address. Keep `ValheimControlToken` set: the tailnet decides who
 can reach the page, and the token is a second lock on the Valheim buttons.
+
+## Side by side
+
+One page can show two SRRVRR machines, like your server and your dev PC, each in its own column. This machine is first;
+the other is the peer. Your browser reads the peer directly, so SRRVRR makes no new outbound connection.
+
+Setup, on each machine (do the [Tailscale setup](#remote-access-with-tailscale) first, on both):
+
+1. Run `tailscale serve --bg <port>` on both machines, and put each machine's own tailnet name in its `AllowedHostNames`.
+2. Set `PeerUrl` to the other machine's `https://` address, like `https://dev.tail1234.ts.net` (no path, no trailing slash).
+3. Set `PeerOrigins` to the page addresses that may read this machine: the other machine's `https://` address. If you
+   also open the other machine's page as `http://localhost:<its port>`, add that origin too (a page reads the machine
+   it is not served by, so its origin goes in the other machine's list). Restart SRRVRR.
+
+```powershell
+PeerUrl     = 'https://dev.tail1234.ts.net'
+PeerOrigins = @('https://dev.tail1234.ts.net', 'http://localhost:8099')   # 8099 = the other machine's port
+```
+
+`tailscale serve` forwards to the copy on loopback, so the peer needs no firewall rule. Opening the page as
+`http://localhost:<port>` needs that origin in the peer's `PeerOrigins`. A `http://localhost:<port>` entry in
+`PeerOrigins` lets any page served at that address, in any browser that can reach this machine, read its stats.
+
+What you see:
+
+- From 900 px wide, two columns, this machine first, each with a header: name, status, uptime and version. Below 900 px
+  one column, with a switch naming both machines (each browser remembers it).
+- Range, zoom, Back and the hover line are shared by both columns. Banners (and the ding) from the peer start with its name.
+- One layout for both columns; in two columns every tile is full width (so the **Size** button is hidden there).
+  **Edit layout** works in this machine's column; with one column shown, it switches to this machine's.
+- Maintenance and the Valheim buttons are only in the column of the machine whose page you opened; the peer column only says
+  "Maintenance on until ..." when it is on.
+- If the peer can't be read, its column says "Can't read" with the peer's address and this page's origin, and which
+  `PeerOrigins` must list it, and tries again every 5 seconds. This machine's column keeps updating. A peer older than
+  1.2.0 shows the same message.
+
+With `PeerUrl` empty (the default) the page shows only this machine, exactly as before.
 
 ## Arranging the page
 

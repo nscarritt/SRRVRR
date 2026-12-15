@@ -19,6 +19,11 @@ called out under **Changed** or **Removed** with upgrade notes.
 - **The red `flag` severity is shown as "Error"** on the page and in Discord (the API value is unchanged). Discord notices carry the severity as a footer. (#133)
 - **Banners stay 15 minutes** on the page before they close by themselves (it was 60 seconds). (#133)
 
+## [1.2.0] - 2026-12-15
+
+### Added
+- **Side by side.** With `PeerUrl` set to another SRRVRR machine's address, one page shows both machines in two columns (one column with a switch on a narrow screen), sharing the time range, zoom and hover; `PeerOrigins` lists the page origins that may read this machine's `/stats`, `/history` and `/events` (CORS, GET only). With `PeerUrl` empty nothing changes. (#128)
+
 ## [1.1.1] - 2026-12-15
 
 ### Added
@@ -529,7 +534,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/nscarritt/SRRVRR/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/nscarritt/SRRVRR/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/nscarritt/SRRVRR/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/nscarritt/SRRVRR/compare/v0.12.0...v1.0.0

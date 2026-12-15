@@ -23,10 +23,10 @@ main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-wid
 .ticon{height:1em;width:1em;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .ticon.brand{width:auto;fill:currentColor;stroke:none}
 /* The GPU tile shows the logo of the chosen card's maker, or a plain GPU icon. */
-#gpuIcon,#cpuIcon,#memIcon{display:inline-flex;align-items:center}
-#gpuIcon svg,#cpuIcon .brand{display:none}
-#cpuIcon[data-v="amd"] .v-amd,#cpuIcon[data-v="intel"] .v-intel{display:block} #cpuIcon[data-v="amd"] .v-generic,#cpuIcon[data-v="intel"] .v-generic{display:none}
-#gpuIcon[data-v=""] .v-generic,#gpuIcon[data-v="nvidia"] .v-nvidia,#gpuIcon[data-v="amd"] .v-amd,#gpuIcon[data-v="intel"] .v-intel{display:block}
+[data-k="gpuIcon"],[data-k="cpuIcon"],[data-k="memIcon"]{display:inline-flex;align-items:center}
+[data-k="gpuIcon"] svg,[data-k="cpuIcon"] .brand{display:none}
+[data-k="cpuIcon"][data-v="amd"] .v-amd,[data-k="cpuIcon"][data-v="intel"] .v-intel{display:block} [data-k="cpuIcon"][data-v="amd"] .v-generic,[data-k="cpuIcon"][data-v="intel"] .v-generic{display:none}
+[data-k="gpuIcon"][data-v=""] .v-generic,[data-k="gpuIcon"][data-v="nvidia"] .v-nvidia,[data-k="gpuIcon"][data-v="amd"] .v-amd,[data-k="gpuIcon"][data-v="intel"] .v-intel{display:block}
 .value{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .temp{font-size:16px;color:var(--muted);margin-right:10px}
 .badge{font-size:13px;font-weight:600;color:var(--warn);margin-right:10px}
@@ -51,7 +51,7 @@ td.offline{text-align:left;color:var(--muted)}
 .plogo-plex{background-image:url(/img/plex.svg)}
 /* Memory makers' logos (see the README for sources), drawn in the text color through a mask so they match the theme */
 .blogo{display:none;background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
-#memIcon:not([data-v=""]) .v-generic{display:none} #memIcon:not([data-v=""]) .blogo{display:inline-block}
+[data-k="memIcon"]:not([data-v=""]) .v-generic{display:none} [data-k="memIcon"]:not([data-v=""]) .blogo{display:inline-block}
 .blogo-samsung{--m:url(/img/samsung.svg);height:0.7em;width:4.58em}
 .blogo-skhynix{--m:url(/img/skhynix.svg);height:1em;width:1.91em}
 .blogo-micron{--m:url(/img/micron.svg);height:0.75em;width:3.5em}
@@ -72,7 +72,7 @@ tr.detail .warn{color:var(--warn)}
 .aistate.idle{color:var(--ok)} .aistate.working{color:var(--cpu)} .aistate.not-answering{color:var(--warn)}
 .aidetail{color:var(--muted);min-width:0}
 .airow .bar{flex:1;max-width:20em}
-#procNote{color:var(--muted);font-size:12.5px;margin-top:6px}
+[data-k="procNote"]{color:var(--muted);font-size:12.5px;margin-top:6px}
 /* Storage: one row per drive - name, usage bar, used/total, disk health, read/write speed */
 .drive{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 9.5em 7.5em 14.8em;gap:14px;align-items:center;padding:9px 0;font-variant-numeric:tabular-nums}
 .drive+.drive{border-top:1px solid var(--border)}
@@ -108,7 +108,7 @@ tr.detail .warn{color:var(--warn)}
 #maint input{margin:0;width:12px;height:12px;accent-color:var(--warn);cursor:pointer}
 #maintErr{color:var(--bad);font-size:12.5px;margin-left:10px}
 /* The Flagged list: severity, time, what happened (details on hover) */
-#flagged{margin-top:6px;max-height:320px;overflow-y:auto}
+[data-k="flagged"]{margin-top:6px;max-height:320px;overflow-y:auto}
 .frow{display:grid;grid-template-columns:5.5em 7.5em minmax(0,1fr);gap:10px;padding:6px 0;font-variant-numeric:tabular-nums}
 .frow+.frow{border-top:1px solid var(--border)}
 .fsev{font-weight:600;font-size:12.5px}
@@ -162,3 +162,27 @@ body.zoomable canvas{cursor:crosshair}
 #tray span{margin-right:10px}
 #tray button{margin-left:6px}
 @media (max-width:700px){.tsize{display:none}#editBar,#tray{padding-left:16px;padding-right:16px}}
+/* Side by side (#128): two machine columns, this machine first, each with its own header; one at a time below 900 px */
+body.peer header,body.peer #editBar,body.peer #tray{max-width:2200px}
+#colSwitch{display:flex;justify-content:center;margin:12px auto 0;padding:0 16px}
+#colSwitch button{font:inherit;font-size:13px;color:var(--muted);background:none;border:1px solid var(--border);padding:4px 14px;cursor:pointer;white-space:nowrap;max-width:50%;overflow:hidden;text-overflow:ellipsis}
+#colSwitch button:first-child{border-radius:999px 0 0 999px} #colSwitch button:last-child{border-radius:0 999px 999px 0;border-left:0}
+#colSwitch button[aria-pressed="true"]{color:var(--text);background:var(--border)}
+#cols{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;max-width:2200px;margin:0 auto;padding:0 24px}
+#cols.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+#cols.two .tsize{display:none}
+.col{min-width:0}
+.colhead{padding:14px 0 0}
+.colhead h2{font-size:18px;margin:0;font-weight:600;display:inline}
+.colhead [data-k="uptime"],.colhead [data-k="version"]{color:var(--muted);font-size:13px;margin-left:10px;white-space:nowrap;display:inline-block}
+.colhead [data-k="uptime"]{font-variant-numeric:tabular-nums}
+.colhead [data-k="version"].warn{color:var(--warn);cursor:help}
+.colhead [data-k="restart"]{color:var(--warn);border:1px solid var(--warn);border-radius:999px;font-size:12px;font-weight:600;padding:1px 8px;margin-left:8px;white-space:nowrap}
+.colhead [data-k="status"]{color:var(--muted);font-size:13px}
+.colhead [data-k="status"].bad{color:var(--bad)}
+.colhead [data-k="peerMaint"]{color:var(--warn);font-size:13px;margin-left:10px}
+#cols [data-k="rangeNote"],#cols [data-k="readout"],#cols [data-k="summary"]{max-width:none;padding-left:0;padding-right:0}
+.colhead [data-k="readout"]{padding-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cols .vroot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:none;margin:0;padding:12px 0 24px}
+#cols .vroot.stale [data-tile]{opacity:.45}
+@media (max-width:700px){#cols{padding:0 16px}#cols .vroot{grid-template-columns:1fr;padding:12px 0 16px}}

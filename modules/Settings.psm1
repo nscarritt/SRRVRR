@@ -51,6 +51,8 @@ function Get-SrrDefaultSettings {
         ServerAppsFolder     = 'C:\ServerApps'
         DiscordWebhookUrl    = ''
         AllowedHostNames     = @()
+        PeerUrl              = ''
+        PeerOrigins          = @()
         DiscordNoticeWebhookUrl = ''
     }
 }
@@ -195,6 +197,20 @@ function Test-ValheimControlSetting([hashtable]$Settings) {
     foreach ($n in $names) {
         if ($n -isnot [string] -or $n -cnotmatch '^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\z') {
             throw (New-SettingsError "AllowedHostNames has a bad entry: each must be a full DNS name such as alexandria.tail1234.ts.net, with no http://, no port, no path and no trailing dot.")
+        }
+    }
+    $peerPattern = '^https?://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?\z'
+    $peer = $Settings.PeerUrl
+    if ($peer -isnot [string] -or ($peer -ne '' -and ($peer.Length -gt 200 -or $peer -cnotmatch $peerPattern))) {
+        throw (New-SettingsError 'PeerUrl must be empty (no second machine on the page) or the other machine''s address, like https://dev.tail1234.ts.net or http://localhost:8192, with no path, no trailing slash and at most 200 characters.')
+    }
+    $origins = $Settings.PeerOrigins
+    if ($origins -isnot [array] -or $origins.Count -gt 8) {
+        throw (New-SettingsError 'PeerOrigins must be a list of up to 8 origins, like @(''https://alexandria.tail1234.ts.net'') (default: none).')
+    }
+    foreach ($o in $origins) {
+        if ($o -isnot [string] -or $o.Length -gt 200 -or $o -cnotmatch $peerPattern) {
+            throw (New-SettingsError 'PeerOrigins has a bad entry: each must be an origin like https://alexandria.tail1234.ts.net, with the scheme, no path and no trailing slash.')
         }
     }
     $f = $Settings.ServerAppsFolder

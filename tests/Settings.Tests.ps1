@@ -273,3 +273,36 @@ Describe 'T93-01 the ComfyUi setting' {
     }
 }
 #endregion 93
+
+#region 128 side by side
+Describe 'T128-01 the PeerUrl setting' {
+    It 'T128-01 empty, an https address, an http localhost address and an IPv6 address pass' {
+        (Get-SrrDefaultSettings).PeerUrl | Should -Be ''
+        foreach ($good in '', 'https://dev.tail1234.ts.net', 'http://localhost:8192', 'http://[::1]:8192') {
+            { Test-SrrSettings (New-Config @{ PeerUrl = $good }) } | Should -Not -Throw -Because "'$good'"
+        }
+    }
+    It 'T128-01 a path, a query, another scheme, no host, a trailing slash, a user name, 201 characters or a list are refused naming PeerUrl' {
+        $long = 'https://' + ('a' * 193)   # 201 characters
+        foreach ($bad in 'https://dev.tail1234.ts.net/x', 'https://dev.tail1234.ts.net?a=1', 'ftp://dev.tail1234.ts.net', 'https://', 'https://dev.tail1234.ts.net/', 'https://a@b', $long, @('https://dev.tail1234.ts.net')) {
+            { Test-SrrSettings (New-Config @{ PeerUrl = $bad }) } | Should -Throw '*PeerUrl*' -Because "'$bad'"
+        }
+    }
+}
+
+Describe 'T128-02 the PeerOrigins setting' {
+    It 'T128-02 empty and two good origins pass' {
+        (Get-SrrDefaultSettings).PeerOrigins.Count | Should -Be 0
+        { Test-SrrSettings (New-Config @{ PeerOrigins = @() }) } | Should -Not -Throw
+        { Test-SrrSettings (New-Config @{ PeerOrigins = @('https://alexandria.tail1234.ts.net', 'http://localhost:8191') }) } | Should -Not -Throw
+    }
+    It 'T128-02 a string, nine origins, *, a path, a trailing slash and null are refused naming PeerOrigins' {
+        { Test-SrrSettings (New-Config @{ PeerOrigins = 'https://a.example.com' }) } | Should -Throw '*PeerOrigins*'
+        { Test-SrrSettings (New-Config @{ PeerOrigins = @(1..9 | ForEach-Object { "https://h$_.example.com" }) }) } | Should -Throw '*PeerOrigins*'
+        { Test-SrrSettings (New-Config @{ PeerOrigins = $null }) } | Should -Throw '*PeerOrigins*'
+        foreach ($bad in '*', 'https://a.example.com/x', 'https://a.example.com/', $null) {
+            { Test-SrrSettings (New-Config @{ PeerOrigins = @($bad) }) } | Should -Throw '*PeerOrigins*' -Because "'$bad'"
+        }
+    }
+}
+#endregion 128

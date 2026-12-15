@@ -735,3 +735,126 @@ Describe 'T100-17 to T100-20 GET /history with the new lines and with ranges' -T
     }
 }
 #endregion 100
+#region 128 side by side: peer access
+Describe 'T128-03 to T128-07 CORS for listed origins' {
+    BeforeAll {
+        Import-Module (Join-Path (Get-RepoRoot) 'modules\History.psm1') -Force
+        $script:Root128 = New-WebRoot
+        $script:Peers = @('https://dev.tail1234.ts.net', 'http://localhost:8192')
+        function New-CorsContext {
+            $c = New-Context $Root128
+            $c.PeerOrigins = $Peers
+            $c.History = New-HistoryStore -Lines @('cpu')
+            $c.LogRetentionDays = 31
+            $c.ReadEvents = { param($days) , @() }
+            $c.HandleValheim = { param($headers, $body, $address) @{ Status = 200; Body = @{ ok = $true } } }
+            $c.ValheimControl = $true
+            $c
+        }
+        function Get-Route([string]$Method, [string]$Path, [hashtable]$Headers, $Context, [hashtable]$Query = @{}) {
+            Invoke-SrrRoute -Method $Method -Path $Path -Query $Query -Headers $Headers -Body '' -RemoteAddress '127.0.0.1' -LocalPort 8091 -Context $Context
+        }
+        function Get-CorsKeys($Result) { @($Result.Headers.Keys | Where-Object { $_ -like 'Access-Control-*' }) }
+    }
+    It 'T128-03 Get-CorsHeaders gives the origin as sent and Vary only for a listed origin, in any host case' {
+        $h = Get-CorsHeaders -Origin 'https://dev.tail1234.ts.net' -Method 'GET' -Path '/stats' -PeerOrigins $Peers
+        $h['Access-Control-Allow-Origin'] | Should -BeExactly 'https://dev.tail1234.ts.net'
+        $h['Vary'] | Should -Be 'Origin'
+        $h.Count | Should -Be 2
+        $h = Get-CorsHeaders -Origin 'https://DEV.Tail1234.TS.net' -Method 'GET' -Path '/history' -PeerOrigins $Peers
+        $h['Access-Control-Allow-Origin'] | Should -BeExactly 'https://DEV.Tail1234.TS.net'
+        $h['Vary'] | Should -Be 'Origin'
+    }
+    It 'T128-03 Get-CorsHeaders gives nothing for another port, scheme, trailing slash, :443, look-alike, null, no Origin or an empty list' {
+        foreach ($o in 'https://dev.tail1234.ts.net:8443', 'http://dev.tail1234.ts.net', 'https://dev.tail1234.ts.net/', 'https://dev.tail1234.ts.net:443', 'https://dev.tail1234.ts.net.evil.example', 'https://evil.dev.tail1234.ts.net', 'HTTPS://dev.tail1234.ts.net', 'null', '', $null) {
+            (Get-CorsHeaders -Origin $o -Method 'GET' -Path '/stats' -PeerOrigins $Peers).Count | Should -Be 0 -Because "'$o'"
+        }
+        (Get-CorsHeaders -Origin 'https://dev.tail1234.ts.net' -Method 'GET' -Path '/stats' -PeerOrigins @()).Count | Should -Be 0
+        (Get-CorsHeaders -Origin 'https://dev.tail1234.ts.net' -Method 'POST' -Path '/stats' -PeerOrigins $Peers).Count | Should -Be 0
+        (Get-CorsHeaders -Origin 'https://dev.tail1234.ts.net' -Method 'GET' -Path '/app.js' -PeerOrigins $Peers).Count | Should -Be 0
+    }
+    It 'T128-04 the three data routes carry the two headers for a listed Origin and nothing else carries any' {
+        $c = New-CorsContext
+        $own = @{ Host = 'localhost:8091'; Origin = 'https://dev.tail1234.ts.net' }
+        foreach ($p in '/stats', '/history', '/events') {
+            $q = if ($p -eq '/events') { @{ days = '1' } } else { @{} }
+            $r = Get-Route 'GET' $p $own $c $q
+            $r.Status | Should -Be 200 -Because $p
+            $r.Headers['Access-Control-Allow-Origin'] | Should -BeExactly 'https://dev.tail1234.ts.net' -Because $p
+            $r.Headers['Vary'] | Should -Be 'Origin' -Because $p
+            $r.Headers['Cache-Control'] | Should -Be 'no-store' -Because $p
+            $r.Headers['X-Content-Type-Options'] | Should -Be 'nosniff' -Because $p
+            $plain = Get-Route 'GET' $p @{ Host = 'localhost:8091' } $c $q
+            $r.Body | Should -Be $plain.Body -Because $p
+            $other = Get-Route 'GET' $p @{ Host = 'localhost:8091'; Origin = 'https://evil.example' } $c $q
+            $other.Status | Should -Be 200
+            (Get-CorsKeys $other).Count | Should -Be 0 -Because $p
+        }
+        foreach ($p in '/', '/app.js', '/manifest.webmanifest') {
+            $r = Get-Route 'GET' $p $own $c
+            $r.Status | Should -Be 200 -Because $p
+            (Get-CorsKeys $r).Count | Should -Be 0 -Because $p
+            $r.Headers.ContainsKey('Vary') | Should -BeFalse -Because $p
+        }
+        $r = Get-Route 'POST' '/maintenance' $own $c
+        (Get-CorsKeys $r).Count | Should -Be 0
+    }
+    It 'T128-05 OPTIONS from a listed Origin asking for GET gives 204 with the preflight headers' {
+        $c = New-CorsContext
+        foreach ($p in '/stats', '/history', '/events') {
+            $r = Get-Route 'OPTIONS' $p @{ Host = 'localhost:8091'; Origin = 'https://dev.tail1234.ts.net'; 'Access-Control-Request-Method' = 'GET' } $c
+            $r.Status | Should -Be 204 -Because $p
+            $r.Body | Should -Be ''
+            $r.Headers['Access-Control-Allow-Origin'] | Should -BeExactly 'https://dev.tail1234.ts.net'
+            $r.Headers['Vary'] | Should -Be 'Origin'
+            $r.Headers['Access-Control-Allow-Methods'] | Should -Be 'GET'
+            $r.Headers['Access-Control-Max-Age'] | Should -Be '600'
+            $r.Headers['X-Content-Type-Options'] | Should -Be 'nosniff'
+            $r.Headers['Cache-Control'] | Should -Be 'no-store'
+        }
+    }
+    It 'T128-05 every other OPTIONS is 405 with no CORS header' {
+        $c = New-CorsContext
+        $listed = 'https://dev.tail1234.ts.net'
+        $cases = @(
+            @{ P = '/stats'; H = @{ Origin = $listed; 'Access-Control-Request-Method' = 'POST' } },
+            @{ P = '/stats'; H = @{ Origin = $listed } },
+            @{ P = '/stats'; H = @{ Origin = 'https://evil.example'; 'Access-Control-Request-Method' = 'GET' } },
+            @{ P = '/stats'; H = @{ 'Access-Control-Request-Method' = 'GET' } },
+            @{ P = '/maintenance'; H = @{ Origin = $listed; 'Access-Control-Request-Method' = 'GET' } },
+            @{ P = '/'; H = @{ Origin = $listed; 'Access-Control-Request-Method' = 'GET' } }
+        )
+        foreach ($case in $cases) {
+            $h = @{ Host = 'localhost:8091' } + $case.H
+            $r = Get-Route 'OPTIONS' $case.P $h $c
+            $r.Status | Should -Be 405 -Because "$($case.P) $($case.H.Keys -join ',')"
+            (Get-CorsKeys $r).Count | Should -Be 0
+        }
+    }
+    It 'T128-06 a listed Origin with a foreign Host gets 421 and no CORS header; POST /valheim has none' {
+        $c = New-CorsContext
+        $r = Get-Route 'GET' '/stats' @{ Host = 'evil.example'; Origin = 'https://dev.tail1234.ts.net' } $c
+        $r.Status | Should -Be 421
+        (Get-CorsKeys $r).Count | Should -Be 0
+        $r = Get-Route 'OPTIONS' '/stats' @{ Host = 'evil.example'; Origin = 'https://dev.tail1234.ts.net'; 'Access-Control-Request-Method' = 'GET' } $c
+        $r.Status | Should -Be 421
+        (Get-CorsKeys $r).Count | Should -Be 0
+        $r = Get-Route 'POST' '/valheim' @{ Host = 'localhost:8091'; Origin = 'https://dev.tail1234.ts.net' } $c
+        $r.Status | Should -Be 200
+        (Get-CorsKeys $r).Count | Should -Be 0
+    }
+    It 'T128-07 /stats carries peerUrl when PeerUrl is set and no peerUrl when it is empty' {
+        $c = New-CorsContext
+        $h = @{ Host = 'localhost:8091' }
+        $off = (Get-Route 'GET' '/stats' $h $c).Body | ConvertFrom-Json
+        $off.PSObject.Properties.Name | Should -Not -Contain 'peerUrl'
+        $c.PeerUrl = ''
+        ((Get-Route 'GET' '/stats' $h $c).Body | ConvertFrom-Json).PSObject.Properties.Name | Should -Not -Contain 'peerUrl'
+        $c.PeerUrl = 'http://localhost:8192'
+        $on = (Get-Route 'GET' '/stats' $h $c).Body | ConvertFrom-Json
+        $on.peerUrl | Should -Be 'http://localhost:8192'
+        $others = @($on.PSObject.Properties.Name | Where-Object { $_ -ne 'peerUrl' })
+        ($others -join ',') | Should -Be (@($off.PSObject.Properties.Name) -join ',')
+    }
+}
+#endregion 128
