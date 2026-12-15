@@ -1019,7 +1019,7 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 |---|---|---|---|---|---|
 | T114-01 | IC1 | S | The five PNGs in `web\img` | Each exists and is square at 32, 180, 192, 512 and 512 (maskable) | - |
 | T114-02 | IC1 | S | `web\favicon.ico` and `SRRVRR.ico` | Valid icon headers holding 3 and 7 images | - |
-| T114-03 | IC1 | S | `web\img\srrvrr.svg` | Parses as XML; no link, `url(`, text, image or script | - |
+| T114-03 | IC1 | S | `tools\icon\srrvrr-master.png` | Is a 1024 by 1024 PNG with a transparent corner and an opaque centre; no SVG is left in `web\img` | - |
 | T114-04 | IC2 | S | The page head | Names the icons, the manifest and a theme colour; each file exists and is a served name | - |
 | T114-05 | IC2 | U | `GET /favicon.ico` with a good and a foreign Host; `/anything.ico` | 200 `image/x-icon`; 421; 404 | - |
 | T114-06 | IC3 | U | `New-WebManifest` with a plain, long, multi-word, odd and empty name | The name, a short name of at most 12 characters cut at a word, valid JSON, three icons, the default name | - |

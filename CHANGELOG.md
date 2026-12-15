@@ -19,6 +19,11 @@ called out under **Changed** or **Removed** with upgrade notes.
 - **The red `flag` severity is shown as "Error"** on the page and in Discord (the API value is unchanged). Discord notices carry the severity as a footer. (#133)
 - **Banners stay 15 minutes** on the page before they close by themselves (it was 60 seconds). (#133)
 
+## [1.1.1] - 2026-12-15
+
+### Added
+- **The final SRRVRR logo.** The blue and navy S replaces the placeholder in the browser tab, the phone home screen, the installed-app icon and the Windows shortcut. Each icon is the logo on a white rounded tile, so it reads on a dark taskbar or tab. The SVG favicon is gone (the PNG and `.ico` files carry it). To change it, replace `tools\icon\srrvrr-master.png` and run `tools\New-Icons.ps1`. (#121)
+
 ### Fixed
 - **Discord notices never sent.** The Discord sender read a variable that was never set, which strict mode refuses, so the first send always failed (the page logged "couldn't send the Discord notice"). It now sets the variable when the module loads. (#131)
 
@@ -524,7 +529,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/nscarritt/SRRVRR/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/nscarritt/SRRVRR/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/nscarritt/SRRVRR/compare/v0.12.0...v1.0.0
 [0.12.0]: https://github.com/nscarritt/SRRVRR/compare/v0.11.2...v0.12.0
