@@ -172,6 +172,8 @@ Describe 'T50-16 the spec''s table' {
             'ai-job-done' = 'info', $true, $false; 'ai-stopped-answering' = 'warn', $true, $true
             # The Valheim Start and Stop buttons: a request is logged, a wrong token is a warning.
             'valheim-start' = 'info', $false, $true; 'valheim-stop' = 'info', $false, $true; 'valheim-control-refused' = 'warn', $false, $true
+            # Alerting (#133): a stop nobody asked for is an error.
+            'crashed' = 'flag', $true, $true; 'unclean-shutdown' = 'flag', $true, $true; 'valheim-offline-unexpected' = 'flag', $true, $true
         }
         $types = Get-EventTypes
         @($types.Keys | Sort-Object) | Should -Be @($spec.Keys | Sort-Object)
