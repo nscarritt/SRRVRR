@@ -112,7 +112,7 @@ tr.detail .warn{color:var(--warn)}
 .frow{display:grid;grid-template-columns:5.5em 7.5em minmax(0,1fr);gap:10px;padding:6px 0;font-variant-numeric:tabular-nums}
 .frow+.frow{border-top:1px solid var(--border)}
 .fsev{font-weight:600;font-size:12.5px}
-.fsev.flag{color:var(--bad)} .fsev.warn{color:var(--warn)} .fsev.info{color:var(--muted)}
+.fsev.flag{color:var(--bad)} .fsev.warn{color:var(--warn)} .fsev.ok{color:var(--ok)} .fsev.info{color:var(--muted)}
 .ftime{color:var(--muted);white-space:nowrap}
 .ftext{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ftext small{color:var(--muted)}

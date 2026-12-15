@@ -270,31 +270,31 @@ Describe 'T65 drive space' {
         $t = Get-EventTypes
         $t['drive-filling'].Severity | Should -Be 'warn'; $t['drive-filling'].Banner | Should -BeTrue; $t['drive-filling'].Logged | Should -BeTrue
         $t['drive-full'].Severity | Should -Be 'flag'; $t['drive-full'].Banner | Should -BeTrue; $t['drive-full'].Logged | Should -BeTrue
-        $t['drive-space-ok'].Severity | Should -Be 'info'; $t['drive-space-ok'].Banner | Should -BeFalse; $t['drive-space-ok'].Logged | Should -BeTrue
+        $t['drive-space-ok'].Severity | Should -Be 'ok'; $t['drive-space-ok'].Banner | Should -BeFalse; $t['drive-space-ok'].Logged | Should -BeTrue
     }
     It 'T65-07 the events take their flags from the table' {
         $e = Get-DriveEvents (New-Drive 'D:' 90 'filling') (New-Drive 'D:' 96 'full')
         $e[0].severity | Should -Be 'flag'; $e[0].banner | Should -BeTrue; $e[0].logged | Should -BeTrue
         $e = Get-DriveEvents (New-Drive 'D:' 96 'full') (New-Drive 'D:' 60 'ok')
-        $e[0].severity | Should -Be 'info'; $e[0].banner | Should -BeFalse; $e[0].logged | Should -BeTrue
+        $e[0].severity | Should -Be 'ok'; $e[0].banner | Should -BeFalse; $e[0].logged | Should -BeTrue
     }
 }
 
 #region 91
 # The video memory spill events (test plan 6.11; spec section 7).
 Describe 'T91 the spill event types' {
-    It 'T91-10 vram-spill is warn, bannered and logged; vram-spill-ended is info, logged, with no banner' {
+    It 'T91-10 vram-spill is warn, bannered and logged; vram-spill-ended is ok, logged, with no banner' {
         $t = Get-EventTypes
         $t.ContainsKey('vram-spill') | Should -BeTrue
         $t['vram-spill'].Severity | Should -Be 'warn'; $t['vram-spill'].Banner | Should -Be $true; $t['vram-spill'].Logged | Should -Be $true
         $t.ContainsKey('vram-spill-ended') | Should -BeTrue
-        $t['vram-spill-ended'].Severity | Should -Be 'info'; $t['vram-spill-ended'].Banner | Should -Be $false; $t['vram-spill-ended'].Logged | Should -Be $true
+        $t['vram-spill-ended'].Severity | Should -Be 'ok'; $t['vram-spill-ended'].Banner | Should -Be $false; $t['vram-spill-ended'].Logged | Should -Be $true
     }
     It 'T91-10 New-TypedEvent makes both from the table, with the key given' {
         $e = New-TypedEvent -Type 'vram-spill' -Data @{ dedicatedGb = 23.1; sharedGb = 2.0 } -Key 'vram-spill'
         $e.severity | Should -Be 'warn'; $e.banner | Should -Be $true; $e.logged | Should -Be $true; $e.key | Should -Be 'vram-spill'
         $e = New-TypedEvent -Type 'vram-spill-ended' -Key 'vram-spill-ended'
-        $e.severity | Should -Be 'info'; $e.banner | Should -Be $false; $e.logged | Should -Be $true
+        $e.severity | Should -Be 'ok'; $e.banner | Should -Be $false; $e.logged | Should -Be $true
     }
 }
 #endregion 91
@@ -319,3 +319,13 @@ Describe 'T93-12 the AI server event types' {
     }
 }
 #endregion 93
+
+Describe 'Alert severities (#133)' {
+    It 'T133-01 a problem that ended is ok, SRRVRR stopping is a warning, starting stays info, and the severity list accepts ok' {
+        $t = Get-EventTypes
+        foreach ($n in 'service-back', 'query-back', 'drive-space-ok', 'vram-spill-ended') { $t[$n].Severity | Should -Be 'ok' -Because $n }
+        $t['stopped'].Severity | Should -Be 'warn'
+        foreach ($n in 'started', 'valheim-start', 'valheim-stop') { $t[$n].Severity | Should -Be 'info' -Because $n }
+        (New-TypedEvent -Type 'service-back' -Data @{ name = 'Plex' }).severity | Should -Be 'ok'
+    }
+}

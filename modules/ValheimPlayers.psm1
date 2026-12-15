@@ -13,6 +13,9 @@ Set-StrictMode -Version 2
 # The one HttpClient Send-DiscordWebhook reuses. Set here because strict mode refuses to read a variable that was never set.
 $script:Http = $null
 
+# The picture every notice carries as its avatar: the SRRVRR logo, from the public repository.
+$script:AvatarUrl = 'https://raw.githubusercontent.com/nscarritt/SRRVRR/main/web/img/srrvrr-512.png'
+
 # One line of the log -> @{ Kind = 'connect' | 'name' | 'leave'; Id; Name } or $null.
 function ConvertFrom-ValheimLogLine([string]$Line) {
     if (-not $Line) { return $null }
@@ -107,7 +110,7 @@ function New-DiscordPayload {
         timestamp   = $Time.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
         url         = "https://steamcommunity.com/profiles/$Id"
     }
-    ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; allowed_mentions = @{ parse = @() }; embeds = @($embed) })
+    ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; avatar_url = $script:AvatarUrl; allowed_mentions = @{ parse = @() }; embeds = @($embed) })
 }
 
 # Sends the body to the webhook without waiting: returns the task, which Test-DiscordTask checks later. Never blocks
@@ -132,13 +135,13 @@ function Get-DiscordTaskProblem($Task) {
 }
 
 # Where a logged event's Discord notice goes: 'valheim' (anything about Valheim, info included), 'general' (other warnings
-# and flags, and SRRVRR starting or stopping) or $null (nothing: other info, or Maintenance is on, as it silences banners).
+# and flags, problems that ended, and SRRVRR starting or stopping) or $null (nothing: other info, or Maintenance is on, as it silences banners).
 function Get-NoticeRoute($Event) {
     if ($Event.maintenance) { return $null }
     $data = $Event.data
     $name = if ($data -is [Collections.IDictionary] -and $data.Contains('name')) { [string]$data['name'] } else { '' }
     if ($Event.type -like 'valheim-*' -or $name -eq 'Valheim') { return 'valheim' }
-    if ($Event.severity -in 'warn', 'flag' -or $Event.type -in 'started', 'stopped') { return 'general' }
+    if ($Event.severity -in 'warn', 'flag', 'ok' -or $Event.type -in 'started', 'stopped') { return 'general' }
     $null
 }
 
@@ -146,15 +149,24 @@ function Get-NoticeRoute($Event) {
 function New-NoticePayload {
     param([Parameter(Mandatory)]$Event, [Parameter(Mandatory)][string]$Machine)
     $details = New-Object System.Collections.Generic.List[string]
-    if ($Event.data -is [Collections.IDictionary]) { foreach ($k in $Event.data.Keys) { $details.Add("${k}: $($Event.data[$k])") } }
+    $d = $Event.data
+    if ($Event.type -eq 'sampler-error' -and $d -is [Collections.IDictionary] -and $d.Contains('error')) {
+        # "tempError: the sensor library didn't start: ..." -> "Temperatures failed: the sensor library didn't start: ..." (the cause, in words)
+        $what = @{ error = 'Fast readings'; drivesError = 'Drives'; tempError = 'Temperatures'; workstationError = 'Workstation readings' }
+        $m = [regex]::Match([string]$d['error'], '^(\w+Error|error): (.*)$')
+        if ($m.Success -and $what.ContainsKey($m.Groups[1].Value)) { $details.Add("$($what[$m.Groups[1].Value]) failed: $($m.Groups[2].Value)") }
+        else { $details.Add("A reading failed: $($d['error'])") }
+    }
+    elseif ($Event.type -eq 'worker-stopped' -and $d -is [Collections.IDictionary] -and $d.Contains('error')) { $details.Add("A background worker stopped: $($d['error'])") }
+    elseif ($d -is [Collections.IDictionary]) { foreach ($k in $d.Keys) { $details.Add("${k}: $($d[$k])") } }
     $text = ($details -join "`n") -replace '[\x00-\x09\x0b-\x1f`*_~|>\\]', ''
     if ($text.Length -gt 1000) { $text = $text.Substring(0, 1000) }
-    $color = switch ($Event.severity) { 'flag' { 15548997 } 'warn' { 16705372 } default { 9807270 } }
+    $color = switch ($Event.severity) { 'flag' { 15548997 } 'warn' { 16705372 } 'ok' { 5763719 } default { 9807270 } }
     $embed = [ordered]@{
         title = "${Machine}: $($Event.type)"; description = $text; color = $color
         timestamp = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$Event.time).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
     }
-    ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; allowed_mentions = @{ parse = @() }; embeds = @($embed) })
+    ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; avatar_url = $script:AvatarUrl; allowed_mentions = @{ parse = @() }; embeds = @($embed) })
 }
 
 Export-ModuleMember -Function ConvertFrom-ValheimLogLine, New-LogTail, New-PlayerTracker, Get-SafePlayerName, New-DiscordPayload, Send-DiscordWebhook, Get-DiscordTaskProblem, Get-NoticeRoute, New-NoticePayload

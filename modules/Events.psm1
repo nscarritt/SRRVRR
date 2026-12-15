@@ -14,7 +14,7 @@ function New-EventId {
 # when it's also the last kept in its group, so offline, back, offline again are three events.
 function New-SrrEvent {
     param(
-        [string]$Type, [ValidateSet('info', 'warn', 'flag')][string]$Severity, [string]$Key, [hashtable]$Data = @{},
+        [string]$Type, [ValidateSet('info', 'ok', 'warn', 'flag')][string]$Severity, [string]$Key, [hashtable]$Data = @{},
         [bool]$Banner = $false, [bool]$Logged = $false, [string]$Group
     )
     if (-not $Type) { throw 'An event needs a type.' }
@@ -82,24 +82,24 @@ function Invoke-QueueDrain {
     $kept.Count
 }
 
-# The starting set of events (spec section 4): severity, whether it shows a banner, whether it's logged.
+# The starting set of events (spec section 4, with the alerting changes of #133): severity (info, ok for a problem that has ended, warn, flag), whether it shows a banner, whether it's logged.
 $script:EventTypes = @{
     'player-join' = @{ Severity = 'info'; Banner = $true; Logged = $false }
     'player-leave' = @{ Severity = 'info'; Banner = $true; Logged = $false }
     'service-offline' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
-    'service-back' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
+    'service-back' = @{ Severity = 'ok'; Banner = $true; Logged = $true }
     'query-stopped' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
-    'query-back' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
+    'query-back' = @{ Severity = 'ok'; Banner = $true; Logged = $true }
     'restart-pending' = @{ Severity = 'info'; Banner = $false; Logged = $true }
     'drive-health' = @{ Severity = 'flag'; Banner = $true; Logged = $true }
     'data-drive-missing' = @{ Severity = 'flag'; Banner = $true; Logged = $true }
     'drive-filling' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
     'drive-full' = @{ Severity = 'flag'; Banner = $true; Logged = $true }
-    'drive-space-ok' = @{ Severity = 'info'; Banner = $false; Logged = $true }
+    'drive-space-ok' = @{ Severity = 'ok'; Banner = $false; Logged = $true }
     'data-fallback' = @{ Severity = 'flag'; Banner = $true; Logged = $true }
     'share-found' = @{ Severity = 'flag'; Banner = $true; Logged = $true }
     'vram-spill' = @{ Severity = 'warn'; Banner = $true; Logged = $true }   # 91
-    'vram-spill-ended' = @{ Severity = 'info'; Banner = $false; Logged = $true }   # 91
+    'vram-spill-ended' = @{ Severity = 'ok'; Banner = $false; Logged = $true }   # 91
     'history-save-failed' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
     'sampler-error' = @{ Severity = 'warn'; Banner = $false; Logged = $true }
     'worker-stopped' = @{ Severity = 'warn'; Banner = $false; Logged = $true }
@@ -111,7 +111,7 @@ $script:EventTypes = @{
     'ai-job-done' = @{ Severity = 'info'; Banner = $true; Logged = $false }
     'ai-stopped-answering' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
     'started' = @{ Severity = 'info'; Banner = $false; Logged = $true }
-    'stopped' = @{ Severity = 'info'; Banner = $false; Logged = $true }
+    'stopped' = @{ Severity = 'warn'; Banner = $false; Logged = $true }
 }
 
 function Get-EventTypes { $script:EventTypes.Clone() }

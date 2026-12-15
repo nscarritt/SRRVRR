@@ -9,6 +9,14 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Added
+- **A green OK for a problem that ended.** Plex or Valheim back, a drive with space again and video memory no longer spilling are now OK (green, on the Flagged list and in Discord), not warnings or info. These notices now go to Discord too, to the channel the problem went to. The API's `severity` has a new value, `ok`. (#133)
+- **The SRRVRR logo as the Discord avatar,** and a failed reading's notice now names the reading and the cause. (#133)
+
+### Changed
+- **SRRVRR stopping is a warning** (it was info). (#133)
+- **Banners stay 15 minutes** on the page before they close by themselves (it was 60 seconds). (#133)
+
 ### Fixed
 - **Discord notices never sent.** The Discord sender read a variable that was never set, which strict mode refuses, so the first send always failed (the page logged "couldn't send the Discord notice"). It now sets the variable when the module loads. (#131)
 

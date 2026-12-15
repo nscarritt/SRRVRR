@@ -277,3 +277,18 @@ test('T111-01 the Valheim button messages: started, wrong token, busy, rate limi
   assert.match(app.valheimMessage(500, 'stop'), /stop Valheim \(error 500\)/);
   assert.match(app.valheimMessage(0, 'start'), /could not reach/i);
 });
+
+test('T133-05 a banner stays 15 minutes (900 visible seconds), and the close is that long', () => {
+  assert.strictEqual(app.BANNER_SECONDS, 900);
+  const tick = app.bannerTicker(() => false, app.BANNER_SECONDS);
+  for (let i = 0; i < 899; i++) assert.strictEqual(tick(), false, 'visible second ' + (i + 1));
+  assert.strictEqual(tick(), true);
+});
+
+test('T133-06 the Flagged list shows an ok event as a green OK, and the other severities as before', () => {
+  assert.strictEqual(app.SEVERITY.ok, 'OK');
+  const html = app.flaggedHtml([{ id: 2, time: 0, type: 'service-back', severity: 'ok', data: { name: 'Plex' } },
+    { id: 1, time: 0, type: 'service-offline', severity: 'warn', data: { name: 'Plex' } }], 31, 'UTC');
+  assert.match(html, /class="fsev ok">OK</);
+  assert.match(html, /class="fsev warn">Warning</);
+});
