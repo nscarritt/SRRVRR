@@ -9,6 +9,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Fixed
+- **Discord notices never sent.** The Discord sender read a variable that was never set, which strict mode refuses, so the first send always failed (the page logged "couldn't send the Discord notice"). It now sets the variable when the module loads. (#131)
+
 ## [1.1.0] - 2026-12-12
 
 ### Added
