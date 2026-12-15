@@ -5,6 +5,19 @@ BeforeAll {
     $script:Web = Join-Path $Root 'web'
     $script:ExportBlock = '(?s)\n// For tests under Node.*$'
 
+    # The tiles (#128): their markup is in <template id="tiles">, cloned into each machine view, and the elements in them
+    # are named by data-k (looked up within the view), never by id. These are Get-OpenTag, Get-PageCards and
+    # Get-CardIndex for that markup.
+    function Get-TileTag([string]$Html, [string]$Name) { [regex]::Match($Html, '<(\w+)\b[^>]*\bdata-k="' + [regex]::Escape($Name) + '"[^>]*>').Value }
+    function Get-TileCards([string]$Html) {
+        $tiles = [regex]::Match($Html, '(?s)<template id="tiles">(.*)</template>').Groups[1].Value
+        ,@([regex]::Split($tiles, '(?=<section\b)') | Where-Object { $_ -match '^<section\b' })
+    }
+    function Get-TileIndex($Cards, [string]$Name) {
+        for ($i = 0; $i -lt $Cards.Count; $i++) { if ($Cards[$i] -match ('\bdata-k="' + [regex]::Escape($Name) + '"')) { return $i } }
+        -1
+    }
+
     # The page as it was before the move: the $html here-string in SRRVRR.ps1 at the last commit before #47
     # (#46, the 'No sensor' change, which v0.6.0 doesn't have). A fixed commit, so the test still works after the merge.
     function Get-OldPage {
@@ -85,7 +98,7 @@ Describe 'T63-07 one time formatter' {
 Describe 'T90-13 the page''s markup for the roles' {
     BeforeAll {
         $script:Html = [IO.File]::ReadAllText((Join-Path $Web 'index.html'))
-        $script:Cards = Get-PageCards $Html
+        $script:Cards = Get-TileCards $Html
     }
     It 'T90-13 the header is h1#host with the text SRRVRR, and the tab title is SRRVRR' {
         $Html | Should -Match '<h1\b[^>]*\bid="host"[^>]*>SRRVRR</h1>'
@@ -99,8 +112,8 @@ Describe 'T90-13 the page''s markup for the roles' {
         @{ id = 'memD'; tag = 'div'; class = 'sub' }
         @{ id = 'procCard'; tag = 'section'; class = 'card wide' }
     ) {
-        $open = Get-OpenTag $Html $id
-        $open | Should -Not -BeNullOrEmpty -Because "index.html has an element with id $id"
+        $open = Get-TileTag $Html $id
+        $open | Should -Not -BeNullOrEmpty -Because "index.html's tiles have an element named (data-k) $id"
         $open | Should -Match "^<$tag\b"
         $open | Should -Match '\shidden(?=[\s/>=])' -Because "$id starts hidden"
         if ($class) { $open | Should -Match ('\bclass="' + [regex]::Escape($class) + '"') }
@@ -110,29 +123,29 @@ Describe 'T90-13 the page''s markup for the roles' {
         $css | Should -Match '(?m)^\[hidden\]\s*\{\s*display\s*:\s*none\s*!important\s*;?\s*\}'
     }
     It 'T90-13 vramCard is the tile between the GPU and Network tiles' {
-        $gpu = Get-CardIndex $Cards 'gpuV'; $vram = Get-CardIndex $Cards 'vramCard'; $net = Get-CardIndex $Cards 'netV'
+        $gpu = Get-TileIndex $Cards 'gpuV'; $vram = Get-TileIndex $Cards 'vramCard'; $net = Get-TileIndex $Cards 'netV'
         $gpu | Should -BeGreaterThan -1
         $vram | Should -Be ($gpu + 1) -Because 'the Video memory tile comes right after the GPU tile'
         $net | Should -Be ($vram + 1) -Because 'the Network tile comes right after the Video memory tile'
     }
     It 'T90-13 aiCard, then topCard, come after the Network tile and before procCard' {
-        $net = Get-CardIndex $Cards 'netV'; $ai = Get-CardIndex $Cards 'aiCard'; $top = Get-CardIndex $Cards 'topCard'; $proc = Get-CardIndex $Cards 'procCard'
+        $net = Get-TileIndex $Cards 'netV'; $ai = Get-TileIndex $Cards 'aiCard'; $top = Get-TileIndex $Cards 'topCard'; $proc = Get-TileIndex $Cards 'procCard'
         $net | Should -BeGreaterThan -1
         $ai | Should -BeGreaterThan $net -Because 'the AI server card comes after the Network tile'
         $top | Should -Be ($ai + 1) -Because 'the Top programs card comes right after the AI server card'
         $proc | Should -Be ($top + 1) -Because 'the Processes card comes right after the Top programs card'
     }
     It 'T90-13 gpuBadge is in the GPU tile''s top row, memD under memS, and vramCard holds vramV, vramBadge, vramS and the canvas vramC' {
-        $gpuCard = $Cards[(Get-CardIndex $Cards 'gpuV')]
-        $gpuCard.IndexOf('id="gpuBadge"') | Should -BeGreaterThan $gpuCard.IndexOf('class="top"') -Because 'gpuBadge is in the GPU tile'
-        $gpuCard.IndexOf('id="gpuBadge"') | Should -BeLessThan $gpuCard.IndexOf('id="gpuS"') -Because 'gpuBadge is in the top row, above the sub line'
-        $memCard = $Cards[(Get-CardIndex $Cards 'memV')]
-        $memCard.IndexOf('id="memD"') | Should -BeGreaterThan $memCard.IndexOf('id="memS"') -Because 'memD is in the Memory tile, under memS'
-        $memCard.IndexOf('id="memD"') | Should -BeLessThan $memCard.IndexOf('id="memC"') -Because 'memD is above the graph'
-        Get-CardIndex $Cards 'vramCard' | Should -BeGreaterThan -1 -Because 'index.html has the Video memory tile'
-        $vramCard = $Cards[(Get-CardIndex $Cards 'vramCard')]
-        foreach ($id in 'vramV', 'vramBadge', 'vramS') { $vramCard | Should -Match ('\bid="' + $id + '"') -Because "the Video memory tile holds $id" }
-        $vramCard | Should -Match '<canvas\b[^>]*\bid="vramC"' -Because 'the Video memory tile has its graph'
+        $gpuCard = $Cards[(Get-TileIndex $Cards 'gpuV')]
+        $gpuCard.IndexOf('data-k="gpuBadge"') | Should -BeGreaterThan $gpuCard.IndexOf('class="top"') -Because 'gpuBadge is in the GPU tile'
+        $gpuCard.IndexOf('data-k="gpuBadge"') | Should -BeLessThan $gpuCard.IndexOf('data-k="gpuS"') -Because 'gpuBadge is in the top row, above the sub line'
+        $memCard = $Cards[(Get-TileIndex $Cards 'memV')]
+        $memCard.IndexOf('data-k="memD"') | Should -BeGreaterThan $memCard.IndexOf('data-k="memS"') -Because 'memD is in the Memory tile, under memS'
+        $memCard.IndexOf('data-k="memD"') | Should -BeLessThan $memCard.IndexOf('data-k="memC"') -Because 'memD is above the graph'
+        Get-TileIndex $Cards 'vramCard' | Should -BeGreaterThan -1 -Because 'index.html has the Video memory tile'
+        $vramCard = $Cards[(Get-TileIndex $Cards 'vramCard')]
+        foreach ($id in 'vramV', 'vramBadge', 'vramS') { $vramCard | Should -Match ('\bdata-k="' + $id + '"') -Because "the Video memory tile holds $id" }
+        $vramCard | Should -Match '<canvas\b[^>]*\bdata-k="vramC"' -Because 'the Video memory tile has its graph'
     }
 }
 #endregion 90
@@ -190,32 +203,32 @@ Describe 'T101-07 the range buttons, Back and the loading note' {
 Describe 'T102-08 the Activity card and the summary line' {
     BeforeAll {
         $script:Html = [IO.File]::ReadAllText((Join-Path $Web 'index.html'))
-        $script:Cards = Get-PageCards $Html
+        $script:Cards = Get-TileCards $Html
     }
     It 'T102-08 #actCard is a hidden section.card.wide labelled Activity that holds canvas#actC' {
-        $open = Get-OpenTag $Html 'actCard'
+        $open = Get-TileTag $Html 'actCard'
         $open | Should -Not -BeNullOrEmpty -Because 'index.html has the Activity card'
         $open | Should -Match '^<section\b'
         $open | Should -Match '\bclass="card wide"'
         $open | Should -Match '\shidden(?=[\s/>=])' -Because 'the Activity graph shows only when there is a Plex or Valheim line'
-        $act = Get-CardIndex $Cards 'actCard'
-        $act | Should -BeGreaterThan -1 -Because 'the Activity card is one of the cards in <main>'
-        $Cards[$act] | Should -Match '<canvas\b[^>]*\bid="actC"' -Because 'the Activity card has its graph'
+        $act = Get-TileIndex $Cards 'actCard'
+        $act | Should -BeGreaterThan -1 -Because 'the Activity card is one of the tiles (<template id="tiles">)'
+        $Cards[$act] | Should -Match '<canvas\b[^>]*\bdata-k="actC"' -Because 'the Activity card has its graph'
         $Cards[$act] | Should -Match '>\s*Activity\s*<' -Because 'the card is labelled Activity'
     }
     It 'T102-08 #actCard sits after the Network tile and before #aiCard' {
-        $net = Get-CardIndex $Cards 'netV'; $act = Get-CardIndex $Cards 'actCard'; $ai = Get-CardIndex $Cards 'aiCard'
+        $net = Get-TileIndex $Cards 'netV'; $act = Get-TileIndex $Cards 'actCard'; $ai = Get-TileIndex $Cards 'aiCard'
         $net | Should -BeGreaterThan -1
         $act | Should -Be ($net + 1) -Because 'the Activity card comes right after the Network tile'
         $ai | Should -Be ($act + 1) -Because 'the AI server card comes right after the Activity card'
     }
     It 'T102-08 the Activity card has a key line (#actS) and the GPU tile a note line (#gpuKey), both hidden until filled' {
-        $act = Get-CardIndex $Cards 'actCard'; $gpu = Get-CardIndex $Cards 'gpuKey'
-        $Cards[$act] | Should -Match '<div\b[^>]*\bclass="sub"[^>]*\bid="actS"' -Because 'the Activity graph needs a key for its three lines'
+        $act = Get-TileIndex $Cards 'actCard'; $gpu = Get-TileIndex $Cards 'gpuKey'
+        $Cards[$act] | Should -Match '<div\b[^>]*\bclass="sub"[^>]*\bdata-k="actS"' -Because 'the Activity graph needs a key for its three lines'
         $gpu | Should -BeGreaterThan -1 -Because 'the GPU tile has the note'
-        $Cards[$gpu] | Should -Match '\bid="gpuV"' -Because 'the note is under the GPU tile, not another'
-        (Get-OpenTag $Html 'actS') | Should -Match '\shidden(?=[\s/>=])'
-        (Get-OpenTag $Html 'gpuKey') | Should -Match '\shidden(?=[\s/>=])'
+        $Cards[$gpu] | Should -Match '\bdata-k="gpuV"' -Because 'the note is under the GPU tile, not another'
+        (Get-TileTag $Html 'actS') | Should -Match '\shidden(?=[\s/>=])'
+        (Get-TileTag $Html 'gpuKey') | Should -Match '\shidden(?=[\s/>=])'
     }
     It 'T102-08 #summary is a hidden div.summary' {
         $open = Get-OpenTag $Html 'summary'
@@ -244,9 +257,12 @@ Describe 'T113 arranging the page: the markup' {
     }
     It 'T113-09 the Edit, Done and Reset buttons and the tray are outside main, so no layout can hide the way back' {
         $main = [regex]::Match($Html, '(?s)<main>.*?</main>').Value
+        $tiles = [regex]::Match($Html, '(?s)<template id="tiles">.*?</template>').Value
+        $tiles | Should -Not -BeNullOrEmpty -Because 'the tiles are a template cloned into <main> (#128)'
         foreach ($id in 'editBtn', 'editBar', 'editDone', 'editReset', 'tray') {
             $Html | Should -Match "id=""$id"""
             $main | Should -Not -Match "id=""$id"""
+            $tiles | Should -Not -Match "id=""$id""" -Because 'the tiles cloned into <main> must not hold the way back'
         }
     }
     It 'T113-13 the editor never sets the page''s own hidden attribute on a tile, only data-user-hidden' {

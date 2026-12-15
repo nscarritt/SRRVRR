@@ -61,13 +61,14 @@ test('T90-12 hostTitle is the host name from /stats, or SRRVRR when there is non
   assert.strictEqual(page.hostTitle({}), 'SRRVRR');
 });
 
-// render() on a page where only #host, #procCard and document.title are real; every other element is a harmless
-// stand-in. The graphs and the Storage card are stubbed out: they are tested elsewhere and aren't under test here.
+// A machine view's render() (#128) on a page where only the header's host ([data-k="host"]), the Processes card
+// ([data-k="procCard"]) and document.title are real; every other element is a harmless stand-in. The view's graphs and
+// Storage card are stubbed out: they are tested elsewhere and aren't under test here.
 function renderPage() {
   const els = { host: { textContent: '' }, procCard: { hidden: true } };    // the Processes card starts hidden in index.html
   const doc = { title: 'SRRVRR' };
   const document = new Proxy(anything(), {
-    get: (t, k) => (k === 'getElementById' ? id => els[id] || anything() : k === 'title' ? doc.title : t[k]),
+    get: (t, k) => (k === 'title' ? doc.title : t[k]),
     set: (t, k, v) => { if (k === 'title') doc.title = v; return true; },
   });
   const sb = {
@@ -76,9 +77,15 @@ function renderPage() {
     setTimeout: () => 0, clearInterval: () => {}, requestAnimationFrame: () => 0, console,
   };
   vm.runInNewContext(source, sb);
-  sb.drawGraphs = () => {};
-  sb.renderDrives = () => {};
-  return { render: sb.render, els, doc };
+  // The view's tiles and header: a [data-k="name"] lookup finds the real element by name, anything else a stand-in.
+  const scope = () => new Proxy(anything(), {
+    get: (t, k) => (k === 'querySelector' ? sel => { const m = /data-k="([^"]+)"/.exec(sel); return (m && els[m[1]]) || anything(); } : t[k]),
+  });
+  assert.strictEqual(typeof sb.makeView, 'function', 'makeView is a top-level function in app.js');
+  const view = sb.makeView({ base: '', root: scope(), hdr: scope(), local: true });
+  view.drawGraphs = () => {};
+  view.renderDrives = () => {};
+  return { render: view.render, els, doc };
 }
 const stats = extra => Object.assign({ cpu: 5, cores: 8, memUsed: 2 * 1073741824, memTotal: 16 * 1073741824, rx: 0, tx: 0, hasGpu: false, services: [] }, extra);
 const SERVICES = [{ name: 'Plex', online: true, cpu: 1, mem: 2, gpu: 0, tx: 0, rx: 0 }];
@@ -219,16 +226,16 @@ test('T90-11 render hides the Processes card on the server when every process is
   });
 
   test('T91-15 pushReading pushes video memory in GiB, and null for both lines without gpuShared', () => {
-    vm.runInContext('lastSecMs = 0', sandbox);
+    const vs = page.newViewState();     // one machine view's buffers (#128)
     const base = { cpu: 1, memUsed: 1, memTotal: 2, gpu: 0, rx: 0, tx: 0, ready: true };
-    page.pushReading(Object.assign({ ts: 1793900000000, gpuMem: 17.75 * GiB, gpuShared: 1.25 * GiB, gpuMemTotal: 24 * GiB }, base));
-    const hist = vm.runInContext('hist', sandbox);
+    page.pushReading(Object.assign({ ts: 1793900000000, gpuMem: 17.75 * GiB, gpuShared: 1.25 * GiB, gpuMemTotal: 24 * GiB }, base), vs);
+    const hist = vs.hist;
     assert.ok(Array.isArray(hist.vram) && Array.isArray(hist.vramShared), 'hist has vram and vramShared');
     const last = n => hist[n][hist[n].length - 1];
     assert.strictEqual(last('vram'), 17.75);
     assert.strictEqual(last('vramShared'), 1.25);
     const length = hist.vram.length;
-    page.pushReading(Object.assign({ ts: 1793900001000, gpuMem: GiB }, base));   // a Server reading: no gpuShared
+    page.pushReading(Object.assign({ ts: 1793900001000, gpuMem: GiB }, base), vs);   // a Server reading: no gpuShared
     assert.strictEqual(hist.vram.length, length + 1);
     assert.strictEqual(last('vram'), null);
     assert.strictEqual(last('vramShared'), null);

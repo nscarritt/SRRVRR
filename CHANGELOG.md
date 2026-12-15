@@ -9,6 +9,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Added
+- **Side by side.** With `PeerUrl` set to another SRRVRR machine's address, one page shows both machines in two columns (one column with a switch on a narrow screen), sharing the time range, zoom and hover; `PeerOrigins` lists the page origins that may read this machine's `/stats`, `/history` and `/events` (CORS, GET only). With `PeerUrl` empty nothing changes. (#128)
+
 ## [1.1.1] - 2026-12-15
 
 ### Added

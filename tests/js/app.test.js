@@ -76,6 +76,7 @@ test('T62-06 showVersion shows the text as given, amber with a title unless it i
 });
 
 // T65-08: the Storage bar takes its color from the server's drive level, not from numbers in the page.
+// renderDrives draws into one machine view (#128): q finds its elements by name, ioPeak is that view's fastest speeds.
 function drivesPage() {
   const els = { drives: { innerHTML: '' }, driveCard: { hidden: true } };
   const doc = new Proxy(anything(), { get: (t, k) => (k === 'getElementById' ? id => els[id] || anything() : t[k]) });
@@ -85,7 +86,8 @@ function drivesPage() {
     setTimeout: () => 0, clearInterval: () => {}, requestAnimationFrame: () => 0, console,
   };
   vm.runInNewContext(source, sb);
-  return { render: sb.module.exports.renderDrives, els, fn: sb.module.exports.renderDrives };
+  const q = name => els[name] || anything();
+  return { render: s => sb.module.exports.renderDrives(s, q, {}), els, fn: sb.module.exports.renderDrives };
 }
 const GB = 1024 ** 3;
 const driveRow = (letter, used, level) => Object.assign({ letter, label: 'Disk', size: 100 * GB, free: (100 - used) * GB, health: 'Healthy' }, level === undefined ? {} : { level });

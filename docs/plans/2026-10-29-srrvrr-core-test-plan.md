@@ -1044,6 +1044,38 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 |---|---|---|---|---|---|
 | T131-01 | VP5 | U | `Send-DiscordWebhook` called under strict mode, before any earlier send, to an address that refuses the connection | Returns a task (never throws about an unset variable); `Get-DiscordTaskProblem` then says Discord could not be reached | - |
 
+### 6.26 Side by side: the server and the dev PC on one page (v1.2.0)
+
+Design: `docs\specs\2026-12-13-srrvrr-side-by-side-design.md`. T128-01 to T128-08 are Pester; T128-20 to T128-28 are
+`node --test` (CI); T128-30 to T128-36 are the UAT in `docs\uat\128-side-by-side.md`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T128-01 | PA1 | U | `Test-SrrSettings` with `PeerUrl` empty, `https://dev.tail1234.ts.net`, `http://localhost:8192`, `http://[::1]:8192`; then with a path, a query, `ftp://`, no host, a trailing slash, a user name (`https://a@b`), 201 characters, a list | The first four pass; each of the rest is refused naming `PeerUrl` | - |
+| T128-02 | PA2 | U | `Test-SrrSettings` with `PeerOrigins` empty, two good origins, a string instead of a list, nine origins, `*`, an origin with a path, with a trailing slash, `null` | The first two pass; the rest are refused naming `PeerOrigins` | - |
+| T128-03 | PA3 | U | `Get-CorsHeaders` with a listed origin; its host in upper case; another port; `http` for a listed `https`; a look-alike (`https://dev.tail1234.ts.net.evil.example`); no Origin; `null`; an empty list | `Access-Control-Allow-Origin` (the request's origin, as sent) and `Vary: Origin` only for the first two; nothing for the rest | - |
+| T128-04 | PA3, PA5 | U | `Invoke-SrrRoute` GET `/stats`, `/history`, `/events?days=1` with a listed Origin; the same with an unlisted Origin; GET `/`, `/app.js`, `/manifest.webmanifest` and POST `/maintenance` with a listed Origin | The three data routes carry the two headers; nothing else carries any `Access-Control-` header; the bodies and status codes are unchanged | - |
+| T128-05 | PA4 | U | `OPTIONS /stats` from a listed Origin with `Access-Control-Request-Method: GET`; with `POST`; from an unlisted Origin; `OPTIONS /maintenance`; `OPTIONS /` | 204 with `Allow-Origin`, `Allow-Methods: GET`, `Max-Age: 600` for the first; 405 with no CORS header for the rest | - |
+| T128-06 | PA5, PA6 | U | GET `/stats` with a listed Origin and a foreign Host; POST `/valheim` with a listed Origin | 421 with no CORS header; the Valheim answer is unchanged and has no CORS header | - |
+| T128-07 | PA7 | U | GET `/stats` with `PeerUrl` set, and empty | `peerUrl` equals the setting; absent when empty; every other field as before (the v0.6.0 shape test still passes) | - |
+| T128-08 | PA8 | S | `SRRVRR.config.example.psd1` and the README settings table | Both settings appear with their defaults; the README has a Side by side section | - |
+| T128-20 | CC1 | U | Every JS test from v1.1.0 (`tests\js`) after the conversion; the render functions given a hostile `/stats` (markup in its text and numbers) | All pass; any that named a DOM id is updated, none removed or weakened; no markup from the data reaches the page, and normal values draw as before | - |
+| T128-21 | CC2, CC4 | U | The view URL helper with base `''` and `https://dev.tail1234.ts.net` for `/stats`, `/stats?since=5`, `/history?range=1h`, `/events?days=2` | `''` gives today's paths; the base gives the full address, never a doubled slash | - |
+| T128-22 | CC2, CC3 | U | Two view states; readings pushed into one; its events cursor advanced; its range data set | The other view's buffers, cursor and range data are unchanged | - |
+| T128-23 | SB2 | U | The page time view changed (range, zoom, Back) with two views | Both views' fetch decisions (`rangeFetchDue`) use the same range and zoom | - |
+| T128-24 | SB4 | U | The column helpers: widths 375, 899, 900, 1400; with and without a peer; a remembered choice of `peer`, `local`, junk and none | Two columns from 900 with a peer; otherwise one; the shown column is the remembered one, `local` for junk or none | - |
+| T128-25 | SB5 | U | `bannerFor` for a peer event with the peer's name, and for a local event | The peer's banner title starts with its name; the local one is unchanged | - |
+| T128-26 | SB6 | U | The peer Maintenance text with Maintenance off, on until a time, and a missing field | Empty; "Maintenance on until ..." in the page's time; empty. On with no end time: "Maintenance on" | - |
+| T128-27 | SB7 | U | The peer-down text with a peer address and this page's origin; the "answered but couldn't be drawn" text with a name; the poll delay after a success, one failure and many; whether the peer column is stale after none, one and many failed reads | Names both addresses; the draw text names the peer and has no "Can't read" advice; the delay is the normal pace after a success and 5 s while failing; stale from the first failed read (column dimmed) until the next good one | - |
+| T128-28 | SB8 | U | The shown tile size for `half` and `wide`, in one column and in two | As saved in one column; `wide` in two | - |
+| T128-30 | CC1 | M | A v1.1.0 test copy and a branch test copy (no `PeerUrl`) open side by side in Live, 15m, 1h, 6h, 24h; hover, zoom, Back; Edit layout (move, resize, hide, Reset); Maintenance on and off; sound; a banner | They look and behave the same | NTB |
+| T128-31 | SB1 | M | Two branch test copies on 8191 and 8192, each with the other as `PeerUrl` and in `PeerOrigins`, different `DisplayName`s | Each page shows its own machine first and the other second, each column with its name, status, uptime and version | NTB |
+| T128-32 | SB2, SB3 | M | On that page: every range; drag-zoom in the peer column; Back; hover each graph in both columns | Both columns change together; the hover line and value boxes show on every graph of both columns; each readout shows its own machine | NTB |
+| T128-33 | SB4, SB8 | M | The same page at 375 px and at 1400 px; switch columns, reload; Edit layout: move and hide a tile | One column with the switch at 375, remembered after reload; two at 1400; every tile full width in two columns; the layout change shows in both | NTB |
+| T128-34 | SB5, SB6 | M | Raise an event on the peer copy (stop and start a watched process, or Maintenance); turn the peer's Maintenance on from its own page | The banner (and ding when sound is on) appears with the peer's name; the peer column says Maintenance is on and has no control; Valheim buttons only in the local column | NTB |
+| T128-35 | SB7 | M | Stop the peer copy, wait 30 s, start it again; then a peer whose `PeerOrigins` lacks this page's origin | The peer column says it can't be read, naming both addresses; the local column keeps updating; the peer column recovers by itself; the second case shows the same message | NTB |
+| T128-36 | PA8 | M | The owner, after install: Tailscale and `tailscale serve` on the server and the dev PC; the settings from the README; the phone on the tailnet | The server's https page shows both machines, on the phone and on the PC | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1268,6 +1300,26 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | IC4 | The mark (v1.0.0) | A Desktop and Start-menu shortcut with the icon, written only on request | T114-08, T114-09 |
 | GI1 | Graph ID (after v1.0.0) | The box lists each graph's own values, written as the top readout writes them, leaving out missing ones | T124-01, T124-02, T124-05 |
 | GI2 | Graph ID (after v1.0.0) | The box sits beside the hover line on every graph and stays on the canvas | T124-03, T124-04 |
+| CC1 | Side by side (v1.2.0) | With no peer the page is exactly v1.1.0's | T128-20, T128-30 |
+| CC2 | Side by side (v1.2.0) | Every card, graph and buffer belongs to one machine's view | T128-21, T128-22 |
+| CC3 | Side by side (v1.2.0) | Two views share only the time view, the layout and sound | T128-22 |
+| CC4 | Side by side (v1.2.0) | A view's requests go to its own base URL | T128-21 |
+| SB1 | Side by side (v1.2.0) | Two columns, this machine first, each with its own header | T128-31 |
+| SB2 | Side by side (v1.2.0) | Range, zoom and Back apply to both columns | T128-23, T128-32 |
+| SB3 | Side by side (v1.2.0) | The hover shows the same moment on every graph of both columns | T128-32 |
+| SB4 | Side by side (v1.2.0) | One column at a time below 900 px, with a remembered switch | T128-24, T128-33 |
+| SB5 | Side by side (v1.2.0) | Banners and sound from both machines, the peer's named | T128-25, T128-34 |
+| SB6 | Side by side (v1.2.0) | Maintenance and Valheim controls only in the serving copy's column | T128-26, T128-34 |
+| SB7 | Side by side (v1.2.0) | An unreadable peer is named, retried every 5 s, and never disturbs the local column | T128-27, T128-35 |
+| SB8 | Side by side (v1.2.0) | One layout for both columns; full-width tiles in two columns | T128-28, T128-33 |
+| PA1 | Side by side (v1.2.0) | `PeerUrl` is empty or one checked address | T128-01 |
+| PA2 | Side by side (v1.2.0) | `PeerOrigins` is up to 8 checked origins | T128-02 |
+| PA3 | Side by side (v1.2.0) | Listed origins may read `/stats`, `/history`, `/events` | T128-03, T128-04 |
+| PA4 | Side by side (v1.2.0) | The preflight for those routes is answered for listed origins only | T128-05 |
+| PA5 | Side by side (v1.2.0) | No CORS header on POST routes, page files or the manifest | T128-04, T128-06 |
+| PA6 | Side by side (v1.2.0) | The Host check runs first, unchanged | T128-06 |
+| PA7 | Side by side (v1.2.0) | `/stats` carries `peerUrl` when set | T128-07 |
+| PA8 | Side by side (v1.2.0) | The README and example config explain side by side over Tailscale https | T128-08, T128-36 |
 
 **Coverage of this table:** 215 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit

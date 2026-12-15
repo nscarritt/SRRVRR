@@ -191,6 +191,28 @@ function New-WebManifest([string]$Name) {
     $doc | ConvertTo-Json -Compress -Depth 4
 }
 
+# CORS for the side by side page (#128): the two headers for GET /stats, /history and /events from an exactly listed
+# origin; an empty hashtable for everything else. Scheme, port and the rest must match exactly; only the host's case is
+# ignored. The Allow-Origin value is the request's Origin as sent, never *.
+function Get-CorsHeaders {
+    param([string]$Origin, [string]$Method, [string]$Path, [string[]]$PeerOrigins)
+    if ($Method -cne 'GET' -or $Path -cnotin '/stats', '/history', '/events') { return @{} }
+    if (-not $Origin -or $Origin -cnotmatch '^(?<s>https?)://(?<r>.+)$') { return @{} }
+    $scheme = $matches['s']; $rest = $matches['r']
+    foreach ($p in @($PeerOrigins)) {
+        if ($p -and $p -cmatch '^(?<s>https?)://(?<r>.+)$' -and $matches['s'] -ceq $scheme -and [string]::Equals($matches['r'], $rest, [StringComparison]::OrdinalIgnoreCase)) {
+            return @{ 'Access-Control-Allow-Origin' = $Origin; Vary = 'Origin' }
+        }
+    }
+    @{}
+}
+
+# Merges CORS headers into a result's own headers (never replacing them).
+function Add-CorsToResult([hashtable]$Result, [hashtable]$Cors) {
+    foreach ($k in $Cors.Keys) { $Result.Headers[$k] = $Cors[$k] }
+    $Result
+}
+
 # Returns @{ Status; ContentType; Body ([string] or [byte[]]); Headers }.
 function Invoke-SrrRoute {
     param(
@@ -200,6 +222,17 @@ function Invoke-SrrRoute {
     try {
         if (-not (Test-HostAllowed -HostHeader $Headers['Host'] -Port $LocalPort -Identity $Context.Identity)) {
             return New-Result 421 $null '' @{}
+        }
+        $cors = Get-CorsHeaders -Origin $Headers['Origin'] -Method $Method -Path $Path -PeerOrigins $Context['PeerOrigins']
+        # The preflight for the three data routes: only from a listed origin asking for GET; any other OPTIONS is a 405 below.
+        if ($Method -ceq 'OPTIONS' -and $Path -cin '/stats', '/history', '/events' -and $Headers['Access-Control-Request-Method'] -ceq 'GET') {
+            $pre = Get-CorsHeaders -Origin $Headers['Origin'] -Method 'GET' -Path $Path -PeerOrigins $Context['PeerOrigins']
+            if ($pre.Count) {
+                $r = Add-CorsToResult (New-Result 204 $null '' $null) $pre
+                $r.Headers['Access-Control-Allow-Methods'] = 'GET'
+                $r.Headers['Access-Control-Max-Age'] = '600'
+                return $r
+            }
         }
         # Maintenance is the one thing that takes a POST, and it takes nothing else (Context.HandleMaintenance).
         if ($Path -eq '/maintenance') {
@@ -224,11 +257,12 @@ function Invoke-SrrRoute {
             $doc = New-StatsSnapshot -State $Context.State -BootTime $Context.BootTime -Now (& $Context.Clock)
             Add-EventFields -Doc $doc -Query $Query -Context $Context
             if ($Context['ValheimControl']) { $doc.valheimControl = $true }
-            return New-Result 200 'application/json; charset=utf-8' ($doc | ConvertTo-Json -Compress -Depth 6)
+            if ($Context['PeerUrl']) { $doc.peerUrl = [string]$Context['PeerUrl'] }
+            return Add-CorsToResult (New-Result 200 'application/json; charset=utf-8' ($doc | ConvertTo-Json -Compress -Depth 6)) $cors
         }
-        if ($Path -eq '/events' -and $Context['ReadEvents']) { return Get-EventsResult -Query $Query -Context $Context }
+        if ($Path -eq '/events' -and $Context['ReadEvents']) { return Add-CorsToResult (Get-EventsResult -Query $Query -Context $Context) $cors }
         # 15 minutes of graph history: a copy taken under the store's lock, then written to JSON (modules\History.psm1).
-        if ($Path -eq '/history' -and $Context.History) { return Get-HistoryResult -Query $Query -Context $Context }
+        if ($Path -eq '/history' -and $Context.History) { return Add-CorsToResult (Get-HistoryResult -Query $Query -Context $Context) $cors }
         $route = Get-StaticRoute $Path
         if (-not $route) { return New-Result 404 'text/plain; charset=utf-8' 'Not found' }
         $file = Join-Path $Context.WebRoot $route.File
@@ -321,5 +355,5 @@ function Send-SrrResponse($ListenerContext, [hashtable]$Result) {
     $resp.Close()
 }
 
-Export-ModuleMember -Function New-WebManifest, Get-HistoryResult, Get-StaticRoute, Test-HostAllowed, Test-ProxyName, Get-HostIdentity, New-StatsSnapshot, Get-EventsSince, Read-StaticFile,
+Export-ModuleMember -Function Get-CorsHeaders, New-WebManifest, Get-HistoryResult, Get-StaticRoute, Test-HostAllowed, Test-ProxyName, Get-HostIdentity, New-StatsSnapshot, Get-EventsSince, Read-StaticFile,
     Invoke-SrrRoute, Invoke-SrrRequest, ConvertTo-SrrRequest, Send-SrrResponse
