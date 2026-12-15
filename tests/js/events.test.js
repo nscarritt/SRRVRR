@@ -230,7 +230,7 @@ test('T50-50 T63-06 the Flagged list: 20 events newest first, with severity and 
   assert.ok(html.indexOf('3:20 PM') < html.indexOf('3:19 PM'));
   assert.match(html, /Nov 4, 3:20 PM/);
   assert.ok(!/15:\d\d/.test(html));
-  assert.match(html, /class="fsev flag">Flag</);
+  assert.match(html, /class="fsev flag">Error</);
   assert.match(html, /class="fsev warn">Warning</);
   assert.match(html, /class="fsev info">Info</);
 });
