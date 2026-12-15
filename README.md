@@ -35,6 +35,7 @@ Current version: **1.3.0**. See the [changelog](CHANGELOG.md) for what changed i
 - [Running SRRVRR at boot](#running-srrvrr-at-boot)
 - [Running on a workstation](#running-on-a-workstation)
   - [The AI server card](#the-ai-server-card)
+  - [Games](#games)
 - [Troubleshooting](#troubleshooting)
 - [How it works](#how-it-works)
 - [Checks and tests](#checks-and-tests)
@@ -646,6 +647,85 @@ One case to know: a ComfyUI that runs on Windows itself, with no WSL virtual mac
 show Off at once. After it has answered, and then stops, it shows Off after 3 missed checks (15 seconds). If it stopped
 during a job, that still raises **AI server stopped answering during a job**. An entry in the Unknown reply state is logged
 once (its name only) when it enters that state.
+### Games
+
+A Workstation shows a **Game** card while Steam has a game running, and nothing while it has not (the page looks as it
+does without the card). It needs no setting and no administrator rights.
+
+**What it shows.** One row for each running game (normally one): the game's Steam icon, its name, how long it has
+been running ("playing 1 h 12 min"), and:
+
+- **FPS, 1% low, the time a frame takes and the resolution**, such as "82 FPS, 1% low 68, 12.1 ms a frame, 3440 x 1440".
+  These come from RivaTuner (below). Without it the line says "FPS: RivaTuner isn't running" in gray, and "FPS: waiting
+  for RivaTuner" while RivaTuner runs but has no frames for this game yet.
+- **What the game uses:** CPU as a share of the whole PC with the cores it uses in brackets (1.0 is one core flat out),
+  RAM, GPU and video memory, worked out for the game's own processes the way the Top programs card does it.
+- **A badge, "Held back by"**, when something is limiting the game (see below).
+- **On hover:** the game's processes (name and count), the graphics API RivaTuner reports for it, and its Steam app number.
+
+**How a game is found.** Every 5 seconds SRRVRR reads Steam's own "running" mark in your Windows registry
+(`HKCU\Software\Valve\Steam`, each app's `Running` value), finds the game's folder from Steam's library files
+(`libraryfolders.vdf` and the app's `appmanifest`), and counts every process that runs from that folder (so a launcher
+and the game are one game). A game starts when Steam marks it running and one of its processes is found, and it ends when
+either stops, so the card can lag a game by up to 5 seconds. The time played counts from the earliest start of the
+game's processes, so it survives a restart of SRRVRR. SRRVRR only reads: it changes nothing in Steam or in any game.
+
+**Limits.**
+
+- A game not started by Steam is not seen.
+- A Steam tool or server started from Steam's library (Wallpaper Engine started from the library, the Valheim dedicated
+  server, a VR dashboard) shows as a game. A game that has to be ignored is not supported yet.
+- For a VR game, RivaTuner measures the desktop mirror, not the headset.
+
+**FPS needs RivaTuner Statistics Server (RTSS).** Install it yourself and set it to **Start with Windows**. SRRVRR reads
+its shared memory (`RTSSSharedMemoryV2`) read-only, and never writes to it or changes any RivaTuner setting. The 1% low is
+worked out by SRRVRR from RivaTuner's list of recent frame times over the last 60 seconds, and shows once 10 seconds of
+frames are in. If RivaTuner is started later, or restarted, the FPS comes back by itself.
+
+**The badge.** One badge, the first of these that holds, judged every 5 seconds over the last 5 seconds. It shows after it
+holds for two passes in a row (10 seconds) and clears after two passes without it, so it does not flicker:
+
+1. **Video memory:** video memory is spilling into RAM (the same rule as the Video memory tile).
+2. **GPU throttled:** the card is slowed by heat or a hardware slowdown.
+3. **GPU:** the GPU is at 95% or more, or at its power limit. A card at its power limit is the card being the limit,
+   which is normal, so this is "GPU", not "GPU throttled".
+4. **CPU:** the game's busiest thread uses 90% or more of one core while the GPU is under 90%. It is the busiest thread, not
+   the busiest core, because Windows moves a busy thread between cores.
+
+No badge means none of these holds, which includes a game held at a frame cap or V-Sync.
+
+**The icon** is Steam's own 32 x 32 icon for the game, read from Steam's picture cache on this PC
+(`<Steam>\appcache\librarycache\<app number>\`) and served by SRRVRR at `/game-art?app=<app number>`, only for an app
+SRRVRR has seen running since it started. Nothing is downloaded from the internet and no art is part of SRRVRR; the art
+belongs to each game's publisher. When there is no icon, the card shows a plain gamepad
+([Lucide](https://lucide.dev), ISC license).
+
+**Alerts and history.** `game-start` and `game-stop` are logged as information events (so the graphs mark them) and carry
+no game name; `game-ai-vram` is an amber banner when the
+AI server holds 1 GB or more of video memory for 10 seconds while a game runs, once for each game. None of the three
+goes to Discord. Game names and Steam app numbers appear only on the live page: never in history, the log, the Flagged
+list or Discord.
+
+**Where it sits in your layout.** In a page with no saved layout the Game card is the first wide card. If you have
+already arranged the page ([Arranging the page](#arranging-the-page)), a new card is added at the end: use Edit layout
+to move it once.
+
+**In `/stats` (Workstation only):** `games` is an array, empty when no game runs. Each game is
+
+| Field | Meaning |
+|---|---|
+| `appId`, `name`, `startedTs` | Steam's app number and name for the game; when it started, in milliseconds since 1970 |
+| `cpu`, `cores` | CPU as a percent of the whole PC, and cores used (one decimal) |
+| `mem`, `vram` | RAM (private working set) and video memory, in bytes |
+| `gpu` | GPU percent (one decimal) |
+| `fpsState` | `ok`, `off` (RivaTuner is not running) or `waiting` (no frames for this game yet) |
+| `fps`, `low1`, `frameMs`, `resX`, `resY`, `api` | The FPS (one decimal), the 1% low (one decimal), the frame time in ms (two decimals), the resolution and the graphics API; `null` unless `fpsState` is `ok` |
+| `heldBack` | `''`, `vram`, `throttled`, `gpu` or `cpu` |
+| `procs` | The game's processes: `{ name, count }` |
+
+The route `GET /game-art?app=<n>` returns the game's icon as `image/jpeg` (cached by the browser for a day) or a 404. A
+Server's `/stats` is unchanged.
+
 ## Troubleshooting
 
 - **Another PC gets "Bad Request - Invalid Hostname" (HTTP 400):** SRRVRR is running without
@@ -741,7 +821,7 @@ Logos and icons ship with SRRVRR (in `web\`), so the page needs no internet acce
 (amd.com), Intel wordmark (Intel's 2020 logo), memory makers' logos (Samsung, Kingston and
 Corsair from [Simple Icons](https://simpleicons.org), CC0; SK hynix, Micron and ADATA from
 Wikimedia Commons, public domain; G.Skill from gskill.com), shown in one color to match the
-theme, and CPU/RAM/network/GPU/bell icons from
+theme, and CPU/RAM/network/GPU/bell/gamepad icons from
 [Lucide](https://lucide.dev) (ISC license). The alert ding is generated by the browser (a fading
 880 Hz tone through the Web Audio API), so there's no sound file either.
 
@@ -785,6 +865,6 @@ releases keep their MIT terms. This license applies from the next version on.
 Valheim, Plex, NVIDIA, AMD, Intel, Samsung, SK hynix, Micron, Kingston, Corsair, G.Skill and
 ADATA logos are trademarks of their respective owners and are
 used only to identify those products; they are not covered by this license. The CPU, memory,
-network, GPU, storage and bell icons are from [Lucide](https://lucide.dev) (ISC license).
+network, GPU, storage, bell and gamepad icons are from [Lucide](https://lucide.dev) (ISC license).
 `Install-TemperatureSensors.ps1` downloads LibreHardwareMonitor's library (MPL-2.0) and the
 PawnIO driver from their own GitHub releases; neither is part of this repository.

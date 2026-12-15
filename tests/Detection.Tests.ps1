@@ -170,6 +170,8 @@ Describe 'T50-16 the spec''s table' {
             'vram-spill' = 'warn', $true, $true; 'vram-spill-ended' = 'ok', $false, $true
             # The same design, section 7: the AI server (#93).
             'ai-job-done' = 'info', $true, $false; 'ai-stopped-answering' = 'warn', $true, $true
+            # The v1.4.0 game card design, section 7: the Game card and the AI server during a game (#140, #143).
+            'game-start' = 'info', $false, $true; 'game-stop' = 'info', $false, $true; 'game-ai-vram' = 'warn', $true, $true
             # The Valheim Start and Stop buttons: a request is logged, a wrong token is a warning.
             'valheim-start' = 'info', $false, $true; 'valheim-stop' = 'info', $false, $true; 'valheim-control-refused' = 'warn', $false, $true
             # Alerting (#133): a stop nobody asked for is an error.

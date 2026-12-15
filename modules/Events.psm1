@@ -110,6 +110,9 @@ $script:EventTypes = @{
     'valheim-control-refused' = @{ Severity = 'warn'; Banner = $false; Logged = $true }
     'ai-job-done' = @{ Severity = 'info'; Banner = $true; Logged = $false }
     'ai-stopped-answering' = @{ Severity = 'warn'; Banner = $true; Logged = $true }
+    'game-start' = @{ Severity = 'info'; Banner = $false; Logged = $true }   # 140: the Game card (v1.4.0)
+    'game-stop' = @{ Severity = 'info'; Banner = $false; Logged = $true }   # 140
+    'game-ai-vram' = @{ Severity = 'warn'; Banner = $true; Logged = $true }   # 143: the AI server holds video memory during a game
     'started' = @{ Severity = 'info'; Banner = $false; Logged = $true }
     'stopped' = @{ Severity = 'warn'; Banner = $false; Logged = $true }   # a clean stop (exit code 0)
     'crashed' = @{ Severity = 'flag'; Banner = $true; Logged = $true }   # #133: SRRVRR ended with a non-zero exit code

@@ -1,0 +1,10 @@
+"AppState"
+{
+	"appid"		"896660"
+	"Universe"		"1"
+	"name"		"Valheim Dedicated Server"
+	"StateFlags"		"4"
+	"installdir"		"Valheim dedicated server"
+	"LastUpdated"		"1765000000"
+	"SizeOnDisk"		"1000000000"
+}

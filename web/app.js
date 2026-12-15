@@ -368,7 +368,7 @@ function showVersion(v, el) {
 }
 // The cards each role shows (any role but 'workstation', including none from an older SRRVRR, gets the server's).
 function cardsFor(role) {
-  return role === 'workstation' ? {proc: false, vram: true, ai: true, top: true} : {proc: true, vram: false, ai: false, top: false};
+  return role === 'workstation' ? {proc: false, vram: true, ai: true, top: true, game: true} : {proc: true, vram: false, ai: false, top: false, game: false};
 }
 // The Video memory tile (Workstation): dedicated memory in use of the card's total, and the shared memory beside it.
 function vramTile(s) {
@@ -489,6 +489,23 @@ function renderAiCard(el, s) {
   el.hidden = !rows.length;
   el.innerHTML = rows.length ? '<div class="label">AI server</div>' + aiRowsHtml(rows, s.wsl) : '';
 }
+// --- Game card (#140): one row per running game, from the host's /stats `games` (docs/specs/2026-12-15-srrvrr-game-card-design.md).
+function gameArtUrl(base, appId) { return viewUrl(base, '/game-art?app=' + appId); }
+function gamePlayingText(startedTs, nowMs) { return ''; }
+function gameUseText(g) { return ''; }
+function gameRowHtml(g, base, nowMs) { return ''; }
+// Sets only el.innerHTML and el.hidden, from the reading passed in. Hidden when no game runs.
+function renderGameCard(el, s, base) { if (el) { el.innerHTML = ''; el.hidden = true; } }
+
+// --- FPS (#141): the FPS line of a game's row.
+function gameFpsText(g) { return {text: '', dim: false}; }
+
+// --- Held back (#142): the badge on a game's row.
+function heldBackText(g) { return ''; }
+
+// --- AI on demand (#143): whether the AI server card shows (today's rule until the story changes it).
+function aiCardShown(ai) { return !!(ai && ai.length); }
+
 // One /stats reading drawn into one view: v.q finds an element in the view's tiles, v.h one in its header.
 function renderStats(v, s) {
   const $ = v.q, H = v.h, vs = v.state;
@@ -549,6 +566,8 @@ function renderStats(v, s) {
   renderTopCard($('topCard'), s);
   renderProcs(s, $);
   renderAiCard($('aiCard'), s);
+  const gameEl = $('gameCard');   // the Game card (#140): Workstation only, hidden on a Server and when no game runs
+  if (cardsFor(s.role).game) renderGameCard(gameEl, s, v.base); else if (gameEl) gameEl.hidden = true;
   v.renderDrives(s);
 }
 function size(b) {                  // bytes -> "931 GB" / "7.3 TB", counted in 1024s like Windows does
@@ -781,6 +800,10 @@ function eventBanner(e) {
     case 'history-save-failed': return b('', 'Could not save the graph history', ['The live graphs still work.', d.error]);
     case 'ai-job-done': return b('', 'AI job finished', [(d.name || 'AI server') + ', took ' + aiMinutes(d.seconds || 0)]);
     case 'ai-stopped-answering': return b('', 'AI server stopped answering during a job', [d.name]);
+    case 'game-start': return b('', 'Game started', []);
+    case 'game-stop': return b('', 'Game ended', ['after ' + d.minutes + ' min']);
+    case 'game-ai-vram': return b('', 'AI server is holding video memory',
+      [(d.entries || []).map(x => x.name + ' ' + Number(x.holdsGb).toFixed(1) + ' GB').join(', ') + ' while a game runs']);
     case 'restart-pending': return b('', 'Windows is waiting to restart', [d.reason]);
     case 'sampler-error': return b('', 'A reading failed', [d.error]);
     case 'worker-stopped': return b('', 'A background task stopped', [d.name, d.error]);
@@ -1286,7 +1309,7 @@ const LAYOUT_KEY = 'srrvrr.layout';
 const LAYOUT_TILES = [
   {id: 'cpu', size: 'half', label: 'CPU'}, {id: 'mem', size: 'half', label: 'Memory'}, {id: 'gpu', size: 'half', label: 'GPU'},
   {id: 'vram', size: 'half', label: 'Video memory'}, {id: 'net', size: 'half', label: 'Network'},
-  {id: 'activity', size: 'wide', label: 'Activity'}, {id: 'ai', size: 'wide', label: 'AI server'}, {id: 'top', size: 'wide', label: 'Top programs'},
+  {id: 'game', size: 'wide', label: 'Game'}, {id: 'activity', size: 'wide', label: 'Activity'}, {id: 'ai', size: 'wide', label: 'AI server'}, {id: 'top', size: 'wide', label: 'Top programs'},
   {id: 'procs', size: 'wide', label: 'Processes'}, {id: 'storage', size: 'wide', label: 'Storage'}, {id: 'flagged', size: 'wide', label: 'Flagged'},
 ];
 const layoutDefault = id => LAYOUT_TILES.find(t => t.id === id);

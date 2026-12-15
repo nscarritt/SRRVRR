@@ -37,16 +37,16 @@ const fakeElement = () => ({ innerHTML: '', hidden: true });
 // An object made inside the sandbox has the sandbox's own Object.prototype, and deepStrictEqual compares
 // prototypes, so a result is copied into a plain object of this realm before it's compared.
 const plain = o => Object.assign({}, o);
-const SERVER_CARDS = { proc: true, vram: false, ai: false, top: false };
+const SERVER_CARDS = { proc: true, vram: false, ai: false, top: false, game: false };
 
 test('T90-11 cardsFor(\'server\'): the Processes card and none of the Workstation cards', () => {
   assert.strictEqual(typeof page.cardsFor, 'function', 'cardsFor is a top-level function in app.js');
   assert.deepStrictEqual(plain(page.cardsFor('server')), SERVER_CARDS);
 });
 
-test('T90-11 cardsFor(\'workstation\'): Video memory, AI server and Top programs, and no Processes card', () => {
+test('T90-11 cardsFor(\'workstation\'): Video memory, AI server, Top programs and the Game card, and no Processes card', () => {
   assert.strictEqual(typeof page.cardsFor, 'function', 'cardsFor is a top-level function in app.js');
-  assert.deepStrictEqual(plain(page.cardsFor('workstation')), { proc: false, vram: true, ai: true, top: true });
+  assert.deepStrictEqual(plain(page.cardsFor('workstation')), { proc: false, vram: true, ai: true, top: true, game: true });
 });
 
 test('T90-11 cardsFor with no role (an older SRRVRR\'s /stats) or any other role gives the server\'s cards', () => {

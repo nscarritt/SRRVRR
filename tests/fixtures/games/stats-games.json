@@ -1,0 +1,34 @@
+{
+  "notes": [
+    "Hand-made: a Workstation /stats with one running game, as in the game card design (docs/specs/2026-12-15-srrvrr-game-card-design.md, section 12).",
+    "Only the keys the Game card reads are here. Values are examples: Valheim (Steam app 892970) running 72 minutes after startedTs,",
+    "CPU 4.0% of the machine (0.9 cores), 11.0 GB of RAM, GPU 34.0%, 20.4 GB of video memory, 82.0 FPS with a 1% low of 68.0.",
+    "cpu, cores, gpu, fps and low1 have one decimal; frameMs two; mem and vram are bytes."
+  ],
+  "role": "workstation",
+  "hostName": "SRRVRR",
+  "ts": 1765800000000,
+  "games": [
+    {
+      "appId": 892970,
+      "name": "Valheim",
+      "startedTs": 1765795680000,
+      "cpu": 4.0,
+      "cores": 0.9,
+      "mem": 11811160064,
+      "gpu": 34.0,
+      "vram": 21904333210,
+      "fpsState": "ok",
+      "fps": 82.0,
+      "frameMs": 12.07,
+      "low1": 68.0,
+      "resX": 3440,
+      "resY": 1440,
+      "api": "D3D11",
+      "heldBack": "cpu",
+      "procs": [
+        { "name": "valheim", "count": 1 }
+      ]
+    }
+  ]
+}

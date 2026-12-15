@@ -47,6 +47,8 @@ th:first-child,td:first-child{text-align:left;padding-left:0;font-weight:600}
 td.offline{text-align:left;color:var(--muted)}
 .plogo{display:inline-block;width:1.15em;height:1.15em;vertical-align:-.2em;margin-right:7px;border-radius:4px;background:center/contain no-repeat}
 /* Logos: Valheim emblem (valheimgame.com), Plex chevron (Plex Media Server web app) */
+.gamerow{display:grid;grid-template-columns:32px 1fr;gap:12px;align-items:start;padding:6px 0}
+.gicon{width:32px;height:32px;border-radius:4px;display:block;background:center/contain no-repeat}
 .plogo-valheim{background-image:url(/img/valheim.png)}
 .plogo-plex{background-image:url(/img/plex.svg)}
 /* Memory makers' logos (see the README for sources), drawn in the text color through a mask so they match the theme */

@@ -627,6 +627,19 @@ if ($rolePlan.Workstation) {
         Write-Status $msg
     }
 }
+# The Game card (v1.4.0, Workstation only): the two samplers share this one table, so nothing internal reaches /stats (which
+# copies every state key). The slow sampler writes Games (rows without their GPU % and FPS) and adds each running app to Seen;
+# the fast sampler adds to Gpu5, reads Games and publishes $state.games. Null on a Server.
+$gameLink = $null
+if ($rolePlan.Workstation) {
+    $gameLink = [hashtable]::Synchronized(@{ Games = @(); Gpu5 = @{ Sum = 0.0; N = 0 }; Seen = [hashtable]::Synchronized(@{}) })
+    $steamPath = $null
+    try { $steamPath = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath } catch { $steamPath = $null }
+    $line = Get-SteamStartupLine -SteamPath ([string]$steamPath)
+    if ($line) { Write-Status $line }
+    $line = Get-RtssStartupLine -Reader (New-RtssReader)
+    if ($line) { Write-Status $line }
+}
 
 # --- Per-process network ------------------------------------------------------
 Set-Step 'Preparing per-program network tracking (Windows network events)'
@@ -795,7 +808,7 @@ Write-Status $(if ($netPerProcess) { 'Per-program network tracking is on.' } els
 # are hundreds of GPU engine instances) and works out each value from the change
 # since the previous read. The math is in modules\Counters.psm1.
 $sampler = {
-    param($state, $categories, $cpuCounter, $totalRam, $services, $netPerProcess, $gpuLuid, $modulePath, $history, $readProcesses, $workstation, $gpuTotal, $dayStore, $historyLines)
+    param($state, $categories, $cpuCounter, $totalRam, $services, $netPerProcess, $gpuLuid, $modulePath, $history, $readProcesses, $workstation, $gpuTotal, $dayStore, $historyLines, $workstationModulePath, $gameLink)
     # The module is loaded here, by full path, so a missing or broken file shows on the page instead of leaving
     # it on "Starting..." with no reason.
     try { Import-Module -Name $modulePath -Force -ErrorAction Stop }
@@ -804,10 +817,19 @@ $sampler = {
     foreach ($n in $categories) { $cats[$n] = New-Object System.Diagnostics.PerformanceCounterCategory $n }
     $reader = { $s = @{}; foreach ($n in $cats.Keys) { $s[$n] = $cats[$n].ReadCategory() }; $s }.GetNewClosure()
     $tracer = { if ($netPerProcess) { [ProcessNetTrace]::Drain() } else { $null } }.GetNewClosure()
+    # The Game card (Workstation only): this runspace needs the Workstation module for Invoke-GameFastTick and RivaTuner's
+    # reader. If it can't load, the card is off (the slow sampler reports the same failure).
+    $gameArgs = @{}
+    if ($workstation -and $gameLink) {
+        try {
+            Import-Module -Name $workstationModulePath -Force -ErrorAction Stop
+            $gameArgs = @{ GameLink = $gameLink; FpsReader = (New-RtssReader) }
+        } catch { $gameArgs = @{} }
+    }
     $ctx = New-FastTickContext -Reader $reader -Processes $(if ($readProcesses) { { Get-Process } } else { { @() } }) -Tracer $tracer -Services $services `
         -TotalRam $totalRam -GpuLuid $gpuLuid -Cores ([Environment]::ProcessorCount) -CpuCounter $cpuCounter `
         -TickStopwatch (New-Object System.Diagnostics.Stopwatch) -IntervalStopwatch ([System.Diagnostics.Stopwatch]::StartNew()) -History $history `
-        -Workstation ([bool]$workstation) -GpuTotal ([double]$gpuTotal) -Day $dayStore -Lines ([string[]]@($historyLines))
+        -Workstation ([bool]$workstation) -GpuTotal ([double]$gpuTotal) -Day $dayStore -Lines ([string[]]@($historyLines)) @gameArgs
     $prev = $null
     while ($true) {
         $prev = Invoke-FastTick -State $state -Context $ctx -Previous $prev -Now ([DateTimeOffset]::Now)
@@ -823,7 +845,7 @@ $runspace = [runspacefactory]::CreateRunspace($samplerSession)
 $runspace.Open()
 $worker = [powershell]::Create()
 $worker.Runspace = $runspace
-[void]$worker.AddScript($sampler).AddArgument($state).AddArgument($categories).AddArgument($cpuCounter).AddArgument($totalRam).AddArgument($services).AddArgument($netPerProcess).AddArgument($gpuLuid).AddArgument((Join-Path $PSScriptRoot 'modules\Counters.psm1')).AddArgument($history).AddArgument($rolePlan.Processes).AddArgument($rolePlan.Workstation).AddArgument($gpuMemTotal).AddArgument($dayStore).AddArgument($historyLines)
+[void]$worker.AddScript($sampler).AddArgument($state).AddArgument($categories).AddArgument($cpuCounter).AddArgument($totalRam).AddArgument($services).AddArgument($netPerProcess).AddArgument($gpuLuid).AddArgument((Join-Path $PSScriptRoot 'modules\Counters.psm1')).AddArgument($history).AddArgument($rolePlan.Processes).AddArgument($rolePlan.Workstation).AddArgument($gpuMemTotal).AddArgument($dayStore).AddArgument($historyLines).AddArgument((Join-Path $PSScriptRoot 'modules\Workstation.psm1')).AddArgument($gameLink)
 [void]$worker.BeginInvoke()
 Write-Status $(if ($rolePlan.Processes) { 'Every second: CPU, memory, GPU, network and the Processes table' } else { 'Every second: CPU, memory, GPU and network' })
 Write-Status 'Graph history: 15 minutes at 1 s, 24 hours at 10 s'
@@ -970,9 +992,41 @@ public static class SrrvrrSensorLoader {
                 # Which ports something listens on, once a pass: an entry with no listener costs no connect.
                 Listeners  = { Get-LocalListenPorts }
                 PortOpen   = { param($Port) Test-LocalPort -Port $Port }
+                # The Game card (v1.4.0): Steam's registry mark and files, the processes and their threads. Read only while an app is marked running.
+                SteamPath  = { (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath }
+                SteamApps  = {
+                    foreach ($k in @(Get-ChildItem 'HKCU:\Software\Valve\Steam\Apps' -ErrorAction SilentlyContinue)) {
+                        $id = 0
+                        if (-not [int]::TryParse($k.PSChildName, [ref]$id)) { continue }
+                        $v = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+                        $name = $null; $running = 0
+                        if ($v) { $name = $v.Name; if ($null -ne $v.Running) { $running = $v.Running } }
+                        @{ AppId = $id; Name = [string]$name; Running = $running }
+                    }
+                }
+                ReadText   = { param($Path) if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { $null } }
+                GameProcesses = {
+                    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+                        $path = $null; $startMs = $null
+                        try { $path = $p.Path } catch { $path = $null }
+                        try { $startMs = [DateTimeOffset]::new($p.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() } catch { $startMs = $null }
+                        @{ Id = $p.Id; Name = $p.ProcessName; Path = $path; StartMs = $startMs }
+                    }
+                }
+                # Each thread's CPU time in ms (thread id -> TotalProcessorTime), for the game's processes.
+                GameThreads = {
+                    param([int[]]$Pids)
+                    $t = @{}
+                    if (@($Pids).Count) {
+                        foreach ($p in @(Get-Process -Id $Pids -ErrorAction SilentlyContinue)) {
+                            try { foreach ($th in $p.Threads) { $t[[int]$th.Id] = [double]$th.TotalProcessorTime.TotalMilliseconds } } catch { $null = $_ }
+                        }
+                    }
+                    $t
+                }
             }
             $wsCtx = New-WorkstationContext -ComfyEntries @($workstation.ComfyEntries) -GpuLuid $workstation.GpuLuid -Cores $workstation.Cores `
-                -TotalRam ([double]$workstation.TotalRam) -Readers $wsReaders -ErrorLog $workstation.ErrorLog
+                -TotalRam ([double]$workstation.TotalRam) -Readers $wsReaders -ErrorLog $workstation.ErrorLog -GameLink $workstation.GameLink
         } catch {
             $state.workstationError = 'workstation readings unavailable'
             if ($workstation.ErrorLog) { $workstation.ErrorLog.Enqueue("Couldn't set up the workstation readings: $($_.Exception.Message)") }
@@ -1186,6 +1240,7 @@ $valheimQueryPort = if ($services | Where-Object { $_.name -eq 'Valheim' }) { $s
 $workstation = if ($rolePlan.Workstation) {
     @{ ModulePath = (Join-Path $PSScriptRoot 'modules\Workstation.psm1'); GpuLuid = $gpuLuid; Cores = [int]$env:NUMBER_OF_PROCESSORS
        TotalRam = [double]$totalRam; ComfyEntries = @($settings.ComfyUi)
+       GameLink = $gameLink
        ErrorLog = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]' }   # full error text for the log; /stats gets short labels
 } else { $null }
 $slowRunspace = [runspacefactory]::CreateRunspace()
@@ -1387,6 +1442,7 @@ $tracerLogged = @{ ErrorText = ''; ErrorType = ''; ErrorCount = 0; Alive = $netP
 $watched = [DateTime]::UtcNow
 $shareCheckedAt = [DateTime]::UtcNow; $shareFlagged = $false; $lastStateErrors = @{}
 $lastReading = $null; $refusalsLoggedAt = [DateTime]::UtcNow
+$script:gameAiWatch = New-GameAiWatch   # the AI server holding video memory during a game (v1.4.0, modules\Workstation.psm1 region 143)
 # What event detection compares from one second to the next. The slow sampler changes its activity table in place,
 # so the Valheim and Plex entries (replaced whole on each reading) are copied out of it.
 function Get-DetectionReading {
@@ -1407,6 +1463,8 @@ function Get-DetectionReading {
         $wslNow = $state['wsl']
         $reading.aiVm = $(if ($wslNow -is [System.Collections.IDictionary] -and $null -ne $wslNow['running']) { [bool]$wslNow['running'] } else { $null })
     }
+    # The running games (the fast sampler publishes a new array each second; Get-GameEvents and Get-GameAiEvents compare them).
+    if ($rolePlan.Workstation) { $reading.games = @($state['games'] | Where-Object { $_ }) }
     $reading
 }
 # Closes the loader runspace, each part on its own so one failure leaves the other done.
@@ -1459,6 +1517,8 @@ function Invoke-Watch {
     if ($rolePlan.Workstation) {
         try { foreach ($r in @(Get-WorkstationEvents -Old $script:lastReading -New $reading)) { Add-SrrEvent $r.Type $r.Data $r.Key } }
         catch { Write-SrrError 'events' "couldn't compare the Workstation readings: $($_.Exception.Message)" }
+        try { foreach ($r in @(Get-GameAiEvents -Watch $script:gameAiWatch -Reading $reading -NowMs ([DateTimeOffset]::Now.ToUnixTimeMilliseconds()))) { Add-SrrEvent $r.Type $r.Data $r.Key } }
+        catch { Write-SrrError 'events' "couldn't check the AI server during a game: $($_.Exception.Message)" }
         # Spec section 6: "Unknown reply" is logged once, when an entry enters it (its name only, never the reply).
         try { foreach ($n in @(Get-AiUnknownEntered -Old $script:lastReading -New $reading)) { Write-SrrLog 'INFO' 'ai-server' "AI server '$n' answers, but not with what SRRVRR expects (Unknown reply)" } }
         catch { Write-SrrError 'events' "couldn't check the AI server replies: $($_.Exception.Message)" }

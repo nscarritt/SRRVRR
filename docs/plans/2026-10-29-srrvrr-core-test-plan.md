@@ -5,7 +5,8 @@ Status: draft for the owner's review. Covers stories #47 to #51 (milestone v0.7.
 and their rows in section 7, against `docs/specs/2026-11-06-srrvrr-v0.8.0-design.md`; and for v0.10.0 (#90 to
 #93): sections 6.10 to 6.13 and their rows in section 7, against `docs/specs/2026-11-26-srrvrr-workstation-design.md`;
 and for v0.11.0 (#100 to #103): sections 6.14 to 6.17 and their rows in section 7, against
-`docs/specs/2026-11-29-srrvrr-v0.11.0-history-design.md`.
+`docs/specs/2026-11-29-srrvrr-v0.11.0-history-design.md`; and for v1.4.0 (#140 to #143): sections 6.28 to 6.31 and
+their rows in section 7, against `docs/specs/2026-12-15-srrvrr-game-card-design.md`.
 
 ## Contents
 - [1. Scope and coverage goals](#1-scope-and-coverage-goals)
@@ -1095,6 +1096,85 @@ Design: `docs\specs\2026-12-13-srrvrr-side-by-side-design.md`. T128-01 to T128-0
 | T133-13 | AL4 | U | `bannerFor` for the three new types | Titles that say what happened, with the reason and exit code | - |
 | T133-14 | AL4 | M | Stop SRRVRR with its Stop shortcut; then end its process from Task Manager and start it again; then stop Valheim with the page's button and again from the game's console | The shortcut: a warning. The killed process: an Error on the next start, naming it. The button: a warning. The console: an Error, in the Valheim channel | - |
 
+### 6.28 #140 The Game card (v1.4.0)
+
+Files: `tests\GameCard.Tests.ps1`, `tests\GameArt.Tests.ps1`, `tests\js\game.test.js`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T140-01 | GC6, AO2 | U | `Get-EventTypes` | The three rows exactly as in the plan's Event types table | - |
+| T140-02 | GC1 | S | `modules\Workstation.psm1` | Regions 140 to 143 exist and export every function the plan names | - |
+| T140-03 | GC1 | U | `ConvertFrom-SteamLibraryFolders` on the fixture; on `''`; on junk | `C:\Program Files (x86)\Steam` and `D:\Steam Library`; empty; empty | FX |
+| T140-04 | GC1 | U | `ConvertFrom-SteamAppManifest` on the three manifests; on junk | AppId, Name, InstallDir of each; `$null` | FX |
+| T140-05 | GC1 | U | `Resolve-SteamGameFolder` for 892970 with the manifest only in the second library; for an app with no manifest | `D:\Steam Library\steamapps\common\Valheim\`; `$null` | FX |
+| T140-06 | GC1 | U | `Select-GameProcesses` with Valheim's folder and processes in `...\Valheim\`, `...\VALHEIM\`, `...\Valheim dedicated server\`, a `$null` path | The first two only | - |
+| T140-07 | GC2 | U | `Update-GameSessions` over passes: launcher and game start, launcher exits, game exits | One session from the launcher's start; same `StartedTs` after the launcher exits; gone when the game exits | - |
+| T140-08 | GC1, GC2 | U | Marked running with no process; Wallpaper Engine's process running but not marked; two apps marked and running | No session; no session; two sessions | - |
+| T140-09 | GC3 | U | `Get-GameSlowNumbers` on two recorded snapshots (made-up pids) | cpu, cores, mem, vram summed over the game's pids only, cpu to one decimal | FX |
+| T140-10 | GC3 | U | `Get-GameGpuPercent` with two pids on two engines | Per engine summed over the pids, then the busiest | - |
+| T140-11 | GC3 | U | `Invoke-GameFastTick` with one `Link.Games` row and the FPS stub | `$State.games` has the row's fields plus `gpu` and the stub's FPS fields, no `pids`; `Link.Gpu5` grew by one | - |
+| T140-12 | GC6 | U | `Get-GameEvents` for start, no change, stop after 72 min | `game-start` keyed by `startedTs`; nothing; `game-stop` with `minutes = 72`; no `name` or `appId` in any Data | - |
+| T140-13 | GC1 | U | `Get-SteamStartupLine` with a path and with `$null` | The two lines exactly | - |
+| T140-14 | GC4 | U | `renderGameCard` with `stats-games.json` | One row: icon URL `/game-art?app=892970`, the name, "playing ...", the use line | FX |
+| T140-15 | GC4 | U | `gamePlayingText` at 30 s, 59 min, 72 min, 25 h | `under 1 min`, `59 min`, `1 h 12 min`, `25 h 0 min` | - |
+| T140-16 | GC4 | U | A name holding `<b>` | Escaped | - |
+| T140-17 | GC4, SB1 | U | `/stats` with no `games`; with `games: []` | Card hidden, no throw | - |
+| T140-18 | GC4, SB1 | U | `gameArtUrl('http://peer:8099/', 892970)`; an `img` `error` | `http://peer:8099/game-art?app=892970`; the gamepad SVG replaces it | - |
+| T140-19 | GC5 | U | `Find-SteamIcon` with the newer layout (hashed folders and a 40-hex `.jpg`) and the older flat one; no match | That file's path each time; `$null` | - |
+| T140-20 | GC5 | U | `Get-GameArtResult` with `app` = `892970` (seen), `abc`, `12345678901`, `..\x`, a number not seen, a seen app with a 70,000-byte file, a seen app with no icon | 200 `image/jpeg` with `Cache-Control: max-age=86400`; 404 for each of the rest | - |
+| T140-21 | GC5 | S | `modules\Web.psm1` | The route builds its path only from the Steam path, `appcache\librarycache`, the matched digits and the matched file name | - |
+| T140-22 | GC5 | U | `Invoke-SrrRoute` GET `/game-art?app=892970` without `GameArt` in the context (the Server) | 404 | - |
+| T140-23 | GC1 to AO3 | S | The four new Pester files and four JS files | No `-Skip` left on an Appendix A id | - |
+| T140-24 | GW1 | MS | The test build with no game and with Valheim | Within `budgets.workstation.psd1`; the slow sampler's worst pass and CPU with a game in the PR | NTB |
+
+### 6.29 #141 FPS from RivaTuner (v1.4.0)
+
+Files: `tests\GameFps.Tests.ps1`, `tests\js\gamefps.test.js`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T141-01 | GF1 | U | `Read-RtssHeader` on `New-RtssBytes` v2.21 | Version `0x00020015`, entry size 12416, array offset 2396256, size 256 | - |
+| T141-02 | GF1 | U | Signature `0xDEAD`; signature 0; version `0x00020004`; per-process offset 9336 | `$null` each | - |
+| T141-03 | GF1 | U | `Read-RtssSlot` with three slots (two pids with no frames, the game with frames) | The game's slot, its API `D3D11` | - |
+| T141-04 | GF2 | U | `Update-GameFps` on a slot with 82 frames over 1,000 ms, frame time 12,070 us, 3440 x 1440 | `ok`, fps 82.0, frameMs 12.07, resX 3440, resY 1440 | - |
+| T141-05 | GF2 | U | `Update-FpsWindow` fed 1,000 frames, 980 at 12 ms and 20 at 50 ms (2%); then 1,000 with only 5 at 50 ms | low1 = 20.0; then 83.3 (the 99th percentile is a 12 ms frame) | - |
+| T141-06 | GF2 | U | Under 10 s of frames; entries older than 60 s | `$null`; the old ones dropped | - |
+| T141-07 | GF2 | U | Ring position wrapping from 1,020 to 4; more than 1,024 new frames; a new pid | The 8 new entries; the whole ring; the window reset | - |
+| T141-08 | GF3 | U | `Update-GameFps` with `Reader` giving `$null`; with no slot for the pids | `off`; `waiting`; every other field `$null` | - |
+| T141-09 | GF1, GF3 | U | A reader whose bytes turn `0xDEAD`, then valid again | `off`, then `ok` again with no restart | - |
+| T141-10 | GF1 | S | `modules\Workstation.psm1` region 141 | `OpenExisting` with `MemoryMappedFileRights]::Read` and a `MemoryMappedFileAccess]::Read` view; no `ReadWrite`, `Write`, `CreateNew`, `CreateOrOpen` or `.Write(` | - |
+| T141-11 | GF2 | U | `gameFpsText` for `ok` with and without `low1` and resolution | The exact texts in Task 7 | - |
+| T141-12 | GF3 | U | `gameFpsText` for `off` and `waiting` | The two texts, `dim` true | - |
+
+### 6.30 #142 What's holding the game back (v1.4.0)
+
+Files: `tests\GameHeldBack.Tests.ps1`, `tests\js\heldback.test.js`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T142-01 | HB1 | U | `Get-BusiestThreadPercent`: three threads gaining 4,600, 1,000 and 50 ms over 5,000 ms; a thread only in Current | 92.0; the new thread counted from 0 | - |
+| T142-02 | HB1 | U | `Select-HeldBack` for: spill; limits `thermal`; limits `slowed`; limits `power` at GPU 60; GPU 96; thread 92 and GPU 85; thread 92 and GPU 91; nothing | `vram`, `throttled`, `throttled`, `gpu`, `gpu`, `cpu`, `''`, `''` | - |
+| T142-03 | HB1 | U | Spill and GPU 99 and thread 95 together | `vram` (the order) | - |
+| T142-04 | HB2 | U | `Update-HeldBack` with `cpu, cpu` | `''` then `cpu` | - |
+| T142-05 | HB2 | U | Shown `cpu`, then `'', cpu, '', ''`; shown `cpu`, then `gpu, gpu` | `cpu, cpu, cpu, ''`; `cpu, gpu` | - |
+| T142-06 | HB1 | U | `Get-GameHeldBack` with a `ThreadReader` stub over two passes | First pass busiest 0, second the computed figure | - |
+| T142-07 | HB1 | U | `heldBackText` for the five values | The exact texts in Task 9 | - |
+
+### 6.31 #143 The AI card on demand (v1.4.0)
+
+Files: `tests\GameAi.Tests.ps1`, `tests\js\aiondemand.test.js`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T143-01 | AO2 | U | A game and `Main` holding 15.2 GB for 0, 9,999, 10,000 ms | Nothing, nothing, one `game-ai-vram` with `entries = @(@{ name = 'Main'; holdsGb = 15.2 })` | - |
+| T143-02 | AO2 | U | Then 60 s more of the same; the game ends and a new one starts with the same holds | Nothing more; one more for the new session | - |
+| T143-03 | AO2 | U | The game first, the AI server answering 30 s later | One event 10 s after the holds pass 1 GiB | - |
+| T143-04 | AO2 | U | Holds 0.9 GiB; no game; `NowMs` going back | Nothing; nothing; the hold restarts | - |
+| T143-05 | AO3 | U | `Get-NoticeRoute` for `game-start`, `game-stop`, `game-ai-vram` (warn) and `vram-spill` | `$null`, `$null`, `$null`, `general` | - |
+| T143-06 | AO1 | U | `aiCardShown` with all `off`; one `starting`; one `not-answering`; `[]`; missing | false, true, true, false, false | - |
+| T143-07 | AO1 | U | `renderAiCard` with all `off` | Hidden | - |
+| T143-08 | AO1 | U | `memLine` with all `off` and the WSL VM amber | The WSL text on the Memory line, as with no AI server | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1343,8 +1423,23 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | AL2 | Alerting (#133) | Discord notices carry the logo and name the cause of a failed reading | T133-03, T133-04, T133-08 |
 | AL4 | Alerting (#133) | SRRVRR or Valheim ending without anyone asking is an Error; asked for, a warning | T133-09 to T133-14 |
 | AL3 | Alerting (#133) | A banner on the page closes after 15 minutes | T133-05, T133-07 |
+| GC1 | Game card (v1.4.0), 2 | A game is spotted by Steam's own running mark, and its folder and processes are found from Steam's library files | T140-02 to T140-06, T140-08, T140-13, T140-23 |
+| GC2 | Game card (v1.4.0), 2 | A session runs from the game's earliest process start until Steam's mark clears or no process is left; a launcher exiting does not end it | T140-07, T140-08 |
+| GC3 | Game card (v1.4.0), 3 | The game's CPU, cores, RAM, GPU and video memory are summed over its own processes by process id | T140-09 to T140-11 |
+| GC4 | Game card (v1.4.0), 1, 9 | The Game card shows one row per running game, escapes the name, and is hidden without games (also from an older peer) | T140-14 to T140-18 |
+| GC5 | Game card (v1.4.0), 8 | `/game-art` serves only a validated app's own icon (40-hex .jpg, at most 64 KB) from Steam's picture cache, and nothing else | T140-19 to T140-22 |
+| GC6 | Game card (v1.4.0), 7 | `game-start` and `game-stop` are logged info events with no game name or Steam app number | T140-01, T140-12 |
+| GF1 | FPS (v1.4.0), 4 | RivaTuner's shared memory is opened read-only and trusted only when its header adds up | T141-01 to T141-03, T141-09, T141-10 |
+| GF2 | FPS (v1.4.0), 4 | FPS, frame time, resolution and the 60-second 1% low are worked out from the slot and its frame-time ring | T141-04 to T141-07, T141-11 |
+| GF3 | FPS (v1.4.0), 4 | The FPS state is `ok`, `off` (RivaTuner not running, and it recovers without a restart) or `waiting` | T141-08, T141-09, T141-12 |
+| HB1 | Held back (v1.4.0), 5 | One badge: video memory, then throttled, GPU, CPU, from the game's busiest thread and the GPU readings | T142-01 to T142-03, T142-06, T142-07 |
+| HB2 | Held back (v1.4.0), 5 | A badge shows after two passes in a row and clears after two passes without it | T142-04, T142-05 |
+| AO1 | AI card on demand (v1.4.0), 6 | The AI card shows only while an entry is not Off, and the WSL VM line moves to the Memory hover when it is hidden | T143-06 to T143-08 |
+| AO2 | AI card on demand (v1.4.0), 7 | `game-ai-vram` fires once per game session when the AI server holds 1 GiB for 10 s while a game runs | T140-01, T143-01 to T143-04 |
+| AO3 | AI card on demand (v1.4.0), 7 | `game-start`, `game-stop` and `game-ai-vram` never go to Discord | T143-05 |
+| GW1 | Game card (v1.4.0), 14 | The budgets hold with no game and with a game running | T140-24 |
 
-**Coverage of this table:** 219 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 234 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

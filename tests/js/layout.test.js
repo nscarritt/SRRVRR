@@ -30,14 +30,14 @@ const app = sandbox.module.exports;
 const eq = (a, b, m) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)), m);
 
 
-const IDS = ['cpu', 'mem', 'gpu', 'vram', 'net', 'activity', 'ai', 'top', 'procs', 'storage', 'flagged'];
+const IDS = ['cpu', 'mem', 'gpu', 'vram', 'net', 'game', 'activity', 'ai', 'top', 'procs', 'storage', 'flagged'];
 const ids = l => l.tiles.map(t => t.id);
 const base = () => app.normalizeLayout(undefined);
 
-test('T113-01 no saved layout gives the default: 11 tiles in order, default sizes, none hidden', () => {
+test('T113-01 no saved layout gives the default: 12 tiles in order, default sizes, none hidden', () => {
   const l = base();
   eq(ids(l), IDS);
-  eq(l.tiles.map(t => t.size), ['half', 'half', 'half', 'half', 'half', 'wide', 'wide', 'wide', 'wide', 'wide', 'wide']);
+  eq(l.tiles.map(t => t.size), ['half', 'half', 'half', 'half', 'half', 'wide', 'wide', 'wide', 'wide', 'wide', 'wide', 'wide']);
   assert.ok(l.tiles.every(t => t.hidden === false));
   assert.strictEqual(l.v, 1);
 });
@@ -53,7 +53,7 @@ test('T113-03 a layout is repaired: unknown and repeated ids dropped, bad values
     { id: 'procs', size: 'half', hidden: true }, { id: 'zzz', size: 'wide' }, { id: 'cpu', size: 'tall', hidden: 'yes' },
     { id: 'procs', size: 'wide' }, null, 7 ] });
   const l = app.normalizeLayout(raw);
-  eq(ids(l), ['procs', 'cpu', 'mem', 'gpu', 'vram', 'net', 'activity', 'ai', 'top', 'storage', 'flagged']);
+  eq(ids(l), ['procs', 'cpu', 'mem', 'gpu', 'vram', 'net', 'game', 'activity', 'ai', 'top', 'storage', 'flagged']);
   eq(l.tiles[0], { id: 'procs', size: 'half', hidden: true });
   eq(l.tiles[1], { id: 'cpu', size: 'half', hidden: false });
   assert.strictEqual(l.tiles.find(t => t.id === 'storage').size, 'wide');
