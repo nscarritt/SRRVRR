@@ -1274,6 +1274,29 @@ function New-GameAiWatch {
 # The events for one detection reading (it carries games and ai): @{ Type; Data; Key }, unrolled.
 function Get-GameAiEvents {
     param([hashtable]$Watch, [hashtable]$Reading, [long]$NowMs, [int]$HoldMs = 10000, [long]$MinBytes = 1073741824)
-    return
+    $games = @($Reading['games'] | Where-Object { $_ })
+    $rows = @($Reading['ai'] | Where-Object { $_ } | ForEach-Object {
+        $h = if ($_ -is [Collections.IDictionary]) { $_['holds'] } else { $_.holds }
+        $n = if ($_ -is [Collections.IDictionary]) { $_['name'] } else { $_.name }
+        if ($null -ne $h -and [long]$h -gt 0) { @{ name = [string]$n; holds = [long]$h } }
+    })
+    $total = [long]0
+    foreach ($r in $rows) { $total += $r.holds }
+    if ($games.Count -eq 0 -or $total -lt $MinBytes) { $Watch.SinceMs = $null; return }
+    # The clock going back restarts the hold.
+    if ($null -eq $Watch.SinceMs -or $NowMs -lt [long]$Watch.SinceMs) { $Watch.SinceMs = $NowMs }
+    if ($NowMs - [long]$Watch.SinceMs -lt $HoldMs) { return }
+    $first = $null
+    foreach ($g in $games) {
+        $t = [long]$(if ($g -is [Collections.IDictionary]) { $g['startedTs'] } else { $g.startedTs })
+        if ($null -eq $first -or $t -lt $first) { $first = $t }
+    }
+    $key = "game-ai-vram|$first"
+    if ($Watch.Fired.ContainsKey($key)) { return }
+    $Watch.Fired[$key] = $true
+    $entries = @($rows | Where-Object { $_.holds -ge 107374183 } | ForEach-Object {
+        @{ name = $_.name; holdsGb = [math]::Round($_.holds / 1073741824.0, 1) }
+    })
+    @{ Type = 'game-ai-vram'; Data = @{ entries = $entries }; Key = $key }
 }
 #endregion 143

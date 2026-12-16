@@ -141,6 +141,7 @@ function Get-NoticeRoute($Event) {
     $data = $Event.data
     $name = if ($data -is [Collections.IDictionary] -and $data.Contains('name')) { [string]$data['name'] } else { '' }
     if ($Event.type -like 'valheim-*' -or $name -eq 'Valheim') { return 'valheim' }
+    if ($Event.type -like 'game-*') { return $null }   # game notices stay on the page and in the log (spec section 7)
     if ($Event.severity -in 'warn', 'flag', 'ok' -or $Event.type -in 'started', 'stopped') { return 'general' }
     $null
 }
