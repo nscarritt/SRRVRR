@@ -42,7 +42,25 @@ function fakeEl(tag) {
     setAttribute(n, v) { this.attrs[n] = String(v); },
     addEventListener(n, f) { this.listeners[n] = f; },
     get innerHTML() { return this.children.map(c => c.outerHTML).join(''); },
-    set innerHTML(v) { this.children = [{tag: 'raw', outerHTML: String(v), parent: this}]; },
+    // The HTML stays as one raw child; each svg.spark in it also becomes a small element tree (title, path) for querySelectorAll.
+    set innerHTML(v) {
+      const s = String(v);
+      this.children = [{tag: 'raw', outerHTML: s, parent: this}];
+      this._svgs = [];
+      const re = /<svg class="spark ([^"]*)"[^>]*>([\s\S]*?)<\/svg>/g;
+      let m;
+      while ((m = re.exec(s))) {
+        const svg = fakeEl('svg');
+        svg.attrs['class'] = 'spark ' + m[1];
+        const tm = /<title>([\s\S]*?)<\/title>/.exec(m[2]), pm = /<path d="([^"]*)"\/>/.exec(m[2]);
+        if (tm) { const t = fakeEl('title'); t.textContent = tm[1]; svg.appendChild(t); }
+        if (pm) { const p = fakeEl('path'); p.attrs.d = pm[1]; svg.appendChild(p); }
+        this._svgs.push(svg);
+      }
+    },
+    get firstChild() { return this.children[0] || null; },
+    querySelector(sel) { return this.children.find(c => c.tag === sel) || null; },
+    querySelectorAll() { return this._svgs || []; },
     get outerHTML() {
       if (this._outer !== null) return this._outer;
       const at = Object.keys(this.attrs).map(k => ' ' + k + '="' + this.attrs[k] + '"').join('');
@@ -52,7 +70,7 @@ function fakeEl(tag) {
   };
   return el;
 }
-const fakeDoc = { createElement: fakeEl };
+const fakeDoc = { createElement: fakeEl, createElementNS: (ns, tag) => fakeEl(tag) };
 function fakeCard() { const el = fakeEl('div'); el.hidden = true; el.ownerDocument = fakeDoc; return el; }
 
 const dOf = svg => { const m = /<path d="([^"]*)"/.exec(svg); return m ? m[1] : null; };
@@ -102,7 +120,7 @@ test('T150-11 the scales, the flat line and the title text', () => {
 
 test('T150-12 hostile trend data never throws, becomes gaps, keeps the last 60 and puts no markup in the page', () => {
   const many = []; for (let i = 0; i < 500; i++) many.push(i);
-  const cases = ['x', [], {fps: 'abc'}, {fps: [1, '2', null, NaN, Infinity, {}, true]}, many, {cpu: ['<b>']}];
+  const cases = ['x', [], {fps: [-5, -5, -5], mem: [-7, -7], vram: [-1e308, 1e308]}, {fps: 'abc'}, {fps: [1, '2', null, NaN, Infinity, {}, true]}, many, {cpu: ['<b>']}];
   cases.forEach(t => {
     const g = withTrend(t);
     assert.doesNotThrow(() => page.gameTrendOf(g));
@@ -114,7 +132,13 @@ test('T150-12 hostile trend data never throws, becomes gaps, keeps the last 60 a
     const el = fakeCard();
     assert.doesNotThrow(() => page.renderGameCard(el, Object.assign({}, fixture, {games: [g]}), ''));
     assert.ok(!el.innerHTML.includes('<b>'));
+    assert.ok(!el.innerHTML.includes('NaN'));
   });
+  // All-equal negative values are a flat line in the middle, never NaN.
+  const flatNeg = page.gameSpark([-5, -5, -5], 'fps');
+  assert.deepStrictEqual(ys(dOf(flatNeg)), [6, 6, 6]);
+  assert.ok(!flatNeg.includes('NaN'));
+  assert.ok(!page.gameSpark([-1e308, 1e308], 'mem').includes('NaN'));
   assert.deepStrictEqual(page.gameTrendOf(withTrend({fps: [1, '2', null, NaN, Infinity, {}, true]})).fps, [1, null, null, null, null, null, null]);
   assert.deepStrictEqual(page.gameTrendOf(withTrend({fps: many})).fps, many.slice(-60));
   assert.deepStrictEqual(page.gameTrendOf(withTrend('x')).cpu, []);
@@ -140,16 +164,53 @@ test('T150-13 without trend the body has no svg; with trend its text equals game
   assert.ok(/^82 FPS<svg class="spark spark-fps"[\s\S]*?<\/svg><\/span>/.test(fpsLine));
   const fpsText = fpsLine.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]*>/g, '');
   assert.ok(fpsText.startsWith('82 FPS'));
+  // RivaTuner off or waiting: the text stays as before and the sparkline follows it, while fps has 2 or more readings.
+  const fpsOf = (state, fps) => {
+    const h = page.gameBodyHtml(Object.assign({}, withTrend(Object.assign(trendOf(5), {fps})), {fpsState: state}), fixture.ts);
+    return h.slice(h.indexOf('FPS: '), h.indexOf('</div>', h.indexOf('FPS: ')));
+  };
+  const offLine = fpsOf('off', [80, null, 90, 70]);
+  assert.ok(/^FPS: RivaTuner isn't running<svg class="spark spark-fps"[\s\S]*?<\/svg><\/span>$/.test(offLine));
+  assert.strictEqual(dOf(offLine).split('M').length - 1, 2);
+  assert.ok(/^FPS: waiting for RivaTuner<svg class="spark spark-fps"/.test(fpsOf('waiting', [60, 70])));
+  assert.ok(!fpsOf('off', [null, 80, null]).includes('<svg'));
+  assert.ok(!fpsOf('off', []).includes('<svg'));
 });
 
 test('T150-14 a reused row keeps its img element; the use line holds 4 svgs', () => {
   const el = fakeCard();
-  page.renderGameCard(el, Object.assign({}, fixture, {games: [withTrend(trendOf(1))]}), 'http://pc:8099');
+  page.renderGameCard(el, Object.assign({}, fixture, {games: [withTrend(trendOf(1))]}), 'http://pc:8091');
   const img = el.children[0].children[0];
-  page.renderGameCard(el, Object.assign({}, fixture, {games: [withTrend(trendOf(2))]}), 'http://pc:8099');
+  page.renderGameCard(el, Object.assign({}, fixture, {games: [withTrend(trendOf(2))]}), 'http://pc:8091');
   assert.strictEqual(el.children.length, 1);
   assert.strictEqual(el.children[0].children[0], img);
   const html = el.innerHTML;
   const use = html.slice(html.lastIndexOf('<div class="sub">'));
   assert.strictEqual(use.split('<svg').length - 1, 4);
+});
+
+test('T150-14 b only the trend moved: the same svg elements stay, with a new path d and title text', () => {
+  const el = fakeCard();
+  const render = tr => page.renderGameCard(el, Object.assign({}, fixture, {games: [withTrend(tr)]}), 'http://pc:8091');
+  render(trendOf(5));
+  const body = el.children[0].children[1];
+  const first = body.querySelectorAll('svg.spark').slice();
+  assert.strictEqual(first.length, 5);
+  const cpu = first[1];
+  assert.strictEqual(cpu.attrs['class'], 'spark spark-cpu');
+  assert.strictEqual(cpu.querySelector('title').textContent, 'Last 60 s: low 4%, high 4%');
+  const d1 = cpu.querySelector('path').attrs.d;
+  render(Object.assign(trendOf(5), {cpu: [1, 2, 3, 4, 5]}));
+  const second = body.querySelectorAll('svg.spark');
+  assert.strictEqual(el.children[0].children[1], body);
+  assert.strictEqual(second.length, 5);
+  second.forEach((s, i) => assert.strictEqual(s, first[i]));
+  assert.strictEqual(cpu.querySelector('title').textContent, 'Last 60 s: low 1%, high 5%');
+  assert.notStrictEqual(cpu.querySelector('path').attrs.d, d1);
+  assert.strictEqual(cpu.querySelector('path').attrs.d, dOf(page.gameSpark([1, 2, 3, 4, 5], 'cpu')));
+  // The line going away (all null) removes its path and title but keeps the element.
+  render(Object.assign(trendOf(5), {cpu: [null, null, null]}));
+  assert.strictEqual(body.querySelectorAll('svg.spark')[1], cpu);
+  assert.strictEqual(cpu.querySelector('path'), null);
+  assert.strictEqual(cpu.querySelector('title'), null);
 });

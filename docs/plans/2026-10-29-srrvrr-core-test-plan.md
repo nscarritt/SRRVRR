@@ -1191,9 +1191,9 @@ Files: `tests\GameGraphs.Tests.ps1`, `tests\js\gamegraphs.test.js`.
 | T150-08 | GS3 | U | `gameSpark` of 60 values on `cpu`; the value 150 | A path from `M0,11` to `48,1` for 0 to 100; 150 drawn as 100 | - |
 | T150-09 | GS3 | U | `gameSpark` of 3 values; of 1 value; of all null | First x is `57*48/59` to one decimal, last x is 48; no `<path>` and still `width="48"` | - |
 | T150-10 | GS3 | U | `gameSpark` of `[5, 6, null, 7, 8]` | Exactly 2 `M` in `d` | - |
-| T150-11 | GS3 | U | The scales: `fps` `[60, 90]`; `vram` `[10e9, 10.1e9]`; all zeros; the titles for `fps` `[68, 91]` and `cpu` `[3.2, 9.4]` | y 11 then 1; both y 6 (span under 2%); y 6; `Last 60 s: low 68, high 91`; `Last 60 s: low 3%, high 9%` | - |
-| T150-12 | GS3 | U | `gameTrendOf` with `'x'`, `[]`, `{fps: 'abc'}`, mixed junk entries, 500 numbers, `{cpu: ['<b>']}` | No throw; odd entries become `null`; the last 60 of the 500; `renderGameCard` never outputs `<b>` | - |
-| T150-13 | GS3 | U | `stats-games.json` with and without `trend`; the use line with each `<svg>` removed | Without `trend`, v1.4.0's body HTML (no `<svg`); with it, the text equals `gameUseText(g)` | FX |
+| T150-11 | GS3 | U | The scales: `fps` `[60, 90]`; `vram` `[10e9, 10.1e9]`; all zeros; the titles for `fps` `[68, 91]` and `cpu` `[3.2, 9.4]` | y 11 then 1; both y 6 (span at most 2% of the highest value); y 6; `Last 60 s: low 68, high 91`; `Last 60 s: low 3%, high 9%` | - |
+| T150-12 | GS3 | U | `gameTrendOf` with `'x'`, `[]`, `{fps: 'abc'}`, mixed junk entries, 500 numbers, `{cpu: ['<b>']}`, all-equal negatives, a 1e308 range | No throw; odd entries become `null`; the last 60 of the 500; `renderGameCard` never outputs `<b>`; no `NaN` in any path | - |
+| T150-13 | GS3 | U | `stats-games.json` with and without `trend`; the use line with each `<svg>` removed | Without `trend`, v1.4.0's body HTML (no `<svg`); with it, the text equals `gameUseText(g)`; the FPS graph stays while `fpsState` is off or waiting | FX |
 | T150-14 | GS3 | U | Two renders of one row with `trend` lengths 1 then 2, on the DOM double | The same `img` object; 4 `svg`s on the use line | FX |
 | T150-15 | GS4 | MS | The test build with Valheim and RivaTuner | Within `budgets.workstation.psd1`; tick median and /stats p95 in the PR | NTB |
 

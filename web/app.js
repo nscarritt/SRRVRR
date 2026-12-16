@@ -535,13 +535,13 @@ function gameSpark(values, kind) {
   const head = '<svg class="spark spark-' + kind + '" viewBox="0 0 48 12" width="48" height="12" aria-hidden="true">';
   if (nums.length < 2) return head + '</svg>';
   const lo = pct ? 0 : Math.min.apply(null, nums), hi = pct ? 100 : Math.max.apply(null, nums);
-  const flat = !pct && (hi === 0 || hi - lo < 0.02 * hi);
+  const flat = !pct && (hi === lo || !isFinite(hi - lo) || hi - lo <= 0.02 * Math.abs(hi));
   const n = data.length;
   let d = '', pen = false;
   data.forEach((v, i) => {
     if (v === null) { pen = false; return; }
     const x = (60 - n + i) * 48 / 59;
-    const y = flat ? 6 : 11 - 10 * (v - lo) / (hi - lo);
+    const y = flat ? 6 : 11 - 10 * ((v - lo) / (hi - lo));
     d += (pen ? 'L' : 'M') + r1(x) + ',' + r1(y);
     pen = true;
   });
@@ -577,9 +577,13 @@ function gameIconUrl(base, g) { return /^[0-9]{1,10}$/.test(String(g.appId)) ? g
 // The text part of a row (everything but the icon): the name line, the FPS line and the use line.
 // The FPS line as HTML: with a trend, the sparkline goes straight after "N FPS" and the rest of the line follows unchanged.
 function gameFpsHtml(g, fps) {
-  const m = g.fpsState === 'ok' && gameHasTrend(g) ? /^(-?[0-9]+ FPS)(.*)$/.exec(fps.text) : null;
-  if (!m) return esc(fps.text);
-  return '<span class="gpart">' + esc(m[1]) + gameSpark(gameTrendOf(g).fps, 'fps') + '</span>' + esc(m[2]);
+  if (!gameHasTrend(g)) return esc(fps.text);
+  const vals = gameTrendOf(g).fps;
+  const m = g.fpsState === 'ok' ? /^(-?[0-9]+ FPS)(.*)$/.exec(fps.text) : null;
+  if (m) return '<span class="gpart">' + esc(m[1]) + gameSpark(vals, 'fps') + '</span>' + esc(m[2]);
+  // RivaTuner off or waiting: the text stays, and the sparkline of the last 60 s follows it while there are 2 readings to draw.
+  if (fps.text && vals.filter(v => v !== null).length >= 2) return '<span class="gpart">' + esc(fps.text) + gameSpark(vals, 'fps') + '</span>';
+  return esc(fps.text);
 }
 function gameBodyHtml(g, nowMs) {
   const fps = gameFpsText(g) || {text: '', dim: false};
@@ -619,6 +623,33 @@ function gameRowMake(doc, url) {
 // its text parts are updated when they change. Hidden when no game runs (or an older host sends no `games`). The time is the
 // host's own clock (s.ts), so the two machines' clocks never disagree about "playing".
 const gameRowsOf = new WeakMap();
+const GAME_SPARK_RE = /<svg class="spark [^>]*>([\s\S]*?)<\/svg>/g;
+// The body HTML with each sparkline's title and path taken out: equal keys mean only the sparkline data differs.
+function gameShapeKey(html) { return html.replace(/(<svg class="spark [^>]*>)[\s\S]*?<\/svg>/g, '$1</svg>'); }
+// Updates the existing svg.spark elements of `body` to the sparklines in `html` (path d, title text; a path or title is added or
+// removed as needed). Returns false when the elements do not match, so the caller rebuilds the body instead.
+function gameSparksApply(body, html, doc) {
+  const inners = [];
+  html.replace(GAME_SPARK_RE, (all, inner) => { inners.push(inner); return all; });
+  if (!inners.length) return true;
+  if (typeof body.querySelectorAll !== 'function') return false;
+  const svgs = body.querySelectorAll('svg.spark');
+  if (svgs.length !== inners.length) return false;
+  const mk = name => (typeof doc.createElementNS === 'function' ? doc.createElementNS('http://www.w3.org/2000/svg', name) : doc.createElement(name));
+  for (let i = 0; i < svgs.length; i++) {
+    const svg = svgs[i], tm = /<title>([\s\S]*?)<\/title>/.exec(inners[i]), pm = /<path d="([^"]*)"\/>/.exec(inners[i]);
+    let t = svg.querySelector('title'), p = svg.querySelector('path');
+    if (tm) {
+      if (!t) { t = mk('title'); svg.insertBefore(t, svg.firstChild || null); }
+      t.textContent = tm[1];
+    } else if (t) svg.removeChild(t);
+    if (pm) {
+      if (!p) { p = mk('path'); svg.appendChild(p); }
+      p.setAttribute('d', pm[1]);
+    } else if (p) svg.removeChild(p);
+  }
+  return true;
+}
 function renderGameCard(el, s, base) {
   if (!el) return;
   const games = (s && Array.isArray(s.games) ? s.games : []).filter(g => g && typeof g === 'object');
@@ -634,7 +665,10 @@ function renderGameCard(el, s, base) {
     else { rec = gameRowMake(doc, url); rec.appId = String(g.appId); }
     const title = gameTitle(g), bodyHtml = gameBodyHtml(g, nowMs);
     if (rec.title !== title) { rec.row.setAttribute('title', title); rec.title = title; }
-    if (rec.bodyHtml !== bodyHtml) { rec.body.innerHTML = bodyHtml; rec.bodyHtml = bodyHtml; }
+    // The body is rebuilt only when its shape changes (the HTML without the sparkline lines and titles). While only the trend
+    // values move, the svg elements stay, so a hover tooltip (the svg title) is not destroyed under the pointer every second.
+    const shape = gameShapeKey(bodyHtml);
+    if (rec.bodyHtml !== shape || !gameSparksApply(rec.body, bodyHtml, doc)) { rec.body.innerHTML = bodyHtml; rec.bodyHtml = shape; }
     next.push(rec);
   });
   old.forEach(r => el.removeChild(r.row));

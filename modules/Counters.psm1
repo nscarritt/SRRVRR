@@ -216,7 +216,11 @@ function Invoke-FastTick {
                     # The Game card must never cost the rest of the tick (ts, ready, history): a failure here gives no games.
                     # The message is dropped, not kept in State.error: it can hold a game's install folder.
                     try { Invoke-GameFastTick -State $State -Link $Context.GameLink -GpuByProcess $gpu.ByProcess -Fps $Context.Fps -FpsReader $Context.FpsReader -NowMs $Now.ToUnixTimeMilliseconds() -Trend $Context.Trend }
-                    catch { $State.games = @() }
+                    catch {
+                        $State.games = @()
+                        # No rows, so no rings either: a game that comes back must not continue an old line.
+                        try { if ($Context.Trend) { $Context.Trend.Clear() } } catch { $null = $_ }
+                    }
                 }
             }
             $State.diskIO = Get-DiskIO -Reads (Get-CounterDelta $Previous $cur 'LogicalDisk' 'Disk Read Bytes/sec') `

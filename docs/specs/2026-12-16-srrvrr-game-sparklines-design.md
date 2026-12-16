@@ -83,6 +83,9 @@ Each object in `games` gains a `trend` field:
   history fills from the right, so the left side is empty for the first minute.
 - **Gaps:** a null breaks the line. Fewer than two non-null samples draw no line, but the space is kept, so the text
   doesn't jump.
+  - **FPS while RivaTuner is off or waiting** (owner, 2026-12-16): the FPS graph stays visible while the FPS text says
+    RivaTuner isn't running. It shows a gap that grows from the right, where readings are missing, and the line
+    resumes when RivaTuner is back.
 - **Hover:** each sparkline's hover reads "Last 60 s: low 68, high 91", in the number's own unit.
 - **Another machine's `/stats`:** in side by side it may hold anything, so the page guards it.
   - A `trend` that is not an object is ignored.

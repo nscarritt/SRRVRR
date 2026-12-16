@@ -166,4 +166,18 @@ Describe 'T150-07 the plumbing' {
         $m.Success | Should -BeTrue
         $m.Groups[1].Value | Should -Match 'function Update-GameTrend'
     }
+
+    It 'T150-07 the catch around Invoke-GameFastTick empties games and clears the rings, inside its own try' {
+        $cast = [Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-RepoRoot) 'modules\Counters.psm1'), [ref]$null, [ref]$null)
+        $tries = @($cast.FindAll({ param($n)
+            $n -is [Management.Automation.Language.TryStatementAst] -and
+            @($n.Body.FindAll({ param($c) $c -is [Management.Automation.Language.CommandAst] -and $c.GetCommandName() -eq 'Invoke-GameFastTick' }, $true)).Count -gt 0
+        }, $true) | Where-Object { $_.CatchClauses[0].Body.Extent.Text -match '\$State\.games' })
+        $tries.Count | Should -Be 1
+        $catchText = $tries[0].CatchClauses[0].Body.Extent.Text
+        $catchText | Should -Match '\$State\.games\s*=\s*@\(\)'
+        $catchText | Should -Match '\$Context\.Trend\.Clear\(\)'
+        $inner = @($tries[0].CatchClauses[0].Body.FindAll({ param($n) $n -is [Management.Automation.Language.TryStatementAst] }, $true))
+        $inner.Count | Should -BeGreaterThan 0
+    }
 }

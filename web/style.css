@@ -53,7 +53,7 @@ td.offline{text-align:left;color:var(--muted)}
 .gamerow{display:grid;grid-template-columns:32px 1fr;gap:12px;align-items:start;padding:6px 0}
 .gicon{width:32px;height:32px;border-radius:4px;display:block;background:center/contain no-repeat}
 /* Game graphs (#150): a 60-second sparkline after each number */
-.spark{width:48px;height:12px;vertical-align:-1px;margin-left:4px}
+.spark{width:48px;height:12px;vertical-align:-1px;margin-left:4px;overflow:visible}
 .spark path{fill:none;stroke-width:1.25;stroke-linejoin:round;stroke-linecap:round}
 .spark-cpu{stroke:var(--cpu)}.spark-mem{stroke:var(--mem)}.spark-gpu,.spark-vram{stroke:var(--gpu)}.spark-fps{stroke:var(--rx)}
 .gpart{white-space:nowrap}

@@ -674,7 +674,8 @@ showing its last 60 seconds. SRRVRR keeps the readings, so a page refresh keeps 
 every 5 seconds (that is how often they are worked out), while GPU and FPS move every second. A line starts again when the
 game restarts or SRRVRR restarts, and fills from the right while it is new. Hover a graph for its low and high, such as
 "Last 60 s: low 68, high 91". The CPU and GPU graphs run from 0 to 100%; the others from their own lowest to highest value.
-The text of the card is the same as before.
+While RivaTuner is off or waiting, the FPS graph stays and shows a gap where readings were missing; the line resumes
+when RivaTuner is back. The text of the card is the same as before.
 
 **How a game is found.** Every 5 seconds SRRVRR reads Steam's own "running" mark in your Windows registry
 (`HKCU\Software\Valve\Steam`, each app's `Running` value), finds the game's folder from Steam's library files
