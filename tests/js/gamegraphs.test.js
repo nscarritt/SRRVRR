@@ -154,8 +154,9 @@ test('T150-12 hostile trend data never throws, becomes gaps, keeps the last 60 a
   assert.deepStrictEqual(ys(dOf(huge)), [11, 11]);
   assert.deepStrictEqual(page.gameTrendOf(withTrend({fps: [1, '2', null, NaN, Infinity, {}, true]})).fps, [1, null, null, null, null, null, null]);
   assert.deepStrictEqual(page.gameTrendOf(withTrend({fps: many})).fps, many.slice(-60));
-  assert.deepStrictEqual(page.gameTrendOf(withTrend('x')).cpu, []);
-  assert.deepStrictEqual(page.gameTrendOf(withTrend({fps: 'abc'})).fps, []);
+  // Array.from: an array app.js makes itself belongs to the sandbox's realm, which deepStrictEqual tells apart from [].
+  assert.deepStrictEqual(Array.from(page.gameTrendOf(withTrend('x')).cpu), []);
+  assert.deepStrictEqual(Array.from(page.gameTrendOf(withTrend({fps: 'abc'})).fps), []);
   assert.doesNotThrow(() => page.gameTrendOf(null));
   assert.doesNotThrow(() => page.gameSpark('nope', 'cpu'));
 });
