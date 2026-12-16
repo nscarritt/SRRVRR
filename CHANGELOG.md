@@ -9,6 +9,8 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-16
+
 ### Added
 - **60-second graphs on the Game card.** A tile for each of CPU, RAM, GPU and video memory shows its value and a graph of its last 60 seconds, scaled to its own data, with a hover box giving the reading under the pointer and the low and high. The FPS line gains the high and low of the last 60 seconds. SRRVRR keeps the readings, so a page refresh keeps them. `/stats` `games[]` gains `trend`. (#150)
 - **The Game card (Workstation).** While Steam has a game running, a card shows its icon, name, time played and its own CPU, RAM, GPU and video memory. `/stats` gains `games[]` and a new route `/game-art?app=<n>` serves the icon from Steam's picture cache. Game start and end are logged events (`game-start`, `game-stop`) with no game name, and never go to Discord. (#140)
@@ -546,7 +548,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/nscarritt/SRRVRR/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/nscarritt/SRRVRR/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/nscarritt/SRRVRR/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/nscarritt/SRRVRR/compare/v1.1.0...v1.1.1
