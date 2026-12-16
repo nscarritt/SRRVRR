@@ -1,5 +1,5 @@
 # The Game card (#140, test plan 6.28): Steam's libraries, sessions, the game's numbers, events and the module's regions.
-# Tasks 2 and 3 fill in their own placeholders (remove the -Skip on their ids only). Every It starts with its test id.
+# Every It starts with its test id. T140-23 checks that no v1.4.0 placeholder is still skipped.
 BeforeAll {
     Import-Module "$PSScriptRoot\TestHelpers.psm1" -Force
     Import-Module (Join-Path (Get-RepoRoot) 'modules\Events.psm1') -Force
@@ -355,5 +355,15 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
 }
 
 Describe 'T140-23 no placeholder left' {
-    It 'T140-23 the four new Pester files and four JavaScript files have no -Skip left on an Appendix A id' -Skip {}
+    It 'T140-23 the four new Pester files and four JavaScript files have no skipped Appendix A id' {
+        $files = @('GameCard.Tests.ps1', 'GameArt.Tests.ps1', 'GameFps.Tests.ps1', 'GameHeldBack.Tests.ps1', 'GameAi.Tests.ps1',
+            'js\game.test.js', 'js\gamefps.test.js', 'js\heldback.test.js', 'js\aiondemand.test.js')
+        $id = 'T14[0-3]-\d\d'
+        $skipped = foreach ($f in $files) {
+            $path = Join-Path $PSScriptRoot $f
+            Test-Path -LiteralPath $path | Should -BeTrue -Because $f
+            Select-String -LiteralPath $path -Pattern ("It '" + $id + "[^']*'.*-Skip"), ("test\.skip\('" + $id) | ForEach-Object { "${f}:$($_.LineNumber)" }
+        }
+        @($skipped) | Should -BeNullOrEmpty
+    }
 }
