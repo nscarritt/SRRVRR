@@ -1437,6 +1437,16 @@ $webContext = @{
     ValheimControl = [bool]$valheimToken
     HandleValheim = { param($headers, $body, $address) Invoke-ValheimRequest $headers $body $address }
 }
+# The game icon route (v1.4.0, Workstation only; the Server has no GameArt, so /game-art is a 404 there). Seen is the game
+# link's table of app ids seen running; the reader skips a file over 64 KB before reading it.
+if ($rolePlan.Workstation -and $gameLink) {
+    $webContext['GameArt'] = @{
+        SteamPath = { try { [string](Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -ErrorAction Stop).SteamPath } catch { '' } }
+        Seen      = $gameLink.Seen
+        ListDir   = { param($Dir) if ([IO.Directory]::Exists($Dir)) { , @([IO.Directory]::GetFiles($Dir) | ForEach-Object { [IO.Path]::GetFileName($_) }) } }
+        ReadBytes = { param($Path) if ((New-Object IO.FileInfo $Path).Length -le 65536) { , [IO.File]::ReadAllBytes($Path) } }
+    }
+}
 $identityRead = [DateTime]::UtcNow
 
 # Once a second, between requests: log sampler errors (throttled), the network tracer's errors, and stop with a
