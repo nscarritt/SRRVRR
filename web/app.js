@@ -491,11 +491,61 @@ function renderAiCard(el, s) {
 }
 // --- Game card (#140): one row per running game, from the host's /stats `games` (docs/specs/2026-12-15-srrvrr-game-card-design.md).
 function gameArtUrl(base, appId) { return viewUrl(base, '/game-art?app=' + appId); }
-function gamePlayingText(startedTs, nowMs) { return ''; }
-function gameUseText(g) { return ''; }
-function gameRowHtml(g, base, nowMs) { return ''; }
-// Sets only el.innerHTML and el.hidden, from the reading passed in. Hidden when no game runs.
-function renderGameCard(el, s, base) { if (el) { el.innerHTML = ''; el.hidden = true; } }
+// "playing 1 h 12 min", "playing 59 min", "playing under 1 min".
+function gamePlayingText(startedTs, nowMs) {
+  const m = Math.max(0, Math.floor((nowMs - startedTs) / 60000));
+  if (!(m >= 1)) return 'playing under 1 min';
+  return 'playing ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min');
+}
+// "CPU 4% (0.9 cores) <dot> RAM 11.0 GB <dot> GPU 34% <dot> Video memory 20.4 GB"; a number the row lacks is left out.
+function gameUseText(g) {
+  const parts = [];
+  if (g.cpu != null) parts.push('CPU ' + Math.round(g.cpu) + '%' + (g.cores != null ? ' (' + Number(g.cores).toFixed(1) + ' cores)' : ''));
+  if (g.mem != null) parts.push('RAM ' + gb(g.mem) + ' GB');
+  if (g.gpu != null) parts.push('GPU ' + Math.round(g.gpu) + '%');
+  if (g.vram != null) parts.push('Video memory ' + gb(g.vram) + ' GB');
+  return parts.join(' ' + String.fromCharCode(183) + ' ');
+}
+// The icon shown when the game has none (Lucide gamepad-2, ISC license; see the README).
+const GAME_PAD_SVG = '<svg class="gicon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+  'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="11" y2="11"/>' +
+  '<line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/>' +
+  '<path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/></svg>';
+function gameIconError(img) { img.outerHTML = GAME_PAD_SVG; }
+// The hover: the game's programs ("valheim", "RDR2 (2)"), the graphics API when RivaTuner gave one, and the Steam app.
+function gameTitle(g) {
+  const procs = (g.procs || []).map(p => p.name + (p.count > 1 ? ' (' + p.count + ')' : ''));
+  const lines = [];
+  if (procs.length) lines.push(procs.join(', '));
+  if (g.api) lines.push(g.api);
+  lines.push('Steam app ' + g.appId);
+  return lines.join('\n');
+}
+function gameRowHtml(g, base, nowMs) {
+  const fps = gameFpsText(g) || {text: '', dim: false};
+  const held = heldBackText(g);
+  const use = gameUseText(g);
+  return '<div class="gamerow" title="' + esc(gameTitle(g)) + '"><img class="gicon" alt="" src="' + esc(gameArtUrl(base, g.appId)) + '">' +
+    '<div><div><strong>' + esc(g.name) + '</strong> <span class="sub">' + esc(gamePlayingText(g.startedTs, nowMs)) + '</span>' +
+    (held ? ' <span class="badge">' + esc(held) + '</span>' : '') + '</div>' +
+    (fps.text ? '<div' + (fps.dim ? ' class="sub"' : '') + '>' + esc(fps.text) + '</div>' : '') +
+    (use ? '<div class="sub">' + esc(use) + '</div>' : '') + '</div></div>';
+}
+// Sets only el.innerHTML and el.hidden, from the reading passed in. Hidden when no game runs (or an older host sends no
+// `games`). The time is the host's own clock (s.ts), so the two machines' clocks never disagree about "playing".
+const gameCardHtml = new WeakMap();
+function renderGameCard(el, s, base) {
+  if (!el) return;
+  const games = s && Array.isArray(s.games) ? s.games : [];
+  const nowMs = s && s.ts != null ? s.ts : Date.now();
+  const html = games.map(g => gameRowHtml(g, base, nowMs)).join('');
+  if (gameCardHtml.get(el) !== html) {
+    el.innerHTML = html; gameCardHtml.set(el, html);
+    // An icon that will not load (no art, an older host) becomes the gamepad; no error is shown.
+    if (el.querySelectorAll) el.querySelectorAll('img.gicon').forEach(img => img.addEventListener('error', () => gameIconError(img)));
+  }
+  el.hidden = !games.length;
+}
 
 // --- FPS (#141): the FPS line of a game's row.
 function gameFpsText(g) { return {text: '', dim: false}; }
