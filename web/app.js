@@ -548,7 +548,20 @@ function renderGameCard(el, s, base) {
 }
 
 // --- FPS (#141): the FPS line of a game's row.
-function gameFpsText(g) { return {text: '', dim: false}; }
+function gameFpsText(g) {
+  // The FPS line: '82 FPS', '1% low 68', '12.1 ms a frame', '3440 x 1440', joined by a middle dot. The 1% low and the resolution are left out while null.
+  const dot = ' ' + String.fromCharCode(183) + ' ';
+  if (g.fpsState === 'ok') {
+    const parts = [Math.round(g.fps) + ' FPS'];
+    if (g.low1 != null) parts.push('1% low ' + Math.round(g.low1));
+    if (g.frameMs != null) parts.push(g.frameMs.toFixed(1) + ' ms a frame');
+    if (g.resX != null && g.resY != null) parts.push(g.resX + ' x ' + g.resY);
+    return {text: parts.join(dot), dim: false};
+  }
+  if (g.fpsState === 'off') return {text: "FPS: RivaTuner isn't running", dim: true};
+  if (g.fpsState === 'waiting') return {text: 'FPS: waiting for RivaTuner', dim: true};
+  return {text: '', dim: false};
+}
 
 // --- Held back (#142): the badge on a game's row.
 function heldBackText(g) { return ''; }
