@@ -95,6 +95,7 @@ test('T150-11 the scales, the flat line and the title text', () => {
   assert.ok(page.gameSpark([68, 91], 'fps').includes('<title>Last 60 s: low 68, high 91</title>'));
   assert.ok(page.gameSpark([3.2, 9.4], 'cpu').includes('<title>Last 60 s: low 3%, high 9%</title>'));
   assert.ok(page.gameSpark([1073741824, 2147483648], 'mem').includes('<title>Last 60 s: low 1.0 GB, high 2.0 GB</title>'));
+  assert.ok(page.gameSpark([20, 150], 'gpu').includes('<title>Last 60 s: low 20%, high 100%</title>'));
   const svg = page.gameSpark([1, 2], 'gpu');
   assert.ok(svg.startsWith('<svg class="spark spark-gpu" viewBox="0 0 48 12" width="48" height="12" aria-hidden="true">'));
 });

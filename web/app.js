@@ -546,7 +546,8 @@ function gameSpark(values, kind) {
     pen = true;
   });
   const fmt = v => (kind === 'fps' ? String(Math.round(v)) : pct ? Math.round(v) + '%' : gb(v) + ' GB');
-  return head + '<title>Last 60 s: low ' + fmt(lo) + ', high ' + fmt(hi) + '</title><path d="' + d + '"/></svg>';
+  const tlo = Math.min.apply(null, nums), thi = Math.max.apply(null, nums);
+  return head + '<title>Last 60 s: low ' + fmt(tlo) + ', high ' + fmt(thi) + '</title><path d="' + d + '"/></svg>';
 }
 // The use line as HTML with trend: each piece is its text (escaped) and its sparkline in a no-wrap span.
 function gameUseHtml(g) {
