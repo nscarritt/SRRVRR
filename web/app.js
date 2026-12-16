@@ -1613,7 +1613,8 @@ const LAYOUT_TILES = [
 const layoutDefault = id => LAYOUT_TILES.find(t => t.id === id);
 const layoutOf = tiles => ({v: 1, tiles: tiles.map(t => ({id: t.id, size: t.size, hidden: !!t.hidden}))});
 // Whatever was saved -> a layout that is always usable: unknown and repeated ids dropped, bad values replaced by the
-// tile's defaults, tiles a later version added appended in their default order. Anything unreadable gives the default.
+// tile's defaults. A tile missing from it (one a later version added) goes straight after the nearest tile before it in
+// the default order, or first when the layout has none of those (#154). Anything unreadable gives the default.
 function normalizeLayout(raw) {
   let doc = raw;
   if (typeof raw === 'string') { try { doc = raw.length > 20000 ? null : JSON.parse(raw); } catch (e) { doc = null; } }
@@ -1626,7 +1627,15 @@ function normalizeLayout(raw) {
       out.push({id: d.id, size: t.size === 'half' || t.size === 'wide' ? t.size : d.size, hidden: t.hidden === true});
     }
   }
-  for (const d of LAYOUT_TILES) if (!seen[d.id]) out.push({id: d.id, size: d.size, hidden: false});
+  LAYOUT_TILES.forEach((d, di) => {
+    if (seen[d.id]) return;
+    let at = 0;
+    for (let i = di - 1; i >= 0; i--) {
+      const k = out.findIndex(t => t.id === LAYOUT_TILES[i].id);
+      if (k >= 0) { at = k + 1; break; }
+    }
+    out.splice(at, 0, {id: d.id, size: d.size, hidden: false});
+  });
   return layoutOf(out);
 }
 function shiftTile(layout, id, delta) {

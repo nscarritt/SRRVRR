@@ -48,15 +48,34 @@ test('T113-02 corrupt, wrong-shaped, too big or newer-version layouts give the d
   }
 });
 
-test('T113-03 a layout is repaired: unknown and repeated ids dropped, bad values defaulted, missing tiles appended', () => {
+test('T113-03 a layout is repaired: unknown and repeated ids dropped, bad values defaulted, missing tiles at their default place', () => {
   const raw = JSON.stringify({ v: 1, tiles: [
     { id: 'procs', size: 'half', hidden: true }, { id: 'zzz', size: 'wide' }, { id: 'cpu', size: 'tall', hidden: 'yes' },
     { id: 'procs', size: 'wide' }, null, 7 ] });
   const l = app.normalizeLayout(raw);
-  eq(ids(l), ['procs', 'cpu', 'mem', 'gpu', 'vram', 'net', 'game', 'activity', 'ai', 'top', 'storage', 'flagged']);
+  // Each missing tile follows the nearest tile before it in the default order: storage and flagged after procs, the rest after cpu.
+  eq(ids(l), ['procs', 'storage', 'flagged', 'cpu', 'mem', 'gpu', 'vram', 'net', 'game', 'activity', 'ai', 'top']);
   eq(l.tiles[0], { id: 'procs', size: 'half', hidden: true });
-  eq(l.tiles[1], { id: 'cpu', size: 'half', hidden: false });
+  eq(l.tiles.find(t => t.id === 'cpu'), { id: 'cpu', size: 'half', hidden: false });
   assert.strictEqual(l.tiles.find(t => t.id === 'storage').size, 'wide');
+});
+
+test('T154-01 a tile a later version adds lands after the tile before it in the default order, not at the end', () => {
+  // A layout saved before v1.4.0 (no Game card), with the owner's own order and choices kept.
+  const before = ['cpu', 'mem', 'gpu', 'vram', 'net', 'activity', 'ai', 'top', 'procs', 'storage', 'flagged'];
+  const saved = { v: 1, tiles: before.map(id => ({ id, size: id === 'top' ? 'half' : app.LAYOUT_TILES.find(t => t.id === id).size, hidden: id === 'procs' })) };
+  const l = app.normalizeLayout(JSON.stringify(saved));
+  eq(ids(l), IDS);
+  eq(l.tiles.find(t => t.id === 'game'), { id: 'game', size: 'wide', hidden: false });
+  eq(l.tiles.find(t => t.id === 'top'), { id: 'top', size: 'half', hidden: false });
+  assert.strictEqual(l.tiles.find(t => t.id === 'procs').hidden, true);
+  // The owner moved Network to the end: the new tile follows it there.
+  const moved = { v: 1, tiles: before.filter(id => id !== 'net').concat('net').map(id => ({ id, size: 'wide', hidden: false })) };
+  eq(ids(app.normalizeLayout(moved)).slice(-2), ['net', 'game']);
+  // No tile before it in the default order is saved: it goes first. Several new tiles keep their default order.
+  eq(ids(app.normalizeLayout({ v: 1, tiles: [{ id: 'flagged', size: 'wide', hidden: false }] })), IDS.filter(id => id !== 'flagged').concat('flagged'));
+  eq(ids(app.normalizeLayout({ v: 1, tiles: [{ id: 'top', size: 'wide', hidden: false }, { id: 'cpu', size: 'half', hidden: false }] })),
+    ['top', 'procs', 'storage', 'flagged', 'cpu', 'mem', 'gpu', 'vram', 'net', 'game', 'activity', 'ai']);
 });
 
 test('T113-04 shiftTile moves by places, stops at the ends, and never changes its input', () => {

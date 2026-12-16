@@ -79,7 +79,7 @@ accessible; but moving a tile five places is tedious and it feels unfinished nex
 | D5 | Dragging uses **Pointer Events** on a handle in each tile's title row (works for mouse, pen and touch), with **Up and Down buttons** beside it for keyboard and for small phones. Dragging never starts from the tile body. | One code path for every device; the handle stops a scroll on a phone from moving a tile. |
 | D6 | The editor is a **header button "Edit layout"**. In edit mode every tile shows its handle, arrows, a size toggle and a Hide button; the header shows Done and Reset. Reset asks to confirm, then removes `srrvrr.layout`. | Discoverable, no hidden gestures, one way out. |
 | D7 | Tiles get stable ids in markup (`data-tile="cpu"`, `mem`, `gpu`, `vram`, `net`, `activity`, `ai`, `top`, `procs`, `storage`, `flagged`). Layouts store these ids, never positions in the DOM. | The first four tiles have no id today, and ids are the contract between a saved layout and a later release. |
-| D8 | A saved layout is **repaired, never trusted**: unknown ids are dropped, tiles missing from it are appended in default order at their default size, bad values fall back to defaults, and anything unreadable becomes the default layout. | A new release adding a tile, or a hand-edited or corrupt value, must never produce a blank or broken page. |
+| D8 | A saved layout is **repaired, never trusted**: unknown ids are dropped, tiles missing from it are added at their default size, bad values fall back to defaults, and anything unreadable becomes the default layout. **Changed in v1.5.1 (owner, 2026-12-16, #154):** a missing tile goes straight after the nearest tile before it in the default order (first, if the layout has none of those), not at the end; after v1.4.0 the Game card landed below Storage and Flagged and looked missing. | A new release adding a tile, or a hand-edited or corrupt value, must never produce a blank or broken page. |
 | D9 | The layout logic is pure functions in `web/app.js` (`normalizeLayout`, `applyLayout`, `moveTile`, `resizeTile`, `hideTile`), tested under Node like the page's other pure functions; the DOM code is thin. | The repo already tests the page this way, and Node runs in CI. |
 | D10 | Graph canvases are redrawn right after any layout change (call the same draw the readings use), rather than waiting for the next reading. | A tile that changes size must not show a stretched graph for up to a second. |
 | D11 | No new network requests, no new server code, no new setting. | The page's budgets and the Host/Origin guards are untouched. |
@@ -113,7 +113,8 @@ Header, normal mode: `[Edit layout]` joins the existing controls. Edit mode:
 ```
 
 - `v` is the format version. A version the page doesn't know is ignored (default layout), not guessed at.
-- Order is the array order. Tiles not listed follow in default order (D8).
+- Order is the array order. A tile not listed goes straight after the nearest tile before it in the default order
+  (D8, as changed in v1.5.1).
 - Blocked or full storage: the editor still works for the session and says "Can't save the layout in this browser".
 
 ## What has to change in the code

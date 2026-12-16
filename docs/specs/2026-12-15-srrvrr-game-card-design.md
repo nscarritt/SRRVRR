@@ -91,7 +91,7 @@ Calls made in this design, G1 to G16, each with what was rejected. The owner's o
 | G11 | **FPS on the history graphs.** | **Not in this release.** History keeps the highest value in each time slot, which hides FPS drops; graphing FPS well needs a lowest-value line (Not in this release). |
 | G12 | **New settings.** | **None.** Steam is found from the registry, RivaTuner by its shared memory; with neither present the card simply never shows. |
 | G13 | **A GPU at its power limit** (builder check). | **Counts as "GPU", not "GPU throttled".** An NVIDIA card at its power cap under full load is the card being the limit, which is normal, not a fault. "GPU throttled" is kept for the thermal and hardware-slowdown reasons. *Rejected:* every `gpuLimits` reason as throttled (a GPU-bound game would usually read as a fault). |
-| G14 | **Where the Game card lands in a saved layout** (builder check). | **At the end, by the v1.0.0 rule, unchanged** (`normalizeLayout` in `web/app.js`, movable tiles decision D8, test T113-03). The owner moves it once with Edit layout; the README says so. In a page with no saved layout it is first among the wide cards. *Rejected:* inserting new tiles after their default neighbour (changes an approved rule and its test for every later tile, for a one-time drag). |
+| G14 | **Where the Game card lands in a saved layout** (builder check). | **At the end, by the v1.0.0 rule, unchanged** (`normalizeLayout` in `web/app.js`, movable tiles decision D8, test T113-03). The owner moves it once with Edit layout; the README says so. In a page with no saved layout it is first among the wide cards. *Rejected:* inserting new tiles after their default neighbour (changes an approved rule and its test for every later tile, for a one-time drag). **Superseded in v1.5.1 (owner, 2026-12-16, #154):** the card landed at the end and looked missing, so a new tile now goes after its default neighbour. |
 | G15 | **How often the game's CPU is read** (builder check). | **Every 5 seconds, from the reading Top programs already takes** (`Get-TopPrograms`: the `Process` category's `% Processor Time` per process id). The per-second loop reads no per-process CPU on the Workstation (it reads the process list only for the Processes card). *Rejected:* a new per-second process read for the game. |
 | G16 | **Whether the WSL VM runs for anything else** (builder check: Starting and Not answering show the AI card). | **Only the studio uses it on the dev PC** (checked 2026-12-15: one WSL distro, the AI server's; no Docker Desktop), and the AI server's stop script stops its containers and terminates that distro, so the VM stops and every entry goes Off. Accepted: a shell opened in that distro without the AI server shows the card at Starting. |
 
@@ -115,8 +115,8 @@ The Workstation page with a game running and the AI server idle (values are exam
 ```
 
 - **The Game card** is a wide card, `data-tile="game"`, label "Game". Its default place is the first wide card, right
-  after the tiles. In a layout the owner has already saved, it is added at the end, as the movable tiles design does
-  for every new tile (G14); Edit layout can move or hide it like any card. It is hidden by SRRVRR whenever no game runs.
+  after the tiles. In a layout the owner has already saved, it was added at the end, as the movable tiles design did
+  for every new tile (G14); from v1.5.1 it goes straight after Network there too (#154). Edit layout can move or hide it like any card. It is hidden by SRRVRR whenever no game runs.
 - **One row per running game** (normally one). The icon is 32 x 32 px, the size Steam keeps, with the rounded corners
   of the server's Processes row logos.
 - **The FPS line:** "82 FPS", "1% low 68", the frame time, and the game's resolution. When RivaTuner isn't running:

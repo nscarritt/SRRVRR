@@ -990,9 +990,9 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 
 | Id | Req | Lvl | Inputs | Expected | Asset |
 |---|---|---|---|---|---|
-| T113-01 | MT1 | U | `normalizeLayout` with nothing saved | The default: 11 tiles in order, default sizes, none hidden | - |
+| T113-01 | MT1 | U | `normalizeLayout` with nothing saved | The default: 12 tiles in order (11 before the Game card in v1.4.0), default sizes, none hidden | - |
 | T113-02 | MT1 | U | Corrupt JSON, a list, `null`, a number, a newer version, a huge string | The default each time; never a throw | - |
-| T113-03 | MT1 | U | A layout with an unknown id, a repeated id, a bad size, a non-boolean hidden, and tiles missing | Repaired: unknown and repeated dropped, defaults for bad values, missing tiles appended in default order | - |
+| T113-03 | MT1 | U | A layout with an unknown id, a repeated id, a bad size, a non-boolean hidden, and tiles missing | Repaired: unknown and repeated dropped, defaults for bad values, each missing tile straight after the nearest tile before it in the default order (#154; it was appended) | - |
 | T113-04 | MT2 | U | `shiftTile` by -1 at the start, +2, +5 at the end, -100, an unknown id | Moves by places, stops at the ends, input never changed | - |
 | T113-05 | MT2 | U | `moveTileBefore` to the front, to the end, with unknown ids, onto itself | The tile lands there; unknown or same ids change nothing | - |
 | T113-06 | MT2 | U | `setTileSize` and `setTileHidden` with good, bad and unknown values | One tile changes; bad values change nothing | - |
@@ -1196,6 +1196,14 @@ Files: `tests\GameGraphs.Tests.ps1`, `tests\js\gamegraphs.test.js`.
 | T150-13 | GS3 | U | `stats-games.json` with and without `trend`; `fpsState` off and waiting with and without fps readings | Without `trend`, v1.4.0's body HTML (no `<svg`, no tiles); with it, 4 tiles (cpu, mem, gpu, vram) with label, value and graph, no FPS graph, then the FPS line `82 FPS (60 s high 80, low 80) ...`; off or waiting keep the high and low only while there are readings | FX |
 | T150-14 | GS3 | U | Two renders of one row with `trend` lengths 1 then 2, on the DOM double; `gameMorph` on a node tree | The same `img` object; 4 graphs; `gameMorph` keeps every element and changes text, attributes and path data in place, and drops the marker's `on` class | FX |
 | T150-15 | GS4 | MS | The test build with Valheim and RivaTuner | Within `budgets.workstation.psd1`; tick median and /stats p95 in the PR | NTB |
+
+### 6.33 #154 A new tile at its default place (v1.5.1)
+
+Files: `tests\js\layout.test.js`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T154-01 | MT1 | U | A layout saved before v1.4.0 (no `game`), with a changed size and a hidden tile; the same with Network moved to the end; a layout of only `flagged`; a layout of `top` then `cpu` | `game` straight after `net` and the owner's sizes, order and hidden flags kept; `game` after `net` at the end; every missing tile before `flagged` in default order; `procs`, `storage`, `flagged` after `top` and the rest after `cpu` | - |
 
 ## 7. Traceability
 
@@ -1410,7 +1418,7 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | RA1 | Remote access (post-0.12) | A reverse proxy's name, listed in `AllowedHostNames`, passes the Host check on its own, and nothing else changes | T112-01, T112-02, T112-04 |
 | RA2 | Remote access (post-0.12) | The same name passes the Origin check over https, for the POST routes | T112-03 |
 | RA3 | Remote access (post-0.12) | `AllowedHostNames` is validated, up to 8 plain DNS names | T112-05 |
-| MT1 | Movable tiles (v1.0.0) | A saved layout is repaired, never trusted; a bad one gives today's page | T113-01, T113-02, T113-03 |
+| MT1 | Movable tiles (v1.0.0) | A saved layout is repaired, never trusted; a bad one gives today's page; a tile a later version adds lands at its default place | T113-01, T113-02, T113-03, T154-01 |
 | MT2 | Movable tiles (v1.0.0) | Tiles can be moved, resized (half or wide) and hidden, and the tray lists the hidden ones | T113-04, T113-05, T113-06, T113-10 |
 | MT3 | Movable tiles (v1.0.0) | The layout is kept per browser and survives blocked storage | T113-07 |
 | MT4 | Movable tiles (v1.0.0) | Every tile has an id; the way back can't be hidden; the readings' own hide is separate | T113-08, T113-09, T113-13 |
