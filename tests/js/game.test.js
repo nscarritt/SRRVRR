@@ -155,7 +155,7 @@ test('T140-14 two games at once draw two rows, each with its own icon URL, name 
   assert.ok(el.children[1].innerHTML.includes('game-art?app=1245620'));
   assert.ok(el.children[1].innerHTML.includes('Elden Ring'));
   assert.ok(el.children[1].innerHTML.includes('Held back by: CPU'));
-  assert.ok(!el.children[1].innerHTML.includes('Video memory'));
+  assert.ok(!el.children[1].innerHTML.includes('Held back by: Video memory'));  // its use line still says Video memory
   // One game stops: its row goes and the other keeps its element.
   const keep = el.children[1];
   page.renderGameCard(el, {ts: stamp, games: [b]}, 'http://pc2:8099');
