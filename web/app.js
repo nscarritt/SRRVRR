@@ -498,15 +498,62 @@ function gamePlayingText(startedTs, nowMs) {
   if (!(m >= 1)) return 'playing under 1 min';
   return 'playing ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min');
 }
+// The use line's pieces, each with the trend field it draws: "CPU 4% (0.9 cores)", "RAM 11.0 GB", "GPU 34%", "Video memory 20.4 GB".
+// A number the row lacks is left out.
+function gameUseParts(g) {
+  const parts = [];
+  if (g.cpu != null) parts.push({kind: 'cpu', text: 'CPU ' + Math.round(g.cpu) + '%' + (g.cores != null ? ' (' + Number(g.cores).toFixed(1) + ' cores)' : '')});
+  if (g.mem != null) parts.push({kind: 'mem', text: 'RAM ' + gb(g.mem) + ' GB'});
+  if (g.gpu != null) parts.push({kind: 'gpu', text: 'GPU ' + Math.round(g.gpu) + '%'});
+  if (g.vram != null) parts.push({kind: 'vram', text: 'Video memory ' + gb(g.vram) + ' GB'});
+  return parts;
+}
 // "CPU 4% (0.9 cores) <dot> RAM 11.0 GB <dot> GPU 34% <dot> Video memory 20.4 GB"; a number the row lacks is left out.
 function gameUseText(g) {
-  const parts = [];
-  if (g.cpu != null) parts.push('CPU ' + Math.round(g.cpu) + '%' + (g.cores != null ? ' (' + Number(g.cores).toFixed(1) + ' cores)' : ''));
-  if (g.mem != null) parts.push('RAM ' + gb(g.mem) + ' GB');
-  if (g.gpu != null) parts.push('GPU ' + Math.round(g.gpu) + '%');
-  if (g.vram != null) parts.push('Video memory ' + gb(g.vram) + ' GB');
-  return parts.join(' ' + String.fromCharCode(183) + ' ');
+  return gameUseParts(g).map(p => p.text).join(' ' + String.fromCharCode(183) + ' ');
 }
+// --- Game graphs (#150): a 60-second sparkline after each number. `trend` comes from the host's /stats and may be missing or hostile.
+const SPARK_KINDS = ['fps', 'cpu', 'gpu', 'mem', 'vram'];
+// {fps, cpu, gpu, mem, vram}: each an array of at most 60 finite numbers or nulls (the last 60 entries kept); anything else is [].
+function gameTrendOf(g) {
+  const t = g && typeof g === 'object' ? g.trend : null;
+  const ok = t !== null && typeof t === 'object' && !Array.isArray(t);
+  const out = {};
+  SPARK_KINDS.forEach(k => {
+    const a = ok && Array.isArray(t[k]) ? t[k].slice(-60) : [];
+    out[k] = a.map(v => (typeof v === 'number' && isFinite(v) ? v : null));
+  });
+  return out;
+}
+// A 48 by 12 inline SVG line of `values` (oldest first, newest at the right edge). Fewer than 2 numbers draw no line, but keep the width.
+function gameSpark(values, kind) {
+  const r1 = x => String(Math.round(x * 10) / 10);
+  const vals = Array.isArray(values) ? values.slice(-60).map(v => (typeof v === 'number' && isFinite(v) ? v : null)) : [];
+  const pct = kind === 'cpu' || kind === 'gpu';
+  const data = vals.map(v => (v !== null && pct ? Math.min(100, Math.max(0, v)) : v));
+  const nums = data.filter(v => v !== null);
+  const head = '<svg class="spark spark-' + kind + '" viewBox="0 0 48 12" width="48" height="12" aria-hidden="true">';
+  if (nums.length < 2) return head + '</svg>';
+  const lo = pct ? 0 : Math.min.apply(null, nums), hi = pct ? 100 : Math.max.apply(null, nums);
+  const flat = !pct && (hi === 0 || hi - lo < 0.02 * hi);
+  const n = data.length;
+  let d = '', pen = false;
+  data.forEach((v, i) => {
+    if (v === null) { pen = false; return; }
+    const x = (60 - n + i) * 48 / 59;
+    const y = flat ? 6 : 11 - 10 * (v - lo) / (hi - lo);
+    d += (pen ? 'L' : 'M') + r1(x) + ',' + r1(y);
+    pen = true;
+  });
+  const fmt = v => (kind === 'fps' ? String(Math.round(v)) : pct ? Math.round(v) + '%' : gb(v) + ' GB');
+  return head + '<title>Last 60 s: low ' + fmt(lo) + ', high ' + fmt(hi) + '</title><path d="' + d + '"/></svg>';
+}
+// The use line as HTML with trend: each piece is its text (escaped) and its sparkline in a no-wrap span.
+function gameUseHtml(g) {
+  const tr = gameTrendOf(g);
+  return gameUseParts(g).map(p => '<span class="gpart">' + esc(p.text) + gameSpark(tr[p.kind], p.kind) + '</span>').join(' ' + String.fromCharCode(183) + ' ');
+}
+function gameHasTrend(g) { return g.trend !== null && typeof g.trend === 'object' && !Array.isArray(g.trend); }
 // The icon shown when the game has none (Lucide gamepad-2, ISC license; see the README).
 const GAME_PAD_SVG = '<svg class="gicon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="11" y2="11"/>' +
@@ -527,15 +574,22 @@ function gameTitle(g) {
 // The icon URL, or '' (the gamepad) when the app number is not 1 to 10 digits: another machine's /stats may hold anything.
 function gameIconUrl(base, g) { return /^[0-9]{1,10}$/.test(String(g.appId)) ? gameArtUrl(base, g.appId) : ''; }
 // The text part of a row (everything but the icon): the name line, the FPS line and the use line.
+// The FPS line as HTML: with a trend, the sparkline goes straight after "N FPS" and the rest of the line follows unchanged.
+function gameFpsHtml(g, fps) {
+  const m = g.fpsState === 'ok' && gameHasTrend(g) ? /^(-?[0-9]+ FPS)(.*)$/.exec(fps.text) : null;
+  if (!m) return esc(fps.text);
+  return '<span class="gpart">' + esc(m[1]) + gameSpark(gameTrendOf(g).fps, 'fps') + '</span>' + esc(m[2]);
+}
 function gameBodyHtml(g, nowMs) {
   const fps = gameFpsText(g) || {text: '', dim: false};
   const held = heldBackText(g);
   const use = gameUseText(g);
+  const trended = gameHasTrend(g);
   const playing = gamePlayingText(g.startedTs, nowMs);
   return '<div><strong>' + esc(g.name) + '</strong>' + (playing ? ' <span class="sub">' + esc(playing) + '</span>' : '') +
     (held ? ' <span class="badge">' + esc(held) + '</span>' : '') + '</div>' +
-    (fps.text ? '<div' + (fps.dim ? ' class="sub"' : '') + '>' + esc(fps.text) + '</div>' : '') +
-    (use ? '<div class="sub">' + esc(use) + '</div>' : '');
+    (fps.text ? '<div' + (fps.dim ? ' class="sub"' : '') + '>' + gameFpsHtml(g, fps) + '</div>' : '') +
+    (use ? '<div class="sub">' + (trended ? gameUseHtml(g) : esc(use)) + '</div>' : '');
 }
 function gameRowHtml(g, base, nowMs) {
   const url = gameIconUrl(base, g);
