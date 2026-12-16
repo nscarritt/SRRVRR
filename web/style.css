@@ -53,7 +53,9 @@ td.offline{text-align:left;color:var(--muted)}
 .gamerow{display:grid;grid-template-columns:32px 1fr;gap:12px;align-items:start;padding:6px 0}
 .gicon{width:32px;height:32px;border-radius:4px;display:block;background:center/contain no-repeat}
 /* Game graphs (#150): a tile per number, each with its label, value and a 60-second graph; FPS is a text line under them */
-.gtiles{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 4px}
+/* The tiles and the FPS line are centred on the whole card: the negative margin takes them under the icon (32px + 12px gap) */
+.gtiles{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:6px 0 4px -44px}
+.gfps{text-align:center;margin-left:-44px}
 .gtile{border:1px solid var(--border);border-radius:6px;padding:4px 8px 3px;min-width:112px;cursor:default}
 .gl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .gv{font-weight:600}.gv .sub{font-weight:400}
