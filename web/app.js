@@ -436,7 +436,7 @@ function renderTopCard(el, s) {
 // card shows it, the WSL VM too (visible text, even when there is no commit reading). The title keeps the cap's source.
 function memLine(s) {
   const d = memDetailText(s), w = wslText(s.wsl);
-  const noAi = !(s.ai && s.ai.length);
+  const noAi = !aiCardShown(s.ai);
   const dot = ' ' + String.fromCharCode(183) + ' ';
   const text = w.warn && noAi ? (d.text ? d.text + dot + w.text : w.text) : d.text;
   return {text, warn: d.warn || w.warn, title: noAi && w.text ? w.text + (w.title ? ' (' + w.title + ')' : '') : ''};
@@ -485,7 +485,7 @@ function aiRowsHtml(ai, wsl, timeZone) {
 }
 // Sets only el.innerHTML and el.hidden, from the reading passed in. Hidden when no entry is configured.
 function renderAiCard(el, s) {
-  const rows = cardsFor(s.role).ai ? (s.ai || []) : [];
+  const rows = cardsFor(s.role).ai && aiCardShown(s.ai) ? s.ai : [];
   el.hidden = !rows.length;
   el.innerHTML = rows.length ? '<div class="label">AI server</div>' + aiRowsHtml(rows, s.wsl) : '';
 }
@@ -566,8 +566,8 @@ function gameFpsText(g) {
 // --- Held back (#142): the badge on a game's row.
 function heldBackText(g) { var h = g && g.heldBack; return h === 'vram' ? 'Held back by: Video memory' : h === 'throttled' ? 'Held back by: GPU throttled' : h === 'gpu' ? 'Held back by: GPU' : h === 'cpu' ? 'Held back by: CPU' : ''; }
 
-// --- AI on demand (#143): whether the AI server card shows (today's rule until the story changes it).
-function aiCardShown(ai) { return !!(ai && ai.length); }
+// --- AI on demand (#143): the AI server card shows only while some entry is doing something (any state but 'off').
+function aiCardShown(ai) { return !!(ai && ai.some(r => r.state !== 'off')); }
 
 // One /stats reading drawn into one view: v.q finds an element in the view's tiles, v.h one in its header.
 function renderStats(v, s) {
