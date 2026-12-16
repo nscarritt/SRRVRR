@@ -9,6 +9,8 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-16
+
 ### Fixed
 - **A new tile lands at its usual place in a saved layout.** With a layout arranged in Edit layout, a tile a later version adds (such as the Game card) went to the very end of the page, below Storage and Flagged, and looked missing. It now goes straight after the tile it follows on a fresh page, so the Game card is after Network. Your own order, sizes and hidden tiles are kept. (#154)
 
@@ -555,7 +557,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/nscarritt/SRRVRR/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/nscarritt/SRRVRR/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/nscarritt/SRRVRR/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/nscarritt/SRRVRR/compare/v1.2.0...v1.3.0
