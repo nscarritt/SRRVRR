@@ -147,7 +147,8 @@ test('T140-14 two games at once draw two rows, each with its own icon URL, name 
   const el = fakeCard();
   const a = withState(fixture.games[0], {heldBack: 'vram'});
   const b = withState(fixture.games[0], {appId: 1245620, name: 'Elden Ring', heldBack: 'cpu', procs: [{name: 'eldenring', count: 1}]});
-  page.renderGameCard(el, {ts: stamp, games: [a, b]}, 'http://pc:8099');
+  // Its own host: the test above marked pc's icon for 892970 as failed, and the page remembers that for its life.
+  page.renderGameCard(el, {ts: stamp, games: [a, b]}, 'http://pc2:8099');
   assert.strictEqual(el.children.length, 2);
   assert.ok(el.children[0].innerHTML.includes('game-art?app=892970'));
   assert.ok(el.children[0].innerHTML.includes('Held back by: Video memory'));
@@ -157,7 +158,7 @@ test('T140-14 two games at once draw two rows, each with its own icon URL, name 
   assert.ok(!el.children[1].innerHTML.includes('Video memory'));
   // One game stops: its row goes and the other keeps its element.
   const keep = el.children[1];
-  page.renderGameCard(el, {ts: stamp, games: [b]}, 'http://pc:8099');
+  page.renderGameCard(el, {ts: stamp, games: [b]}, 'http://pc2:8099');
   assert.strictEqual(el.children.length, 1);
   assert.strictEqual(el.children[0], keep);
 });
