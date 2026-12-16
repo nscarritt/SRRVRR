@@ -617,7 +617,7 @@ function gameRowMake(doc, url) {
     row.innerHTML = GAME_PAD_SVG;
   }
   row.appendChild(body);
-  return {url, row, body, bodyHtml: null, title: null};
+  return {url, row, body, bodyHtml: null, html: null, title: null};
 }
 // Renders from the reading passed in. Each game keeps its row (by app number and icon URL) from one reading to the next and only
 // its text parts are updated when they change. Hidden when no game runs (or an older host sends no `games`). The time is the
@@ -650,6 +650,24 @@ function gameSparksApply(body, html, doc) {
   }
   return true;
 }
+// Copies the child nodes of `src` onto those of `dst` in place: text values and attributes are updated, elements are kept. An
+// element whose children differ in number or kind gets copies of the new ones. Returns false when `dst`'s own children differ.
+function gameMorph(dst, src, doc) {
+  const a = dst.childNodes, b = src.childNodes;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < b.length; i++) {
+    const x = a[i], y = b[i];
+    if (x.nodeType !== y.nodeType || (x.nodeType === 1 && x.nodeName !== y.nodeName)) return false;
+    if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; continue; }
+    Array.prototype.slice.call(y.attributes).forEach(n => { if (x.getAttribute(n.name) !== n.value) x.setAttribute(n.name, n.value); });
+    Array.prototype.slice.call(x.attributes).forEach(n => { if (!y.hasAttribute(n.name)) x.removeAttribute(n.name); });
+    if (!gameMorph(x, y, doc)) {
+      while (x.firstChild) x.removeChild(x.firstChild);
+      Array.prototype.slice.call(y.childNodes).forEach(c => x.appendChild(doc.importNode(c, true)));
+    }
+  }
+  return true;
+}
 function renderGameCard(el, s, base) {
   if (!el) return;
   const games = (s && Array.isArray(s.games) ? s.games : []).filter(g => g && typeof g === 'object');
@@ -667,8 +685,16 @@ function renderGameCard(el, s, base) {
     if (rec.title !== title) { rec.row.setAttribute('title', title); rec.title = title; }
     // The body is rebuilt only when its shape changes (the HTML without the sparkline lines and titles). While only the trend
     // values move, the svg elements stay, so a hover tooltip (the svg title) is not destroyed under the pointer every second.
-    const shape = gameShapeKey(bodyHtml);
-    if (rec.bodyHtml !== shape || !gameSparksApply(rec.body, bodyHtml, doc)) { rec.body.innerHTML = bodyHtml; rec.bodyHtml = shape; }
+    // In a browser the new body is parsed aside and copied onto the old one node by node (text, attributes, path d), so the
+    // numbers and lines move while every element stays. Elsewhere (no template element) the shape key decides as below.
+    if (rec.html !== bodyHtml) {
+      const shape = gameShapeKey(bodyHtml);
+      const t = rec.html != null && typeof doc.createElement === 'function' ? doc.createElement('template') : null;
+      let done = false;
+      if (t && t.content && t.content.childNodes && rec.body.childNodes) { t.innerHTML = bodyHtml; done = gameMorph(rec.body, t.content, doc); }
+      if (!done && (rec.bodyHtml !== shape || !gameSparksApply(rec.body, bodyHtml, doc))) rec.body.innerHTML = bodyHtml;
+      rec.bodyHtml = shape; rec.html = bodyHtml;
+    }
     next.push(rec);
   });
   old.forEach(r => el.removeChild(r.row));

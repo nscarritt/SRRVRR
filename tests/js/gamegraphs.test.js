@@ -214,3 +214,48 @@ test('T150-14 b only the trend moved: the same svg elements stay, with a new pat
   assert.strictEqual(cpu.querySelector('path'), null);
   assert.strictEqual(cpu.querySelector('title'), null);
 });
+
+// A plain node tree for gameMorph (the browser path of renderGameCard, where the new body is parsed in a template).
+function tnode(name, kids, attrs) {
+  if (typeof name === 'string' && kids === undefined) return {nodeType: 3, nodeName: '#text', nodeValue: name};
+  const n = {nodeType: 1, nodeName: name, childNodes: [], attrs: Object.assign({}, attrs || {})};
+  Object.defineProperty(n, 'attributes', {get() { return Object.keys(n.attrs).map(k => ({name: k, value: n.attrs[k]})); }});
+  n.getAttribute = k => (k in n.attrs ? n.attrs[k] : null);
+  n.setAttribute = (k, v) => { n.attrs[k] = String(v); };
+  n.removeAttribute = k => { delete n.attrs[k]; };
+  n.hasAttribute = k => k in n.attrs;
+  n.appendChild = c => { n.childNodes.push(c); return c; };
+  n.removeChild = c => { n.childNodes.splice(n.childNodes.indexOf(c), 1); return c; };
+  Object.defineProperty(n, 'firstChild', {get() { return n.childNodes[0] || null; }});
+  (kids || []).forEach(c => n.childNodes.push(c));
+  return n;
+}
+function tclone(c) { return c.nodeType === 3 ? tnode(c.nodeValue) : tnode(c.nodeName, c.childNodes.map(tclone), c.attrs); }
+
+test('T150-14 c gameMorph keeps every element: text, attributes and path d change in place; changed children are replaced', () => {
+  const doc = {importNode: c => tclone(c)};
+  const oldPath = tnode('path', [], {d: 'M0,11 L48,1'});
+  const oldTitle = tnode('title', [tnode('Last 60 s: low 1%, high 5%')]);
+  const oldSvg = tnode('svg', [oldTitle, oldPath], {'class': 'spark spark-cpu'});
+  const oldText = tnode('CPU 4%');
+  const dst = tnode('#frag', [tnode('span', [oldText, oldSvg], {'class': 'gpart'}), tnode('div', [tnode('a')])]);
+  const src = tnode('#frag', [
+    tnode('span', [tnode('CPU 9%'), tnode('svg', [tnode('title', [tnode('Last 60 s: low 2%, high 9%')]), tnode('path', [], {d: 'M0,10 L48,2'})], {'class': 'spark spark-cpu'})], {'class': 'gpart'}),
+    tnode('div', [tnode('b', [tnode('x')]), tnode('c')]),
+  ]);
+  assert.strictEqual(page.gameMorph(dst, src, doc), true);
+  assert.strictEqual(dst.childNodes[0].childNodes[0], oldText);
+  assert.strictEqual(oldText.nodeValue, 'CPU 9%');
+  assert.strictEqual(dst.childNodes[0].childNodes[1], oldSvg);
+  assert.strictEqual(oldSvg.childNodes[1], oldPath);
+  assert.strictEqual(oldPath.attrs.d, 'M0,10 L48,2');
+  assert.strictEqual(oldTitle.childNodes[0].nodeValue, 'Last 60 s: low 2%, high 9%');
+  // The div's children differed in number: they are copies of the new ones.
+  assert.deepStrictEqual(dst.childNodes[1].childNodes.map(c => c.nodeName), ['b', '#text']);
+  // A different number of top-level children is not merged: the caller rebuilds.
+  assert.strictEqual(page.gameMorph(tnode('#frag', [tnode('p')]), tnode('#frag', [tnode('p'), tnode('p')]), doc), false);
+  // An attribute the new node lacks is removed.
+  const x = tnode('#frag', [tnode('span', [], {'class': 'a', title: 't'})]);
+  page.gameMorph(x, tnode('#frag', [tnode('span', [], {'class': 'b'})]), doc);
+  assert.deepStrictEqual(x.childNodes[0].attrs, {'class': 'b'});
+});
