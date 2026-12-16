@@ -1,6 +1,6 @@
-// T140-14 to T140-18: the Game card in web/app.js, run under Node (node --test tests/js). Task 4 fills these in.
+// T140-14 to T140-18: the Game card in web/app.js, run under Node (node --test tests/js).
 // Loaded as workstation.test.js does: app.js runs its page code on load in a sandbox of harmless stand-ins. Top-level
-// `function` declarations of app.js are properties of the sandbox. Replace `test.skip` with `test` on your own ids only.
+// `function` declarations of app.js are properties of the sandbox.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
@@ -30,11 +30,35 @@ const page = sandbox;
 
 const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'games', 'stats-games.json'), 'utf8'));
 const DOT = ' ' + String.fromCharCode(183) + ' ';
-// A stand-in for the card's element: the page sets innerHTML and hidden, and wires the icons' error listeners.
-function fakeCard() {
-  const imgs = [{listeners: {}, outerHTML: '<img>', addEventListener(n, f) { this.listeners[n] = f; }}];
-  return {innerHTML: '', hidden: true, imgs, querySelectorAll: () => imgs};
+// A small DOM stand-in: elements with children, attributes and innerHTML/outerHTML, enough for the card's own calls.
+function fakeEl(tag) {
+  const el = {
+    tag, children: [], attrs: {}, listeners: {}, className: '', _outer: null,
+    appendChild(c) { this.children.push(c); c.parent = this; return c; },
+    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); c.parent = null; return c; },
+    insertBefore(c, ref) {
+      if (c.parent) c.parent.removeChild(c);
+      const i = ref ? this.children.indexOf(ref) : this.children.length;
+      this.children.splice(i, 0, c); c.parent = this; return c;
+    },
+    setAttribute(n, v) { this.attrs[n] = String(v); },
+    addEventListener(n, f) { this.listeners[n] = f; },
+    get innerHTML() { return this.children.map(c => c.outerHTML).join(''); },
+    set innerHTML(v) { this.children = [{tag: 'raw', outerHTML: String(v), parent: this}]; },
+    get outerHTML() {
+      if (this._outer !== null) return this._outer;
+      const at = Object.keys(this.attrs).map(k => ' ' + k + '="' + this.attrs[k] + '"').join('');
+      return '<' + this.tag + (this.className ? ' class="' + this.className + '"' : '') + at + (this.src ? ' src="' + this.src + '"' : '') + '>' + this.innerHTML + '</' + this.tag + '>';
+    },
+    set outerHTML(v) { this._outer = String(v); },
+  };
+  return el;
 }
+const fakeDoc = { createElement: fakeEl };
+// The card's element: the page keeps one child per game row and sets hidden.
+function fakeCard() { const el = fakeEl('div'); el.hidden = true; el.ownerDocument = fakeDoc; return el; }
+// The icons of the card's rows, by row: the <img> element, or null when the row shows the gamepad.
+const iconOf = el => el.children.map(r => r.children[0].tag === 'img' ? r.children[0] : null);
 
 test('T140-14 renderGameCard with stats-games.json draws one row: icon URL, name, playing time and the use line', () => {
   const el = fakeCard();
@@ -86,8 +110,93 @@ test('T140-18 gameArtUrl uses the base address of its host, and an icon that fai
   const el = fakeCard();
   page.renderGameCard(el, fixture, 'http://other:8099');
   assert.ok(el.innerHTML.includes('http://other:8099/game-art?app=892970'));
-  assert.strictEqual(typeof el.imgs[0].listeners.error, 'function');
-  el.imgs[0].listeners.error();
-  assert.ok(el.imgs[0].outerHTML.startsWith('<svg'));
-  assert.ok(el.imgs[0].outerHTML.includes('class="gicon"'));
+  const img = iconOf(el)[0];
+  assert.strictEqual(typeof img.listeners.error, 'function');
+  img.listeners.error();
+  assert.ok(img.outerHTML.startsWith('<svg'));
+  assert.ok(img.outerHTML.includes('class="gicon"'));
+});
+
+const stamp = fixture.ts;
+const withState = (g, o) => Object.assign({}, g, o);
+
+test('T140-18 a second render with new FPS text keeps the same row and the same icon element, and a failed icon is not asked for again', () => {
+  const el = fakeCard();
+  const g = withState(fixture.games[0], {fpsState: 'ok', fps: 80, low1: null, frameMs: null, resX: null, resY: null});
+  page.renderGameCard(el, {ts: stamp, games: [g]}, 'http://pc:8099');
+  const row = el.children[0], img = iconOf(el)[0];
+  assert.ok(el.innerHTML.includes('80 FPS'));
+  page.renderGameCard(el, {ts: stamp, games: [withState(g, {fps: 61})]}, 'http://pc:8099');
+  assert.ok(el.innerHTML.includes('61 FPS'));
+  assert.ok(!el.innerHTML.includes('80 FPS'));
+  assert.strictEqual(el.children.length, 1);
+  assert.strictEqual(el.children[0], row);
+  assert.strictEqual(iconOf(el)[0], img);
+  // The icon fails once; later renders leave it alone and a rebuilt row (the game returns) shows the gamepad at once.
+  img.listeners.error();
+  page.renderGameCard(el, {ts: stamp, games: [withState(g, {fps: 55})]}, 'http://pc:8099');
+  assert.strictEqual(el.children[0], row);
+  assert.ok(img.outerHTML.startsWith('<svg'));
+  const again = fakeCard();
+  page.renderGameCard(again, {ts: stamp, games: [g]}, 'http://pc:8099');
+  assert.strictEqual(iconOf(again)[0], null);
+  assert.ok(again.innerHTML.includes('<svg'));
+});
+
+test('T140-14 two games at once draw two rows, each with its own icon URL, name and badge', () => {
+  const el = fakeCard();
+  const a = withState(fixture.games[0], {heldBack: 'vram'});
+  const b = withState(fixture.games[0], {appId: 1245620, name: 'Elden Ring', heldBack: 'cpu', procs: [{name: 'eldenring', count: 1}]});
+  page.renderGameCard(el, {ts: stamp, games: [a, b]}, 'http://pc:8099');
+  assert.strictEqual(el.children.length, 2);
+  assert.ok(el.children[0].innerHTML.includes('game-art?app=892970'));
+  assert.ok(el.children[0].innerHTML.includes('Held back by: Video memory'));
+  assert.ok(el.children[1].innerHTML.includes('game-art?app=1245620'));
+  assert.ok(el.children[1].innerHTML.includes('Elden Ring'));
+  assert.ok(el.children[1].innerHTML.includes('Held back by: CPU'));
+  assert.ok(!el.children[1].innerHTML.includes('Video memory'));
+  // One game stops: its row goes and the other keeps its element.
+  const keep = el.children[1];
+  page.renderGameCard(el, {ts: stamp, games: [b]}, 'http://pc:8099');
+  assert.strictEqual(el.children.length, 1);
+  assert.strictEqual(el.children[0], keep);
+});
+
+test('T142-07 each held-back value shows as a badge in the row, and none shows no badge', () => {
+  const badge = {vram: 'Video memory', throttled: 'GPU throttled', gpu: 'GPU', cpu: 'CPU'};
+  Object.keys(badge).forEach(k => {
+    const html = page.gameRowHtml(withState(fixture.games[0], {heldBack: k}), '', stamp);
+    assert.ok(html.includes('<span class="badge">Held back by: ' + badge[k] + '</span>'), k);
+  });
+  ['', null, 'bogus'].forEach(v => assert.ok(!page.gameRowHtml(withState(fixture.games[0], {heldBack: v}), '', stamp).includes('badge'), String(v)));
+});
+
+test('T140-18 a game with no usable app number, or no art, shows the gamepad and never builds an art URL', () => {
+  const el = fakeCard();
+  const bad = withState(fixture.games[0], {appId: 'x&y'});
+  page.renderGameCard(el, {ts: stamp, games: [bad, withState(fixture.games[0], {appId: null}), withState(fixture.games[0], {appId: '../..'})]}, 'http://pc:8099');
+  assert.strictEqual(el.children.length, 3);
+  assert.deepStrictEqual(iconOf(el), [null, null, null]);
+  assert.ok(!el.innerHTML.includes('game-art'));
+  assert.ok(el.innerHTML.includes('<svg'));
+});
+
+test('T140-17 a peer row with a null start time, a null entry, a null procs entry or procs that is not a list does not throw', () => {
+  const el = fakeCard();
+  const g = withState(fixture.games[0], {startedTs: null, procs: [null, {name: 'valheim', count: 1}]});
+  assert.doesNotThrow(() => page.renderGameCard(el, {ts: stamp, games: [null, g, withState(fixture.games[0], {procs: 'x'})]}, ''));
+  assert.strictEqual(el.children.length, 2);
+  assert.ok(!el.children[0].innerHTML.includes('playing'));
+  assert.ok(el.children[0].attrs.title.includes('valheim'));
+  assert.strictEqual(page.gamePlayingText(undefined, stamp), '');
+  assert.strictEqual(page.gamePlayingText(NaN, stamp), '');
+});
+
+test('T140-17 games: null hides the card and clears its rows', () => {
+  const el = fakeCard();
+  page.renderGameCard(el, fixture, '');
+  assert.strictEqual(el.hidden, false);
+  assert.doesNotThrow(() => page.renderGameCard(el, {games: null}, ''));
+  assert.strictEqual(el.hidden, true);
+  assert.strictEqual(el.children.length, 0);
 });

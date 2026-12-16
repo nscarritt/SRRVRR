@@ -12,7 +12,7 @@ BeforeAll {
     function New-ListDir([hashtable]$Dirs) {
         { param($Dir) if ($Dirs.ContainsKey($Dir)) { , @($Dirs[$Dir]) } else { $null } }.GetNewClosure()
     }
-    function New-ArtContext([hashtable]$Seen, $Names, [byte[]]$Bytes = [byte[]](1, 2, 3), $Steam = 'C:\Steam') {
+    function New-ArtContext([hashtable]$Seen, $Names, [byte[]]$Bytes = [byte[]](255, 216, 255, 3), $Steam = 'C:\Steam') {
         $dirs = @{ (Join-Path $script:Lib '892970') = @($Names) }
         $log = New-Object System.Collections.Generic.List[string]
         $ctx = @{
@@ -50,14 +50,14 @@ Describe 'T140-19 to T140-22 the game icon route' {
         $seen = @{ '892970' = $true }
         $icon = "$($script:Hash1).jpg"
 
-        $ctx = New-ArtContext $seen @($icon) ([byte[]](9, 8, 7))
+        $ctx = New-ArtContext $seen @($icon) ([byte[]](255, 216, 255, 7))
         $r = Get-GameArtResult -Query @{ app = '892970' } -Context $ctx
         $r.Status | Should -Be 200
         $r.ContentType | Should -Be 'image/jpeg'
         $r.Headers['Cache-Control'] | Should -Be 'max-age=86400'
         $r.Headers.ContainsKey('Access-Control-Allow-Origin') | Should -BeFalse
         , $r.Body | Should -BeOfType [byte[]]
-        ($r.Body -join ',') | Should -Be '9,8,7'
+        ($r.Body -join ',') | Should -Be '255,216,255,7'
 
         # Everything that is not 1 to 10 digits, and an app never seen running: 404, and no disk was touched.
         foreach ($bad in 'abc', '', '89297a', '12345678901', '..\..\x', '892970/..', '892970%00', "892970`n", ' 892970', '8929 70', '-1', '0892970', '9999999999') {
@@ -75,8 +75,16 @@ Describe 'T140-19 to T140-22 the game icon route' {
         # A file over 65,536 bytes is 404; exactly 65,536 is served.
         $big = New-ArtContext $seen @($icon) (New-Object byte[] 70000)
         (Get-GameArtResult -Query @{ app = '892970' } -Context $big).Status | Should -Be 404
-        $edge = New-ArtContext $seen @($icon) (New-Object byte[] 65536)
+        $edgeBytes = New-Object byte[] 65536
+        $edgeBytes[0] = 255; $edgeBytes[1] = 216; $edgeBytes[2] = 255
+        $edge = New-ArtContext $seen @($icon) $edgeBytes
         (Get-GameArtResult -Query @{ app = '892970' } -Context $edge).Status | Should -Be 200
+
+        # A file that is not a JPEG (first three bytes not FF D8 FF), or shorter than three bytes: 404.
+        foreach ($notJpeg in @(([byte[]](137, 80, 78, 71)), ([byte[]](255, 216, 0, 1)), ([byte[]](0, 216, 255, 1)), ([byte[]](255, 216)))) {
+            $nj = New-ArtContext $seen @($icon) $notJpeg
+            (Get-GameArtResult -Query @{ app = '892970' } -Context $nj).Status | Should -Be 404 -Because ($notJpeg -join ',')
+        }
 
         # No icon in the folder, no Steam path, a failing reader: 404.
         $noIcon = New-ArtContext $seen @('header.jpg')

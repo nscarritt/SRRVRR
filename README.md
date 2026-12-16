@@ -579,8 +579,8 @@ A second SRRVRR can run on a PC, such as a gaming or AI PC, next to the one on y
   only just started. Programs can share video memory, so the rows may add up to more than the card holds.
 - **The WSL VM:** `vmmemWSL` is the memory Windows gives to WSL 2. SRRVRR shows it as "WSL VM" in the list, and
   reads its cap from `memory=` under `[wsl2]` in `%USERPROFILE%\.wslconfig` (re-read every minute), or half of RAM
-  when that isn't set. The console prints the cap at startup. It is the last row of the AI server card, or, with no
-  AI server set, on the memory detail line's hover.
+  when that isn't set. The console prints the cap at startup. It is the last row of the AI server card while that card
+  shows, and on the Memory tile's detail line hover while the card is hidden (no `ComfyUi` entry, or every entry Off).
 
 A copy with no `Role` is a Server and behaves exactly as before.
 
@@ -607,11 +607,16 @@ A copy with no `Role` is a Server and behaves exactly as before.
 
 If you run [ComfyUI](https://github.com/comfyanonymous/ComfyUI) on the same PC (for example inside WSL), list it in
 `ComfyUi` and a Workstation shows an **AI server** card: one row per entry, with its state, and a row for the WSL
-virtual machine's memory against its cap. With no entries the card stays hidden.
+virtual machine's memory against its cap.
+
+**When the card shows (v1.4.0).** It is hidden while every entry is Off, and when `ComfyUi` has no entry. It shows while
+at least one entry is Starting, Idle, Working, Not answering or Unknown reply (and then every entry has its row, Off
+ones included). While it is hidden, the WSL VM line moves to the hover of the Memory tile's detail line, so ComfyUI
+being switched off no longer leaves a card of "Off" on the page.
 
 | State | Means |
 |---|---|
-| Off | No answer, and no WSL virtual machine running. A ComfyUI on Windows itself that stops shows Off after 3 missed checks. |
+| Off | A row of a visible card (another entry is not Off). No answer, and no WSL virtual machine running. A ComfyUI on Windows itself that stops shows Off after 3 missed checks. |
 | Starting | No answer yet since the virtual machine started. |
 | Idle | Answers, nothing queued. Shows how much video memory it holds. |
 | Working | Something is queued: "2 queued, for 6 min", and what it holds. |
@@ -683,6 +688,11 @@ its shared memory (`RTSSSharedMemoryV2`) read-only, and never writes to it or ch
 worked out by SRRVRR from RivaTuner's list of recent frame times over the last 60 seconds, and shows once 10 seconds of
 frames are in. If RivaTuner is started later, or restarted, the FPS comes back by itself.
 
+**FPS can take up to about 16 seconds to appear** after a game starts (and after RivaTuner restarts). RivaTuner keeps
+256 slots, one for each program it draws on, and SRRVRR does not know which is the game's. It scans 16 slots a second
+until it finds the slot whose process is one of the game's, so the line says "FPS: waiting for RivaTuner" meanwhile
+(8 seconds on average). Once found, that slot is read first on every pass.
+
 **The badge.** One badge, the first of these that holds, judged every 5 seconds over the last 5 seconds. It shows after it
 holds for two passes in a row (10 seconds) and clears after two passes without it, so it does not flicker:
 
@@ -719,6 +729,7 @@ to move it once.
 | `cpu`, `cores` | CPU as a percent of the whole PC, and cores used (one decimal) |
 | `mem`, `vram` | RAM (private working set) and video memory, in bytes |
 | `gpu` | GPU percent (one decimal) |
+| `seenTs` | When this row was last published by the one-second loop, in milliseconds since 1970 (used for the length of a game in the `game-stop` event, in minutes) |
 | `fpsState` | `ok`, `off` (RivaTuner is not running) or `waiting` (no frames for this game yet) |
 | `fps`, `low1`, `frameMs`, `resX`, `resY`, `api` | The FPS (one decimal), the 1% low (one decimal), the frame time in ms (two decimals), the resolution and the graphics API; `null` unless `fpsState` is `ok` |
 | `heldBack` | `''`, `vram`, `throttled`, `gpu` or `cpu` |

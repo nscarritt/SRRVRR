@@ -995,17 +995,24 @@ public static class SrrvrrSensorLoader {
                 # The Game card (v1.4.0): Steam's registry mark and files, the processes and their threads. Read only while an app is marked running.
                 SteamPath  = { (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath }
                 SteamApps  = {
-                    foreach ($k in @(Get-ChildItem 'HKCU:\Software\Valve\Steam\Apps' -ErrorAction SilentlyContinue)) {
-                        $id = 0
-                        if (-not [int]::TryParse($k.PSChildName, [ref]$id)) { continue }
-                        $v = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
-                        $name = $null; $running = 0
-                        if ($v) {   # a key without these values must not throw (strict mode)
-                            $pn = $v.PSObject.Properties['Name']; $pr = $v.PSObject.Properties['Running']
-                            if ($pn) { $name = $pn.Value }
-                            if ($pr -and $null -ne $pr.Value) { $running = $pr.Value }
-                        }
-                        @{ AppId = $id; Name = [string]$name; Running = $running }
+                    # Opens the key directly and reads only 'Running' per app (about 100 apps, microseconds each); 'Name' only for a running one.
+                    $apps = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Valve\Steam\Apps')
+                    if ($null -ne $apps) {
+                        try {
+                            foreach ($sub in $apps.GetSubKeyNames()) {
+                                $id = 0
+                                if (-not [int]::TryParse($sub, [ref]$id)) { continue }
+                                $k = $apps.OpenSubKey($sub)
+                                if ($null -eq $k) { continue }
+                                try {
+                                    $running = $k.GetValue('Running')
+                                    if ($null -eq $running) { $running = 0 }
+                                    $name = $null
+                                    if ($running -eq 1) { $name = $k.GetValue('Name') }
+                                    @{ AppId = $id; Name = [string]$name; Running = $running }
+                                } finally { $k.Dispose() }
+                            }
+                        } finally { $apps.Dispose() }
                     }
                 }
                 ReadText   = { param($Path) if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { $null } }

@@ -493,6 +493,7 @@ function renderAiCard(el, s) {
 function gameArtUrl(base, appId) { return viewUrl(base, '/game-art?app=' + appId); }
 // "playing 1 h 12 min", "playing 59 min", "playing under 1 min".
 function gamePlayingText(startedTs, nowMs) {
+  if (typeof startedTs !== 'number' || !isFinite(startedTs) || typeof nowMs !== 'number' || !isFinite(nowMs)) return '';
   const m = Math.max(0, Math.floor((nowMs - startedTs) / 60000));
   if (!(m >= 1)) return 'playing under 1 min';
   return 'playing ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min');
@@ -511,51 +512,94 @@ const GAME_PAD_SVG = '<svg class="gicon" xmlns="http://www.w3.org/2000/svg" view
   'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="11" y2="11"/>' +
   '<line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/>' +
   '<path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/></svg>';
-function gameIconError(img) { img.outerHTML = GAME_PAD_SVG; }
+// An icon that failed to load stays the gamepad: its URL is remembered, so a rebuilt row never asks for it again.
+const gameArtFailed = new Set();
+function gameIconError(img, url) { if (url) gameArtFailed.add(url); img.outerHTML = GAME_PAD_SVG; }
 // The hover: the game's programs ("valheim", "RDR2 (2)"), the graphics API when RivaTuner gave one, and the Steam app.
 function gameTitle(g) {
-  const procs = (g.procs || []).map(p => p.name + (p.count > 1 ? ' (' + p.count + ')' : ''));
+  const procs = (Array.isArray(g.procs) ? g.procs : []).filter(p => p && p.name != null).map(p => p.name + (p.count > 1 ? ' (' + p.count + ')' : ''));
   const lines = [];
   if (procs.length) lines.push(procs.join(', '));
   if (g.api) lines.push(g.api);
   lines.push('Steam app ' + g.appId);
   return lines.join('\n');
 }
-function gameRowHtml(g, base, nowMs) {
+// The icon URL, or '' (the gamepad) when the app number is not 1 to 10 digits: another machine's /stats may hold anything.
+function gameIconUrl(base, g) { return /^[0-9]{1,10}$/.test(String(g.appId)) ? gameArtUrl(base, g.appId) : ''; }
+// The text part of a row (everything but the icon): the name line, the FPS line and the use line.
+function gameBodyHtml(g, nowMs) {
   const fps = gameFpsText(g) || {text: '', dim: false};
   const held = heldBackText(g);
   const use = gameUseText(g);
-  return '<div class="gamerow" title="' + esc(gameTitle(g)) + '"><img class="gicon" alt="" src="' + esc(gameArtUrl(base, g.appId)) + '">' +
-    '<div><div><strong>' + esc(g.name) + '</strong> <span class="sub">' + esc(gamePlayingText(g.startedTs, nowMs)) + '</span>' +
+  const playing = gamePlayingText(g.startedTs, nowMs);
+  return '<div><strong>' + esc(g.name) + '</strong>' + (playing ? ' <span class="sub">' + esc(playing) + '</span>' : '') +
     (held ? ' <span class="badge">' + esc(held) + '</span>' : '') + '</div>' +
     (fps.text ? '<div' + (fps.dim ? ' class="sub"' : '') + '>' + esc(fps.text) + '</div>' : '') +
-    (use ? '<div class="sub">' + esc(use) + '</div>' : '') + '</div></div>';
+    (use ? '<div class="sub">' + esc(use) + '</div>' : '');
 }
-// Sets only el.innerHTML and el.hidden, from the reading passed in. Hidden when no game runs (or an older host sends no
-// `games`). The time is the host's own clock (s.ts), so the two machines' clocks never disagree about "playing".
-const gameCardHtml = new WeakMap();
+function gameRowHtml(g, base, nowMs) {
+  const url = gameIconUrl(base, g);
+  return '<div class="gamerow" title="' + esc(gameTitle(g)) + '">' + (url ? '<img class="gicon" alt="" src="' + esc(url) + '">' : GAME_PAD_SVG) +
+    '<div>' + gameBodyHtml(g, nowMs) + '</div></div>';
+}
+// One row's elements, made once. The icon is never touched again, so it does not flicker or ask the host for art every second.
+function gameRowMake(doc, url) {
+  const row = doc.createElement('div');
+  row.className = 'gamerow';
+  const body = doc.createElement('div');
+  if (url && !gameArtFailed.has(url)) {
+    const img = doc.createElement('img');
+    img.className = 'gicon'; img.alt = '';
+    // An icon that will not load (no art, an older host) becomes the gamepad; no error is shown.
+    img.addEventListener('error', () => gameIconError(img, url));
+    img.src = url;
+    row.appendChild(img);
+  } else {
+    row.innerHTML = GAME_PAD_SVG;
+  }
+  row.appendChild(body);
+  return {url, row, body, bodyHtml: null, title: null};
+}
+// Renders from the reading passed in. Each game keeps its row (by app number and icon URL) from one reading to the next and only
+// its text parts are updated when they change. Hidden when no game runs (or an older host sends no `games`). The time is the
+// host's own clock (s.ts), so the two machines' clocks never disagree about "playing".
+const gameRowsOf = new WeakMap();
 function renderGameCard(el, s, base) {
   if (!el) return;
-  const games = s && Array.isArray(s.games) ? s.games : [];
-  const nowMs = s && s.ts != null ? s.ts : Date.now();
-  const html = games.map(g => gameRowHtml(g, base, nowMs)).join('');
-  if (gameCardHtml.get(el) !== html) {
-    el.innerHTML = html; gameCardHtml.set(el, html);
-    // An icon that will not load (no art, an older host) becomes the gamepad; no error is shown.
-    if (el.querySelectorAll) el.querySelectorAll('img.gicon').forEach(img => img.addEventListener('error', () => gameIconError(img)));
-  }
+  const games = (s && Array.isArray(s.games) ? s.games : []).filter(g => g && typeof g === 'object');
+  const nowMs = s && typeof s.ts === 'number' && isFinite(s.ts) ? s.ts : Date.now();
+  const old = gameRowsOf.get(el) || [];
+  const next = [];
+  const doc = el.ownerDocument || document;
+  games.forEach(g => {
+    const url = gameIconUrl(base, g);
+    const at = old.findIndex(r => r.url === url && r.appId === String(g.appId));
+    let rec;
+    if (at >= 0) rec = old.splice(at, 1)[0];
+    else { rec = gameRowMake(doc, url); rec.appId = String(g.appId); }
+    const title = gameTitle(g), bodyHtml = gameBodyHtml(g, nowMs);
+    if (rec.title !== title) { rec.row.setAttribute('title', title); rec.title = title; }
+    if (rec.bodyHtml !== bodyHtml) { rec.body.innerHTML = bodyHtml; rec.bodyHtml = bodyHtml; }
+    next.push(rec);
+  });
+  old.forEach(r => el.removeChild(r.row));
+  next.forEach((r, i) => { if (el.children[i] !== r.row) el.insertBefore(r.row, el.children[i] || null); });
+  gameRowsOf.set(el, next);
   el.hidden = !games.length;
 }
 
 // --- FPS (#141): the FPS line of a game's row.
 function gameFpsText(g) {
-  // The FPS line: '82 FPS', '1% low 68', '12.1 ms a frame', '3440 x 1440', joined by a middle dot. The 1% low and the resolution are left out while null.
+  // The FPS line: '82 FPS', '1% low 68', '12.1 ms a frame', '3440 x 1440', joined by a middle dot. The 1% low, the frame time and the resolution are left out while null or not a number.
   const dot = ' ' + String.fromCharCode(183) + ' ';
+  const num = v => (v == null || v === '' ? NaN : Number(v));
   if (g.fpsState === 'ok') {
-    const parts = [Math.round(g.fps) + ' FPS'];
-    if (g.low1 != null) parts.push('1% low ' + Math.round(g.low1));
-    if (g.frameMs != null) parts.push(g.frameMs.toFixed(1) + ' ms a frame');
-    if (g.resX != null && g.resY != null) parts.push(g.resX + ' x ' + g.resY);
+    const fps = num(g.fps), low = num(g.low1), ms = num(g.frameMs), rx = num(g.resX), ry = num(g.resY);
+    if (!isFinite(fps)) return {text: 'FPS: waiting for RivaTuner', dim: true};
+    const parts = [Math.round(fps) + ' FPS'];
+    if (isFinite(low)) parts.push('1% low ' + Math.round(low));
+    if (isFinite(ms)) parts.push(ms.toFixed(1) + ' ms a frame');
+    if (isFinite(rx) && isFinite(ry)) parts.push(Math.round(rx) + ' x ' + Math.round(ry));
     return {text: parts.join(dot), dim: false};
   }
   if (g.fpsState === 'off') return {text: "FPS: RivaTuner isn't running", dim: true};
@@ -564,7 +608,11 @@ function gameFpsText(g) {
 }
 
 // --- Held back (#142): the badge on a game's row.
-function heldBackText(g) { var h = g && g.heldBack; return h === 'vram' ? 'Held back by: Video memory' : h === 'throttled' ? 'Held back by: GPU throttled' : h === 'gpu' ? 'Held back by: GPU' : h === 'cpu' ? 'Held back by: CPU' : ''; }
+const HELD_BACK_LABELS = {vram: 'Video memory', throttled: 'GPU throttled', gpu: 'GPU', cpu: 'CPU'};
+function heldBackText(g) {
+  const h = g && g.heldBack;
+  return typeof h === 'string' && Object.prototype.hasOwnProperty.call(HELD_BACK_LABELS, h) ? 'Held back by: ' + HELD_BACK_LABELS[h] : '';
+}
 
 // --- AI on demand (#143): the AI server card shows only while some entry is doing something (any state but 'off').
 function aiCardShown(ai) { return !!(ai && ai.some(r => r.state !== 'off')); }

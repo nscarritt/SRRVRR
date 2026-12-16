@@ -229,7 +229,7 @@ function Find-SteamIcon {
 }
 
 # GET /game-art?app=<n> (spec section 8): n is 1 to 10 digits and an app seen running since SRRVRR started; the file is
-# the one Find-SteamIcon matches, at most 65,536 bytes. 200 image/jpeg for a day, anything else 404. No CORS header (an
+# the one Find-SteamIcon matches, at most 65,536 bytes and starting FF D8 FF (a JPEG). 200 image/jpeg for a day, anything else 404. No CORS header (an
 # <img> needs none). Context.GameArt = @{ SteamPath; Seen; ListDir; ReadBytes }.
 function Get-GameArtResult {
     param([hashtable]$Query, [hashtable]$Context)
@@ -244,7 +244,9 @@ function Get-GameArtResult {
         $raw = & $art.ReadBytes $file
         if ($null -eq $raw) { return (& $notFound) }
         $bytes = [byte[]]@($raw)
-        if ($bytes.Length -lt 1 -or $bytes.Length -gt 65536) { return (& $notFound) }
+        if ($bytes.Length -lt 3 -or $bytes.Length -gt 65536) { return (& $notFound) }
+        # Only a real JPEG goes out: the first three bytes must be FF D8 FF.
+        if ($bytes[0] -ne 0xFF -or $bytes[1] -ne 0xD8 -or $bytes[2] -ne 0xFF) { return (& $notFound) }
         New-Result 200 'image/jpeg' $bytes @{ 'X-Content-Type-Options' = 'nosniff'; 'Cache-Control' = 'max-age=86400' }
     } catch { & $notFound }
 }

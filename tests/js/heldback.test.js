@@ -1,6 +1,6 @@
-// T142-07: the held-back badge of the Game card in web/app.js, run under Node (node --test tests/js). Task 9 fills this in.
+// T142-07: the held-back badge of the Game card in web/app.js, run under Node (node --test tests/js).
 // Loaded as workstation.test.js does: app.js runs its page code on load in a sandbox of harmless stand-ins. Top-level
-// `function` declarations of app.js are properties of the sandbox. Replace `test.skip` with `test` on your own ids only.
+// `function` declarations of app.js are properties of the sandbox.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');

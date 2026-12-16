@@ -105,6 +105,15 @@ Describe 'T141-01 to T141-10 the read-only RivaTuner reader' {
         Update-FpsWindow -Window $w -Slot (New-WindowSlot (New-FrameRing 980 20) 1000) -NowMs 1000 | Should -Be 20.0
         $w2 = New-FpsWindow
         Update-FpsWindow -Window $w2 -Slot (New-WindowSlot (New-FrameRing 995 5) 1000) -NowMs 1000 | Should -Be 83.3
+        # The sorted 1% low is worked out at most every 2 s: a read 1 s later gives the cached figure, one 2 s later a fresh one.
+        $w3 = New-FpsWindow
+        Update-FpsWindow -Window $w3 -Slot (New-WindowSlot (New-FrameRing 980 20) 1000) -NowMs 1000 | Should -Be 20.0
+        $more = New-FrameRing 1000 0
+        Update-FpsWindow -Window $w3 -Slot (New-WindowSlot $more 1000 -Time1 2) -NowMs 2000 | Should -Be 20.0 -Because 'reused, 1 s after the last sort'
+        $w3.LowMs | Should -Be 1000 -Because 'no new sort in between'
+        Update-FpsWindow -Window $w3 -Slot (New-WindowSlot $more 1000 -Time1 2) -NowMs 3000 | Should -Be 20.0 -Because 'sorted again, the slow frames are still inside 60 s'
+        $w3.LowMs | Should -Be 3000
+        Update-FpsWindow -Window $w3 -Slot (New-WindowSlot $more 1000 -Time1 2) -NowMs 62000 | Should -BeNullOrEmpty -Because 'everything older than 60 s is dropped'
     }
     It 'T141-06 Update-FpsWindow gives null under 10 s of frames and drops entries older than 60 s' {
         $w = New-FpsWindow
@@ -113,10 +122,12 @@ Describe 'T141-01 to T141-10 the read-only RivaTuner reader' {
         # 500 more (12 s in all) at 5,000 ms: now shown
         $ring = New-FrameRing 1000 0
         Update-FpsWindow -Window $w -Slot (New-WindowSlot $ring 1000 -Time1 2) -NowMs 5000 | Should -Be 83.3
-        $w.Times.Count | Should -Be 1000
+        $w.FrameUs.Count | Should -Be 1000
+        $w.TotalUs | Should -Be 12000000 -Because 'the running sum follows the queue'
         # 70 s later with nothing new written (a paused game): the old entries are gone
         Update-FpsWindow -Window $w -Slot (New-WindowSlot $ring 1000 -Time1 2) -NowMs 75000 | Should -BeNullOrEmpty
-        $w.Times.Count | Should -Be 0
+        $w.FrameUs.Count | Should -Be 0
+        $w.TotalUs | Should -Be 0
     }
     It 'T141-07 Update-FpsWindow with the ring wrapping, more than 1,024 new frames and a new process id' {
         # wrapping: position 1,020 -> 4 takes 8 entries
@@ -125,22 +136,24 @@ Describe 'T141-01 to T141-10 the read-only RivaTuner reader' {
         $ring = New-Object 'uint32[]' 1024
         for ($i = 0; $i -lt 1024; $i++) { $ring[$i] = 10000 }
         Update-FpsWindow -Window $w -Slot @{ Pid = 4100; Time1 = 2; Ring = $ring; RingPos = 4 } -NowMs 1000 | Out-Null
-        $w.Times.Count | Should -Be 8
+        $w.FrameUs.Count | Should -Be 8
+        $w.ReadMs.Count | Should -Be 8
         $w.RingPos | Should -Be 4
         # more than the ring holds since the last read (the ring's 10 s is shorter than the 20 s gap): the whole ring
         $w2 = New-FpsWindow
         $w2.RingPos = 100; $w2.Pid = 4100; $w2.Time1 = 1; $w2.LastMs = 1000
         Update-FpsWindow -Window $w2 -Slot @{ Pid = 4100; Time1 = 2; Ring = $ring; RingPos = 100 } -NowMs 21000 | Out-Null
-        $w2.Times.Count | Should -Be 1024
+        $w2.FrameUs.Count | Should -Be 1024
         # a new process id resets the window and takes the whole ring
         $w3 = New-FpsWindow
         $w3.RingPos = 7; $w3.Pid = 999
-        $w3.Times.Enqueue(@{ Ms = 900; Us = 5 })
+        $w3.ReadMs.Enqueue(900); $w3.FrameUs.Enqueue(5); $w3.TotalUs = 5
         Update-FpsWindow -Window $w3 -Slot @{ Pid = 4100; Time1 = 2; Ring = $ring; RingPos = 7 } -NowMs 1000 | Out-Null
-        $w3.Times.Count | Should -Be 1024
+        $w3.FrameUs.Count | Should -Be 1024
+        $w3.TotalUs | Should -Be (1024 * 10000) -Because 'the old entry is gone from the sum too'
         $w3.Pid | Should -Be 4100
     }
-    It 'T141-08 Update-GameFps gives off with no reader data and waiting with no slot for the pids' {
+    It 'T141-08 Update-GameFps gives off with no reader data and waiting with no slot for the pids, when Time1 stops changing for 3 s, and when the window code throws' {
         $off = Update-GameFps -Fps @{} -AppId 1 -Pids @(4100) -Reader { param([long]$Offset, [int]$Count) $null } -NowMs 1000
         $off.fpsState | Should -Be 'off'
         $off.fps | Should -BeNullOrEmpty
@@ -148,6 +161,23 @@ Describe 'T141-01 to T141-10 the read-only RivaTuner reader' {
         $wait = Update-GameFps -Fps @{} -AppId 1 -Pids @(777) -Reader $read -NowMs 1000
         $wait.fpsState | Should -Be 'waiting'
         foreach ($k in 'fps', 'frameMs', 'low1', 'resX', 'resY', 'api') { $wait[$k] | Should -BeNullOrEmpty }
+        # ---- the same id: a stale reading and a failing window
+        $box2 = @{ Bytes = (New-RtssBytes -Slots @((New-GameSlot -Time1 11000))) }
+        $read2 = New-BoxReader $box2
+        $fps2 = @{}
+        (Update-GameFps -Fps $fps2 -AppId 1 -Pids @(4100) -Reader $read2 -NowMs 1000).fpsState | Should -Be 'ok'
+        (Update-GameFps -Fps $fps2 -AppId 1 -Pids @(4100) -Reader $read2 -NowMs 3999).fpsState | Should -Be 'ok' -Because 'under 3 s with the same Time1'
+        $w2 = Update-GameFps -Fps $fps2 -AppId 1 -Pids @(4100) -Reader $read2 -NowMs 4000
+        $w2.fpsState | Should -Be 'waiting'
+        foreach ($k in 'fps', 'frameMs', 'low1', 'resX', 'resY', 'api') { $w2[$k] | Should -BeNullOrEmpty -Because $k }
+        # The game moves again: ok at once.
+        $box2.Bytes = New-RtssBytes -Slots @((New-GameSlot -Time1 12000))
+        (Update-GameFps -Fps $fps2 -AppId 1 -Pids @(4100) -Reader $read2 -NowMs 4500).fpsState | Should -Be 'ok'
+        # Update-FpsWindow throwing (a bad slot) gives waiting, not an exception, and the window is dropped.
+        Mock -ModuleName Workstation Update-FpsWindow { throw 'bad ring' }
+        $r2 = Update-GameFps -Fps $fps2 -AppId 1 -Pids @(4100) -Reader $read2 -NowMs 5000
+        $r2.fpsState | Should -Be 'waiting'
+        $fps2.ContainsKey(1) | Should -BeFalse
     }
     It 'T141-09 Update-GameFps goes off when the bytes turn 0xDEAD and ok again when they are valid, with no restart' {
         $box = @{ Bytes = (New-RtssBytes -Slots @((New-GameSlot))) }
@@ -158,8 +188,21 @@ Describe 'T141-01 to T141-10 the read-only RivaTuner reader' {
         (Update-GameFps -Fps $fps -AppId 1 -Pids @(4100) -Reader $read -NowMs 2000).fpsState | Should -Be 'off'
         $box.Bytes = New-RtssBytes -Slots @((New-GameSlot))
         (Update-GameFps -Fps $fps -AppId 1 -Pids @(4100) -Reader $read -NowMs 3000).fpsState | Should -Be 'ok'
+        # A reader that throws is the same as RivaTuner being gone, and the app's window is dropped (no 1% low mixed across a restart).
+        $fps.ContainsKey(1) | Should -BeTrue
+        (Update-GameFps -Fps $fps -AppId 1 -Pids @(4100) -Reader { throw 'C:\\steamapps\\common\\SecretGame' } -NowMs 4000).fpsState | Should -Be 'off'
+        $fps.ContainsKey(1) | Should -BeFalse -Because 'the header read gave nothing: the window starts again'
+        # After a restart with the same pid, the old ring position and queued times are not used: low1 comes from the new ring alone.
+        $slow = New-GameSlot; $slow.Ring = [uint32[]](New-FrameRing 980 20); $slow.RingPos = 1000
+        $box.Bytes = New-RtssBytes -Slots @($slow)
+        (Update-GameFps -Fps $fps -AppId 1 -Pids @(4100) -Reader $read -NowMs 5000).low1 | Should -Be 20.0
+        $box.Bytes = New-RtssBytes -Signature 0xDEAD -Slots @($slow)
+        (Update-GameFps -Fps $fps -AppId 1 -Pids @(4100) -Reader $read -NowMs 6000).fpsState | Should -Be 'off'
+        $fast = New-GameSlot -Time1 12000; $fast.Ring = [uint32[]](New-FrameRing 1000 0); $fast.RingPos = 1000
+        $box.Bytes = New-RtssBytes -Slots @($fast)
+        (Update-GameFps -Fps $fps -AppId 1 -Pids @(4100) -Reader $read -NowMs 7000).low1 | Should -Be 83.3 -Because 'the slow frames from before the restart are gone'
     }
-    It 'T141-10 Workstation.psm1 region 141 opens the mapping with read rights only' {
+    It 'T141-10 Workstation.psm1 region 141 opens the mapping with read rights only, and the startup line closes its mapping and says what it found' {
         $text = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'modules\Workstation.psm1'))
         $m = [regex]::Match($text, '(?s)#region 141.*?#endregion 141')
         $m.Success | Should -BeTrue
@@ -167,8 +210,8 @@ Describe 'T141-01 to T141-10 the read-only RivaTuner reader' {
         $region | Should -Match 'OpenExisting\(\s*''RTSSSharedMemoryV2''\s*,\s*\[IO\.MemoryMappedFiles\.MemoryMappedFileRights\]::Read\s*\)'
         $region | Should -Match 'CreateViewAccessor\(0, 0, \[IO\.MemoryMappedFiles\.MemoryMappedFileAccess\]::Read\)'
         $region | Should -Not -Match 'ReadWrite|MemoryMappedFileRights\]::Write|MemoryMappedFileAccess\]::Write|CreateNew|CreateOrOpen|\.Write\('
-    }
-    It 'T141-10 the startup line closes its mapping, and the line says what it found' {
+
+        # ---- the same id: the startup line closes its mapping, and says what it found
         $calls = New-Object 'System.Collections.Generic.List[string]'
         $bytes = New-RtssBytes
         $reader = { param([long]$Offset, [int]$Count)

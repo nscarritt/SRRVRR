@@ -1112,7 +1112,7 @@ Files: `tests\GameCard.Tests.ps1`, `tests\GameArt.Tests.ps1`, `tests\js\game.tes
 | T140-08 | GC1, GC2 | U | Marked running with no process; Wallpaper Engine's process running but not marked; two apps marked and running | No session; no session; two sessions | - |
 | T140-09 | GC3 | U | `Get-GameSlowNumbers` on two recorded snapshots (made-up pids) | cpu, cores, mem, vram summed over the game's pids only, cpu to one decimal | FX |
 | T140-10 | GC3 | U | `Get-GameGpuPercent` with two pids on two engines | Per engine summed over the pids, then the busiest | - |
-| T140-11 | GC3 | U | `Invoke-GameFastTick` with one `Link.Games` row and the FPS stub | `$State.games` has the row's fields plus `gpu` and the stub's FPS fields, no `pids`; `Link.Gpu5` grew by one | - |
+| T140-11 | GC3 | U | `Invoke-GameFastTick` with one `Link.Games` row and the FPS stub | `$State.games` has the row's fields plus `gpu`, `seenTs` (ms since 1970 of the row's last fast-tick publish, used for game-stop minutes) and the stub's FPS fields, no `pids`; `Link.Gpu5` grew by one | - |
 | T140-12 | GC6 | U | `Get-GameEvents` for start, no change, stop after 72 min | `game-start` keyed by `startedTs`; nothing; `game-stop` with `minutes = 72`; no `name` or `appId` in any Data | - |
 | T140-13 | GC1 | U | `Get-SteamStartupLine` with a path and with `$null` | The two lines exactly | - |
 | T140-14 | GC4 | U | `renderGameCard` with `stats-games.json` | One row: icon URL `/game-art?app=892970`, the name, "playing ...", the use line | FX |
@@ -1124,7 +1124,7 @@ Files: `tests\GameCard.Tests.ps1`, `tests\GameArt.Tests.ps1`, `tests\js\game.tes
 | T140-20 | GC5 | U | `Get-GameArtResult` with `app` = `892970` (seen), `abc`, `12345678901`, `..\x`, a number not seen, a seen app with a 70,000-byte file, a seen app with no icon | 200 `image/jpeg` with `Cache-Control: max-age=86400`; 404 for each of the rest | - |
 | T140-21 | GC5 | S | `modules\Web.psm1` | The route builds its path only from the Steam path, `appcache\librarycache`, the matched digits and the matched file name | - |
 | T140-22 | GC5 | U | `Invoke-SrrRoute` GET `/game-art?app=892970` without `GameArt` in the context (the Server) | 404 | - |
-| T140-23 | GC1 to AO3 | S | The four new Pester files and four JS files | No `-Skip` left on an Appendix A id | - |
+| T140-23 | GC1 to AO3 | S | The five new Pester files (GameCard, GameArt, GameFps, GameHeldBack, GameAi) and the new JS files | No `-Skip` left on an Appendix A id | - |
 | T140-24 | GW1 | MS | The test build with no game and with Valheim | Within `budgets.workstation.psd1`; the slow sampler's worst pass and CPU with a game in the PR | NTB |
 
 ### 6.29 #141 FPS from RivaTuner (v1.4.0)
