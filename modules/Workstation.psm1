@@ -1001,45 +1001,194 @@ function Get-SteamStartupLine {
 #region 141 FPS from RivaTuner (#141)
 # FPS, frame time, resolution and the 1% low from RivaTuner Statistics Server's shared memory, opened read-only
 # (spec section 4). -Read and -Reader are { param([long]$Offset, [int]$Count) } and give [byte[]] or $null.
+# A reader called with a Count of 0 closes its mapping (it opens again on the next real read).
+
+# Exactly Count bytes from a reader, or $null.
+function Get-RtssBytes {
+    param([scriptblock]$Read, [long]$Offset, [int]$Count)
+    $b = & $Read $Offset $Count
+    if ($null -eq $b) { return $null }
+    if ($b -isnot [byte[]]) { $b = [byte[]]$b }
+    if ($b.Length -lt $Count) { return $null }
+    , $b
+}
 
 # The header of the shared memory: @{ Version; EntrySize; ArrOffset; ArrSize }, or $null when it isn't a usable one.
 function Read-RtssHeader {
     param([scriptblock]$Read)
+    if ($null -eq $Read) { return $null }
+    $b = Get-RtssBytes $Read 0 80
+    if ($null -eq $b) { return $null }
+    if ([BitConverter]::ToUInt32($b, 0) -ne 0x52545353) { return $null }   # 'RTSS'; 0xDEAD means RivaTuner is shutting down
+    $version = [BitConverter]::ToUInt32($b, 4)
+    if ($version -lt 0x00020005) { return $null }
+    # From v2.18 the header says how far apart per-process counters are; anything but 9344 is a layout we don't know.
+    if ($version -ge 0x00020012 -and [BitConverter]::ToUInt32($b, 76) -ne 9344) { return $null }
+    $entry = [BitConverter]::ToUInt32($b, 8)
+    $arrOff = [BitConverter]::ToUInt32($b, 12)
+    $arrSize = [BitConverter]::ToUInt32($b, 16)
+    if ($entry -lt 5024 -or $entry -gt 65536 -or $arrSize -lt 1 -or $arrSize -gt 1024 -or $arrOff -lt 80) { return $null }
+    @{ Version = [int]$version; EntrySize = [int]$entry; ArrOffset = [long]$arrOff; ArrSize = [int]$arrSize }
+}
+
+# The slot of the game (one of Pids, with frames): @{ Pid; Frames; Time0; Time1; FrameTimeUs; Api; ResX; ResY; RingPos; Ring; Index }, or $null.
+# Hint is the slot index a game was found at before (checked first, so the usual read is three small ones, not a scan of 256).
+# ScanFrom and ScanCount limit the scan to a stretch of slots (wrapping), so a caller can spread the scan over several ticks.
+function Read-RtssSlot {
+    param([scriptblock]$Read, [hashtable]$Header, [int[]]$Pids, [int]$Hint = -1, [int]$ScanFrom = 0, [int]$ScanCount = 1024)
+    if ($null -eq $Read -or $null -eq $Header -or -not $Pids) { return $null }
+    if ($Hint -ge 0 -and $Hint -lt $Header.ArrSize) {
+        $slot = Read-RtssSlotAt -Read $Read -Header $Header -Pids $Pids -Index $Hint
+        if ($slot) { return $slot }
+    }
+    for ($n = 0; $n -lt [math]::Min($ScanCount, $Header.ArrSize); $n++) {
+        $i = ($ScanFrom + $n) % $Header.ArrSize
+        if ($i -eq $Hint) { continue }
+        $slot = Read-RtssSlotAt -Read $Read -Header $Header -Pids $Pids -Index $i
+        if ($slot) { return $slot }
+    }
     $null
 }
 
-# The slot of the game (one of Pids, with frames): @{ Pid; Frames; Time0; Time1; FrameTimeUs; Api; ResX; ResY; RingPos; Ring }, or $null.
-function Read-RtssSlot {
-    param([scriptblock]$Read, [hashtable]$Header, [int[]]$Pids)
-    $null
+# One slot, if it is one of the pids' and has frames; else $null.
+function Read-RtssSlotAt {
+    param([scriptblock]$Read, [hashtable]$Header, [int[]]$Pids, [int]$Index)
+    $apiNames = @{ 1 = 'OpenGL'; 2 = 'DirectDraw'; 3 = 'D3D8'; 4 = 'D3D9'; 5 = 'D3D9Ex'; 6 = 'D3D10'; 7 = 'D3D11'; 8 = 'D3D12'; 9 = 'D3D12 AFR'; 10 = 'Vulkan' }
+    $base = $Header.ArrOffset + [long]$Index * $Header.EntrySize
+    $p = Get-RtssBytes $Read $base 4
+    if ($null -eq $p) { return $null }
+    $slotPid = [BitConverter]::ToUInt32($p, 0)
+    if ($slotPid -eq 0 -or $slotPid -gt [int]::MaxValue -or $Pids -notcontains [int]$slotPid) { return $null }
+    $h = Get-RtssBytes $Read $base 284
+    if ($null -eq $h) { return $null }
+    $frames = [BitConverter]::ToUInt32($h, 276)
+    if ($frames -eq 0) { return $null }
+    $tail = Get-RtssBytes $Read ($base + 924) 4100   # the frame-time ring (1,024 values) and the ring position
+    if ($null -eq $tail) { return $null }
+    $ring = New-Object 'uint32[]' 1024
+    [Buffer]::BlockCopy($tail, 0, $ring, 0, 4096)
+    $resX = $null; $resY = $null
+    if ($Header.Version -ge 0x00020014 -and $Header.EntrySize -ge 9232) {
+        $r = Get-RtssBytes $Read ($base + 9224) 8
+        if ($r) {
+            $x = [BitConverter]::ToUInt32($r, 0); $y = [BitConverter]::ToUInt32($r, 4)
+            if ($x -gt 0 -and $y -gt 0) { $resX = [int]$x; $resY = [int]$y }
+        }
+    }
+    $api = $null
+    $apiId = [int]([BitConverter]::ToUInt32($h, 264) -band 0xFFFF)
+    if ($apiNames.ContainsKey($apiId)) { $api = $apiNames[$apiId] }
+    @{
+        Pid = [int]$slotPid; Frames = [long]$frames; Time0 = [long][BitConverter]::ToUInt32($h, 268); Time1 = [long][BitConverter]::ToUInt32($h, 272)
+        FrameTimeUs = [long][BitConverter]::ToUInt32($h, 280); Api = $api; ResX = $resX; ResY = $resY
+        RingPos = [int]([BitConverter]::ToUInt32($tail, 4096) % 1024); Ring = $ring; Index = $Index
+    }
 }
 
 # The last 60 seconds of frame times, kept between reads.
 function New-FpsWindow {
-    @{ Times = (New-Object 'System.Collections.Generic.Queue[object]'); RingPos = $null; Pid = $null }
+    @{ Times = (New-Object 'System.Collections.Generic.Queue[object]'); RingPos = $null; Pid = $null; Time1 = $null; LastMs = $null; SlotIndex = -1; ScanNext = 0 }
 }
 
 # Takes the frame times written since the last read and gives the 1% low, or $null before 10 s of frames.
 function Update-FpsWindow {
     param([hashtable]$Window, [hashtable]$Slot, [long]$NowMs, [int]$WindowMs = 60000)
-    $null
+    $ring = $Slot.Ring
+    $pos = [int]$Slot.RingPos
+    $whole = $false
+    if ($null -eq $Window.RingPos -or $Window.Pid -ne $Slot.Pid) {
+        # A new process (or the first read): start over with everything the ring holds.
+        $Window.Times.Clear(); $whole = $true
+    } elseif ($null -ne $Window.Time1 -and $null -ne $Slot.Time1 -and $Window.Time1 -eq $Slot.Time1) {
+        $count = 0   # RivaTuner wrote nothing since the last read
+    } else {
+        $count = (($pos - [int]$Window.RingPos) % 1024 + 1024) % 1024
+        # More frames than the ring holds: the gap since the last read is longer than the whole ring's time.
+        $ringUs = 0L; foreach ($u in $ring) { $ringUs += $u }
+        if ($null -ne $Window.LastMs -and $ringUs -gt 0 -and ($NowMs - [long]$Window.LastMs) * 1000 -ge $ringUs) { $whole = $true }
+    }
+    if ($whole) { $count = 1024 }
+    for ($k = $count; $k -ge 1; $k--) {
+        $us = $ring[(($pos - $k) % 1024 + 1024) % 1024]
+        if ($us -gt 0) { $Window.Times.Enqueue(@{ Ms = $NowMs; Us = [long]$us }) }
+    }
+    $Window.RingPos = $pos; $Window.Pid = $Slot.Pid; $Window.Time1 = $Slot.Time1; $Window.LastMs = $NowMs
+    while ($Window.Times.Count -gt 0 -and $NowMs - $Window.Times.Peek().Ms -gt $WindowMs) { [void]$Window.Times.Dequeue() }
+    $n = $Window.Times.Count
+    if ($n -eq 0) { return $null }
+    $sorted = New-Object 'long[]' $n
+    $total = 0L; $j = 0
+    foreach ($e in $Window.Times) { $sorted[$j++] = $e.Us; $total += $e.Us }
+    if ($total -lt 10000000) { return $null }
+    [Array]::Sort($sorted)
+    $idx = [int][math]::Floor((99 * $n + 99) / 100) - 1   # ceil(0.99 * n) - 1, in whole numbers
+    [math]::Round(1000000.0 / $sorted[$idx], 1)
 }
 
 # One game's FPS reading: @{ fpsState = 'ok'|'off'|'waiting'; fps; frameMs; low1; resX; resY; api }.
 function Update-GameFps {
     param([hashtable]$Fps, [int]$AppId, [int[]]$Pids, [scriptblock]$Reader, [long]$NowMs)
-    @{ fpsState = 'off'; fps = $null; frameMs = $null; low1 = $null; resX = $null; resY = $null; api = $null }
+    $empty = @{ fpsState = 'off'; fps = $null; frameMs = $null; low1 = $null; resX = $null; resY = $null; api = $null }
+    if ($null -eq $Reader) { return $empty }
+    $header = $null
+    try { $header = Read-RtssHeader -Read $Reader } catch { $header = $null }
+    if ($null -eq $header) { return $empty }
+    if (-not $Fps.ContainsKey($AppId)) { $Fps[$AppId] = New-FpsWindow }
+    $win = $Fps[$AppId]
+    $slot = $null
+    # Without a known slot, looking at all 256 costs tens of milliseconds, so 16 are looked at per call (a full pass in 16 s).
+    $scanFrom = [int]$win.ScanNext
+    try { $slot = Read-RtssSlot -Read $Reader -Header $header -Pids $Pids -Hint $win.SlotIndex -ScanFrom $scanFrom -ScanCount 16 } catch { $slot = $null }
+    if ($slot) { $win.SlotIndex = $slot.Index } else { $win.SlotIndex = -1; $win.ScanNext = ($scanFrom + 16) % $header.ArrSize }
+    $dt = 0L
+    if ($slot) { $dt = ($slot.Time1 - $slot.Time0 + 4294967296) % 4294967296 }
+    if ($null -eq $slot -or $dt -le 0) { $empty.fpsState = 'waiting'; return $empty }
+    $low1 = Update-FpsWindow -Window $win -Slot $slot -NowMs $NowMs
+    @{
+        fpsState = 'ok'; fps = [math]::Round(1000.0 * $slot.Frames / $dt, 1); frameMs = [math]::Round($slot.FrameTimeUs / 1000.0, 2)
+        low1 = $low1; resX = $slot.ResX; resY = $slot.ResY; api = $slot.Api
+    }
 }
 
 # The production reader: opens the mapping read-only, and reopens it after RivaTuner restarts.
 function New-RtssReader {
-    { $null }
+    $s = @{ Map = $null; View = $null; Clock = [Diagnostics.Stopwatch]::StartNew(); NextTryMs = 0L }
+    $close = {
+        if ($s.View) { try { $s.View.Dispose() } catch { $null = $_ } }
+        if ($s.Map) { try { $s.Map.Dispose() } catch { $null = $_ } }
+        $s.View = $null; $s.Map = $null
+    }.GetNewClosure()
+    {
+        param([long]$Offset, [int]$Count)
+        if ($Count -le 0) { & $close; return $null }
+        if ($null -eq $s.View) {
+            if ($s.Clock.ElapsedMilliseconds -lt $s.NextTryMs) { return $null }
+            $s.NextTryMs = $s.Clock.ElapsedMilliseconds + 5000
+            try {
+                $s.Map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('RTSSSharedMemoryV2', [IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)
+                $s.View = $s.Map.CreateViewAccessor(0, 0, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+                $s.NextTryMs = 0L   # opened: only a failed try waits 5 s
+            } catch { & $close; return $null }
+        }
+        try {
+            if ($Offset -lt 0 -or $Offset + $Count -gt $s.View.Capacity) { return $null }
+            $bytes = New-Object byte[] $Count
+            [void]$s.View.ReadArray($Offset, $bytes, 0, $Count)
+            # RivaTuner writes 0xDEAD as it shuts down: let go now so a restarted RivaTuner is picked up again.
+            if ($Offset -eq 0 -and $Count -ge 4 -and [BitConverter]::ToUInt32($bytes, 0) -eq 0xDEAD) { & $close; $s.NextTryMs = 0L }
+            , $bytes
+        } catch { & $close; $null }
+    }.GetNewClosure()
 }
 
-# The startup line for RivaTuner: found (with its layout), or not running.
+# The startup line for RivaTuner: found (with its layout), or not running. It closes the mapping again afterwards.
 function Get-RtssStartupLine {
     param([scriptblock]$Reader)
-    ''
+    $header = $null
+    try { $header = Read-RtssHeader -Read $Reader } catch { $header = $null }
+    try { $null = & $Reader 0 0 } catch { $null = $_ }
+    if ($null -eq $header) { return 'RivaTuner: not running, no FPS until it starts' }
+    'RivaTuner: shared memory found (layout {0}.{1})' -f (($header.Version -shr 16) -band 0xFFFF), ($header.Version -band 0xFFFF)
 }
 #endregion 141
 
