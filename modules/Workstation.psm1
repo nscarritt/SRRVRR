@@ -970,7 +970,7 @@ function Update-WorkstationGames {
 # The fast sampler's pass for games: adds each game's GPU % and FPS to the link's rows and publishes $State.games.
 # seenTs (when this row was published) lets Get-GameEvents work out how long a game ran without reading a clock.
 function Invoke-GameFastTick {
-    param([hashtable]$State, [hashtable]$Link, [hashtable]$GpuByProcess, [hashtable]$Fps, [scriptblock]$FpsReader, [long]$NowMs)
+    param([hashtable]$State, [hashtable]$Link, [hashtable]$GpuByProcess, [hashtable]$Fps, [scriptblock]$FpsReader, [long]$NowMs, [hashtable]$Trend = $null)
     [System.Threading.Monitor]::Enter($Link.SyncRoot)
     try {
         $g5 = $Link.Gpu5
@@ -994,6 +994,16 @@ function Invoke-GameFastTick {
         $out.Add($g)
     }
     if ($Fps) { foreach ($k in @($Fps.Keys)) { if (-not $apps.ContainsKey([int]$k)) { $Fps.Remove($k) } } }
+    # The 60-second rings (region 150) have their own try/catch: a failure costs the trend, never the rows.
+    if ($null -ne $Trend) {
+        try {
+            $rings = Update-GameTrend -Trend $Trend -Games $out.ToArray()
+            foreach ($g in $out) { $g.trend = $rings["$($g.appId):$($g.startedTs)"] }
+        } catch {
+            foreach ($g in $out) { $g.Remove('trend') }
+            $Trend.Clear()
+        }
+    }
     $State.games = $out.ToArray()
 }
 
@@ -1347,3 +1357,52 @@ function Get-GameAiEvents {
     @{ Type = 'game-ai-vram'; Data = @{ entries = $entries }; Key = $key }
 }
 #endregion 143
+
+#region 150 The Game card's graphs (#150)
+# One ring per running game, kept by the fast sampler: the last 60 seconds of fps, cpu, gpu, mem and vram, published as
+# games[].trend (spec 2026-12-16). Never saved: an SRRVRR restart starts the rings again.
+
+# A reading as a rounded number, or $null when it is missing or not finite. -Digits -1 means whole bytes ([long]).
+function ConvertTo-TrendNumber {
+    param($Value, [int]$Digits)
+    if ($null -eq $Value -or $Value -is [string] -or $Value -is [bool]) { return $null }
+    try { $d = [double]$Value } catch { return $null }
+    if ([double]::IsNaN($d) -or [double]::IsInfinity($d)) { return $null }
+    if ($Digits -lt 0) { return [long][math]::Round($d) }
+    [math]::Round($d, $Digits)
+}
+
+# Adds this tick's sample for each of -Games to its ring (key "appId:startedTs"), keeps 60, drops the rings of games
+# not in -Games, and returns a hashtable of the same keys: @{ fps; cpu; gpu; mem; vram } as new [object[]] each call.
+# fps is null unless that row's fpsState is 'ok'. -Trend holds the rings between ticks.
+function Update-GameTrend {
+    param([hashtable]$Trend, [object[]]$Games)
+    $fields = @(@('fps', 1), @('cpu', 1), @('gpu', 1), @('mem', -1), @('vram', -1))
+    $live = @{}
+    $result = @{}
+    foreach ($g in @($Games)) {
+        if ($null -eq $g) { continue }
+        $key = "$($g['appId']):$($g['startedTs'])"
+        $live[$key] = $true
+        if (-not $Trend.ContainsKey($key)) {
+            $ring = @{}
+            foreach ($f in $fields) { $ring[$f[0]] = New-Object 'System.Collections.Generic.List[object]' }
+            $Trend[$key] = $ring
+        }
+        $ring = $Trend[$key]
+        $out = @{}
+        foreach ($f in $fields) {
+            $name = $f[0]
+            $v = $g[$name]
+            if ($name -eq 'fps' -and $g['fpsState'] -ne 'ok') { $v = $null }
+            $list = $ring[$name]
+            $list.Add((ConvertTo-TrendNumber -Value $v -Digits $f[1]))
+            if ($list.Count -gt 60) { $list.RemoveRange(0, $list.Count - 60) }
+            $out[$name] = $list.ToArray()
+        }
+        $result[$key] = $out
+    }
+    foreach ($k in @($Trend.Keys)) { if (-not $live.ContainsKey($k)) { $Trend.Remove($k) } }
+    $result
+}
+#endregion 150

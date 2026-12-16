@@ -669,6 +669,18 @@ been running ("playing 1 h 12 min"), and:
 - **A badge, "Held back by"**, when something is limiting the game (see below).
 - **On hover:** the game's processes (name and count), the graphics API RivaTuner reports for it, and its Steam app number.
 
+**The 60-second graphs.** Under the game's name, a tile for each of CPU, RAM, GPU and video memory shows its label, its
+value in bold and a graph of its last 60 seconds. SRRVRR keeps the readings, so a page refresh keeps the graphs. CPU, RAM
+and video memory step every 5 seconds (that is how often they are worked out), while GPU moves every second. A graph
+starts again when the game restarts or SRRVRR restarts, and fills from the right while it is new. Each graph follows its
+own data, with a minimum range (10 points for CPU and GPU, 0.5 GB for RAM and video memory) so a steady number is a
+steady line; CPU and GPU stay within 0 to 100%. Hover a tile for a box with the reading under the pointer, how long
+ago it was and the low and high of the last 60 s, such as "GPU 48% 24 s ago / Last 60 s: low 36%, high 53%".
+
+FPS has no graph. The FPS line under the tiles gives the current reading, then the high and low of the last 60 seconds:
+"135 FPS (60 s high 137, low 88) · 1% low 55 · 7.4 ms a frame". While RivaTuner is off or waiting, its message keeps
+the high and low while the last minute has readings.
+
 **How a game is found.** Every 5 seconds SRRVRR reads Steam's own "running" mark in your Windows registry
 (`HKCU\Software\Valve\Steam`, each app's `Running` value), finds the game's folder from Steam's library files
 (`libraryfolders.vdf` and the app's `appmanifest`), and counts every process that runs from that folder (so a launcher
@@ -732,6 +744,7 @@ to move it once.
 | `seenTs` | When this row was last published by the one-second loop, in milliseconds since 1970 (used for the length of a game in the `game-stop` event, in minutes) |
 | `fpsState` | `ok`, `off` (RivaTuner is not running) or `waiting` (no frames for this game yet) |
 | `fps`, `low1`, `frameMs`, `resX`, `resY`, `api` | The FPS (one decimal), the 1% low (one decimal), the frame time in ms (two decimals), the resolution and the graphics API; `null` unless `fpsState` is `ok` |
+| `trend` | The last 60 seconds of five numbers, oldest first, as `{ fps, cpu, gpu, mem, vram }`: five arrays of the same length (1 to 60) whose last entry is this second's reading. An entry is a number or `null` (no reading); `fps` is `null` unless `fpsState` is `ok`. `fps`, `cpu` and `gpu` have one decimal; `mem` and `vram` are whole bytes. Missing from a host older than v1.5.0 |
 | `heldBack` | `''`, `vram`, `throttled`, `gpu` or `cpu` |
 | `procs` | The game's processes: `{ name, count }` |
 

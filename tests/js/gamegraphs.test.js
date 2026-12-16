@@ -1,0 +1,248 @@
+// T150-08 to T150-14: the Game card's tiles and graphs in web/app.js, run under Node (node --test tests/js).
+// Loaded as game.test.js does: app.js runs its page code on load in a sandbox of harmless stand-ins.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function anything() {
+  const fn = function () { return proxy; };
+  const proxy = new Proxy(fn, {
+    get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'then' ? undefined : proxy),
+    set: () => true,
+    apply: () => proxy,
+    construct: () => proxy,
+  });
+  return proxy;
+}
+
+const source = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
+const sandbox = {
+  module: { exports: {} }, document: anything(), window: anything(), navigator: anything(), localStorage: anything(),
+  Audio: anything(), AudioContext: anything(), fetch: () => new Promise(() => {}), setInterval: () => 0,
+  setTimeout: () => 0, clearInterval: () => {}, requestAnimationFrame: () => 0, console,
+};
+vm.runInNewContext(source, sandbox);
+const page = sandbox;
+
+const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'games', 'stats-games.json'), 'utf8'));
+// A small DOM stand-in, as game.test.js has it. innerHTML is kept as one raw child.
+function fakeEl(tag) {
+  const el = {
+    tag, children: [], attrs: {}, listeners: {}, className: '', _outer: null,
+    appendChild(c) { this.children.push(c); c.parent = this; return c; },
+    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); c.parent = null; return c; },
+    insertBefore(c, ref) {
+      if (c.parent) c.parent.removeChild(c);
+      const i = ref ? this.children.indexOf(ref) : this.children.length;
+      this.children.splice(i, 0, c); c.parent = this; return c;
+    },
+    setAttribute(n, v) { this.attrs[n] = String(v); },
+    addEventListener(n, f) { this.listeners[n] = f; },
+    get innerHTML() { return this.children.map(c => c.outerHTML).join(''); },
+    set innerHTML(v) { this.children = [{tag: 'raw', outerHTML: String(v), parent: this}]; },
+    get outerHTML() {
+      if (this._outer !== null) return this._outer;
+      const at = Object.keys(this.attrs).map(k => ' ' + k + '="' + this.attrs[k] + '"').join('');
+      return '<' + this.tag + at + '>' + this.innerHTML + '</' + this.tag + '>';
+    },
+    set outerHTML(v) { this._outer = String(v); },
+  };
+  return el;
+}
+const fakeDoc = { createElement: fakeEl, createElementNS: (ns, tag) => fakeEl(tag) };
+function fakeCard() { const el = fakeEl('div'); el.hidden = true; el.ownerDocument = fakeDoc; return el; }
+
+// The line's d (the path with class "ln"), its y values, and the dot.
+const dOf = svg => { const m = /<path class="ln" d="([^"]*)"/.exec(svg); return m ? m[1] : null; };
+const ys = d => (d.match(/[ML][0-9.]+,([0-9.]+)/g) || []).map(p => Number(p.split(',')[1]));
+const dotOf = svg => { const m = /<circle cx="([^"]*)" cy="([^"]*)"/.exec(svg); return m ? [Number(m[1]), Number(m[2])] : null; };
+const withTrend = (trend) => Object.assign({}, fixture.games[0], {trend});
+const trendOf = n => ({fps: new Array(n).fill(80), cpu: new Array(n).fill(4), gpu: new Array(n).fill(34), mem: new Array(n).fill(1e10), vram: new Array(n).fill(2e10)});
+const DOT = ' ' + String.fromCharCode(183) + ' ';
+
+test('T150-08 gameSpark of 60 values on cpu: M0,20 to 96,2, and 150 is drawn as 100', () => {
+  const v = []; for (let i = 0; i < 60; i++) v.push(i * 100 / 59);
+  const svg = page.gameSpark(v, 'cpu');
+  const d = dOf(svg);
+  assert.ok(d.startsWith('M0,20'));
+  assert.ok(/96,2$/.test(d));
+  assert.deepStrictEqual(dotOf(svg), [96, 2]);
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([0, 150], 'cpu'))), [20, 2]);
+  assert.ok(svg.startsWith('<svg class="spark spark-cpu" viewBox="0 0 96 22" width="96" height="22" aria-hidden="true">'));
+  assert.ok(svg.includes('<path class="ar" d="M0,22L'));
+  assert.ok(svg.includes('<line class="mk" x1="0" x2="0" y1="0" y2="22"/>'));
+});
+
+test('T150-09 a short history fills from the right; 1 value or all null draws no line and keeps the size', () => {
+  const d = dOf(page.gameSpark([10, 20, 30], 'cpu'));
+  const x0 = String(Math.round((57 * 96 / 59) * 10) / 10);
+  assert.ok(d.startsWith('M' + x0 + ','));
+  assert.ok(/96,[0-9.]+$/.test(d));
+  [[5], [null, null, null], [], 'nope'].forEach(v => {
+    const s = page.gameSpark(v, 'cpu');
+    assert.ok(!s.includes('<path'));
+    assert.ok(!s.includes('<circle'));
+    assert.ok(s.includes('width="96"'));
+    assert.ok(s.includes('class="mk"'));
+  });
+});
+
+test('T150-10 a null breaks the line and the fill: [5, 6, null, 7, 8] has exactly 2 M in each', () => {
+  const svg = page.gameSpark([5, 6, null, 7, 8], 'gpu');
+  assert.strictEqual(dOf(svg).split('M').length - 1, 2);
+  const area = /<path class="ar" d="([^"]*)"/.exec(svg)[1];
+  assert.strictEqual(area.split('Z').length - 1, 2);
+});
+
+test('T150-11 the scales follow the data with a minimum span; the hover box text', () => {
+  // A range wider than the minimum fills the graph.
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([60, 90], 'fps'))), [20, 2]);
+  // CPU 3.2 to 9.4 spans 10 points around its middle (1.3 to 11.3).
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([3.2, 9.4], 'cpu'))), [16.6, 5.4]);
+  // Idle CPU stays at the bottom, a busy GPU at the top (the 10 points kept inside 0 to 100).
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([0, 0, 0], 'cpu'))), [20, 20, 20]);
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([100, 100], 'gpu'))), [2, 2]);
+  // A steady memory reading is a steady line in the middle; a 0.1 GB change inside 0.5 GB moves it only a little.
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([1e10, 1e10], 'mem'))), [11, 11]);
+  const v = ys(dOf(page.gameSpark([10e9, 10.1e9], 'vram')));
+  assert.ok(v[0] > v[1] && v[0] < 14 && v[1] > 8);
+  // The hover box: the newest reading by default, one under the pointer otherwise, with the low and high of the last 60 s.
+  const g = withTrend(Object.assign(trendOf(2), {cpu: [3.2, 9.4]}));
+  const now = page.gameTipAt(g, 'cpu', null);
+  assert.strictEqual(now.html, '<b>CPU</b> 9% <span class="sub">now</span><br><span class="sub">Last 60 s: low</span> 3% <span class="sub">high</span> 9%');
+  assert.strictEqual(now.x, 96);
+  const first = page.gameTipAt(g, 'cpu', 0);
+  assert.ok(first.html.startsWith('<b>CPU</b> 3% <span class="sub">1 s ago</span>'));
+  assert.strictEqual(first.x, Math.round(58 * 96 / 59 * 10) / 10);
+  assert.ok(page.gameTipAt(withTrend(Object.assign(trendOf(2), {mem: [1073741824, 2147483648]})), 'mem', 1).html.includes('<b>RAM</b> 2.0 GB'));
+  // The middle of 3 readings (x 58 of 59) is a gap.
+  assert.ok(page.gameTipAt(withTrend(Object.assign(trendOf(3), {vram: [1073741824, null, 1073741824]})), 'vram', 58 / 59).html.startsWith('<b>Video memory</b> no reading <span class="sub">1 s ago</span>'));
+  assert.strictEqual(page.gameTipAt(withTrend(Object.assign(trendOf(2), {gpu: [null, null]})), 'gpu', null), null);
+  assert.strictEqual(page.gameTipAt(withTrend('x'), 'cpu', null), null);
+});
+
+test('T150-12 hostile trend data never throws, becomes gaps, keeps the last 60 and puts no markup in the page', () => {
+  const many = []; for (let i = 0; i < 500; i++) many.push(i);
+  const cases = ['x', [], {fps: [-5, -5, -5], mem: [-7, -7], vram: [-1e308, 1e308]}, {fps: 'abc'}, {fps: [1, '2', null, NaN, Infinity, {}, true]}, many, {cpu: ['<b>']}];
+  cases.forEach(t => {
+    const g = withTrend(t);
+    assert.doesNotThrow(() => page.gameTrendOf(g));
+    const r = page.gameTrendOf(g);
+    ['fps', 'cpu', 'gpu', 'mem', 'vram'].forEach(k => {
+      assert.ok(Array.isArray(r[k]) && r[k].length <= 60);
+      r[k].forEach(v => assert.ok(v === null || (typeof v === 'number' && isFinite(v))));
+    });
+    const el = fakeCard();
+    assert.doesNotThrow(() => page.renderGameCard(el, Object.assign({}, fixture, {games: [g]}), ''));
+    assert.ok(!el.innerHTML.includes('<b>'));
+    assert.ok(!el.innerHTML.includes('NaN'));
+  });
+  // Hostile numbers on the row itself: no markup, no NaN.
+  const bad = fakeCard();
+  page.renderGameCard(bad, Object.assign({}, fixture, {games: [Object.assign(withTrend(trendOf(3)), {cpu: '<b>', cores: 'x', gpu: {}})]}), '');
+  assert.ok(!bad.innerHTML.includes('<b>'));
+  assert.ok(!bad.innerHTML.includes('NaN'));
+  // All-equal negative values are a flat line in the middle; a range too large to compute is flat too. Never NaN.
+  const flatNeg = page.gameSpark([-5, -5, -5], 'fps');
+  assert.deepStrictEqual(ys(dOf(flatNeg)), [11, 11, 11]);
+  assert.ok(!flatNeg.includes('NaN'));
+  const huge = page.gameSpark([-1e308, 1e308], 'mem');
+  assert.ok(!huge.includes('NaN'));
+  assert.deepStrictEqual(ys(dOf(huge)), [11, 11]);
+  assert.deepStrictEqual(page.gameTrendOf(withTrend({fps: [1, '2', null, NaN, Infinity, {}, true]})).fps, [1, null, null, null, null, null, null]);
+  assert.deepStrictEqual(page.gameTrendOf(withTrend({fps: many})).fps, many.slice(-60));
+  // Array.from: an array app.js makes itself belongs to the sandbox's realm, which deepStrictEqual tells apart from [].
+  assert.deepStrictEqual(Array.from(page.gameTrendOf(withTrend('x')).cpu), []);
+  assert.deepStrictEqual(Array.from(page.gameTrendOf(withTrend({fps: 'abc'})).fps), []);
+  assert.doesNotThrow(() => page.gameTrendOf(null));
+  assert.doesNotThrow(() => page.gameSpark('nope', 'cpu'));
+});
+
+test('T150-13 without trend the body is v1.4.0; with it, tiles then the FPS line with the 60 s high and low', () => {
+  const g = fixture.games[0];
+  assert.ok(!('trend' in g));
+  const body = page.gameBodyHtml(g, fixture.ts);
+  assert.ok(!body.includes('<svg'));
+  assert.ok(!body.includes('gtile'));
+  assert.ok(body.includes(page.gameUseText(g)));
+  const html = page.gameBodyHtml(withTrend(trendOf(5)), fixture.ts);
+  // One tile per number, in the use line's order, each with its label, value and graph; no FPS graph.
+  const tiles = html.match(/<div class="gtile" data-k="([a-z]+)" title=""><div class="gl">([^<]*)<\/div><div class="gv">([\s\S]*?)<\/div><svg class="spark spark-\1"/g);
+  assert.strictEqual(tiles.length, 4);
+  assert.deepStrictEqual(tiles.map(t => /data-k="([a-z]+)"/.exec(t)[1]), ['cpu', 'mem', 'gpu', 'vram']);
+  assert.ok(html.includes('<div class="gl">CPU</div><div class="gv">4% <span class="sub">0.9 cores</span></div>'));
+  assert.ok(html.includes('<div class="gl">RAM</div><div class="gv">' + (g.mem / 1073741824).toFixed(1) + ' GB</div>'));
+  assert.ok(!html.includes('spark-fps'));
+  // The FPS line comes after the tiles and reads as before, with the high and low straight after "N FPS".
+  const fpsText = page.gameFpsText(g).text;
+  const line = html.slice(html.indexOf('<div class="gfps">'));
+  assert.ok(html.indexOf('gtiles') < html.indexOf('gfps'));
+  assert.strictEqual(line, '<div class="gfps">' + fpsText.replace(/^(\d+ FPS)/, '$1 (60 s high 80, low 80)') + '</div>');
+  // RivaTuner off or waiting: its message, then the high and low while the last 60 s hold a reading; none: the message alone.
+  const fpsOf = (state, fps) => {
+    const h = page.gameBodyHtml(Object.assign({}, withTrend(Object.assign(trendOf(5), {fps})), {fpsState: state}), fixture.ts);
+    return h.slice(h.indexOf('<div class="gfps'));
+  };
+  assert.strictEqual(fpsOf('off', [80, null, 90, 70]), '<div class="gfps sub">FPS: RivaTuner isn\'t running (60 s high 90, low 70)</div>');
+  assert.strictEqual(fpsOf('waiting', [60.4, 70.6]), '<div class="gfps sub">FPS: waiting for RivaTuner (60 s high 71, low 60)</div>');
+  assert.strictEqual(fpsOf('off', [null, null]), '<div class="gfps sub">FPS: RivaTuner isn\'t running</div>');
+  assert.strictEqual(fpsOf('off', []), '<div class="gfps sub">FPS: RivaTuner isn\'t running</div>');
+});
+
+test('T150-14 a reused row keeps its img element; the body holds 4 graphs', () => {
+  const el = fakeCard();
+  page.renderGameCard(el, Object.assign({}, fixture, {games: [withTrend(trendOf(1))]}), 'http://pc:8091');
+  const img = el.children[0].children[0];
+  page.renderGameCard(el, Object.assign({}, fixture, {games: [withTrend(trendOf(2))]}), 'http://pc:8091');
+  assert.strictEqual(el.children.length, 1);
+  assert.strictEqual(el.children[0].children[0], img);
+  assert.strictEqual(el.innerHTML.split('<svg class="spark').length - 1, 4);
+});
+
+// A plain node tree for gameMorph (the browser path of renderGameCard, where the new body is parsed in a template).
+function tnode(name, kids, attrs) {
+  if (typeof name === 'string' && kids === undefined) return {nodeType: 3, nodeName: '#text', nodeValue: name};
+  const n = {nodeType: 1, nodeName: name, childNodes: [], attrs: Object.assign({}, attrs || {})};
+  Object.defineProperty(n, 'attributes', {get() { return Object.keys(n.attrs).map(k => ({name: k, value: n.attrs[k]})); }});
+  n.getAttribute = k => (k in n.attrs ? n.attrs[k] : null);
+  n.setAttribute = (k, v) => { n.attrs[k] = String(v); };
+  n.removeAttribute = k => { delete n.attrs[k]; };
+  n.hasAttribute = k => k in n.attrs;
+  n.appendChild = c => { n.childNodes.push(c); return c; };
+  n.removeChild = c => { n.childNodes.splice(n.childNodes.indexOf(c), 1); return c; };
+  Object.defineProperty(n, 'firstChild', {get() { return n.childNodes[0] || null; }});
+  (kids || []).forEach(c => n.childNodes.push(c));
+  return n;
+}
+function tclone(c) { return c.nodeType === 3 ? tnode(c.nodeValue) : tnode(c.nodeName, c.childNodes.map(tclone), c.attrs); }
+
+test('T150-14 c gameMorph keeps every element: text, attributes and path d change in place; changed children are replaced', () => {
+  const doc = {importNode: c => tclone(c)};
+  const oldPath = tnode('path', [], {'class': 'ln', d: 'M0,20 L96,2'});
+  const oldDot = tnode('circle', [], {cx: '96', cy: '2', r: '2'});
+  const oldSvg = tnode('svg', [oldPath, oldDot], {'class': 'spark spark-cpu'});
+  const oldText = tnode('4%');
+  const dst = tnode('#frag', [tnode('div', [tnode('div', [oldText], {'class': 'gv'}), oldSvg], {'class': 'gtile'}), tnode('div', [tnode('a')])]);
+  const src = tnode('#frag', [
+    tnode('div', [tnode('div', [tnode('9%')], {'class': 'gv'}), tnode('svg', [tnode('path', [], {'class': 'ln', d: 'M0,18 L96,4'}), tnode('circle', [], {cx: '96', cy: '4', r: '2'})], {'class': 'spark spark-cpu'})], {'class': 'gtile'}),
+    tnode('div', [tnode('b', [tnode('x')]), tnode('c')]),
+  ]);
+  assert.strictEqual(page.gameMorph(dst, src, doc), true);
+  assert.strictEqual(dst.childNodes[0].childNodes[0].childNodes[0], oldText);
+  assert.strictEqual(oldText.nodeValue, '9%');
+  assert.strictEqual(dst.childNodes[0].childNodes[1], oldSvg);
+  assert.strictEqual(oldSvg.childNodes[0], oldPath);
+  assert.strictEqual(oldPath.attrs.d, 'M0,18 L96,4');
+  assert.strictEqual(oldDot.attrs.cy, '4');
+  // The div's children differed in number: they are copies of the new ones.
+  assert.deepStrictEqual(dst.childNodes[1].childNodes.map(c => c.nodeName), ['b', '#text']);
+  // A different number of top-level children is not merged: the caller rebuilds.
+  assert.strictEqual(page.gameMorph(tnode('#frag', [tnode('p')]), tnode('#frag', [tnode('p'), tnode('p')]), doc), false);
+  // An attribute the new node lacks is removed (the hover marker's "on" class goes with the next reading).
+  const x = tnode('#frag', [tnode('line', [], {'class': 'mk on', x1: '40'})]);
+  page.gameMorph(x, tnode('#frag', [tnode('line', [], {'class': 'mk'})]), doc);
+  assert.deepStrictEqual(x.childNodes[0].attrs, {'class': 'mk'});
+});

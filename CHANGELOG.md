@@ -9,6 +9,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Added
+- **60-second graphs on the Game card.** A tile for each of CPU, RAM, GPU and video memory shows its value and a graph of its last 60 seconds, scaled to its own data, with a hover box giving the reading under the pointer and the low and high. The FPS line gains the high and low of the last 60 seconds. SRRVRR keeps the readings, so a page refresh keeps them. `/stats` `games[]` gains `trend`. (#150)
+
 ## [1.4.0] - 2026-12-16
 
 ### Added

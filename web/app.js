@@ -498,15 +498,114 @@ function gamePlayingText(startedTs, nowMs) {
   if (!(m >= 1)) return 'playing under 1 min';
   return 'playing ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min');
 }
+// The use line's pieces, each with the trend field it draws: "CPU 4% (0.9 cores)", "RAM 11.0 GB", "GPU 34%", "Video memory 20.4 GB".
+// A number the row lacks is left out.
+function gameUseParts(g) {
+  const parts = [];
+  if (g.cpu != null) parts.push({kind: 'cpu', text: 'CPU ' + Math.round(g.cpu) + '%' + (g.cores != null ? ' (' + Number(g.cores).toFixed(1) + ' cores)' : '')});
+  if (g.mem != null) parts.push({kind: 'mem', text: 'RAM ' + gb(g.mem) + ' GB'});
+  if (g.gpu != null) parts.push({kind: 'gpu', text: 'GPU ' + Math.round(g.gpu) + '%'});
+  if (g.vram != null) parts.push({kind: 'vram', text: 'Video memory ' + gb(g.vram) + ' GB'});
+  return parts;
+}
 // "CPU 4% (0.9 cores) <dot> RAM 11.0 GB <dot> GPU 34% <dot> Video memory 20.4 GB"; a number the row lacks is left out.
 function gameUseText(g) {
-  const parts = [];
-  if (g.cpu != null) parts.push('CPU ' + Math.round(g.cpu) + '%' + (g.cores != null ? ' (' + Number(g.cores).toFixed(1) + ' cores)' : ''));
-  if (g.mem != null) parts.push('RAM ' + gb(g.mem) + ' GB');
-  if (g.gpu != null) parts.push('GPU ' + Math.round(g.gpu) + '%');
-  if (g.vram != null) parts.push('Video memory ' + gb(g.vram) + ' GB');
-  return parts.join(' ' + String.fromCharCode(183) + ' ');
+  return gameUseParts(g).map(p => p.text).join(' ' + String.fromCharCode(183) + ' ');
 }
+// --- Game graphs (#150): a tile per number with a 60-second graph, and the FPS high and low as text. `trend` comes from the
+// host's /stats and may be missing or hostile.
+const SPARK_KINDS = ['fps', 'cpu', 'gpu', 'mem', 'vram'];
+// {fps, cpu, gpu, mem, vram}: each an array of at most 60 finite numbers or nulls (the last 60 entries kept); anything else is [].
+function gameTrendOf(g) {
+  const t = g && typeof g === 'object' ? g.trend : null;
+  const ok = t !== null && typeof t === 'object' && !Array.isArray(t);
+  const out = {};
+  SPARK_KINDS.forEach(k => {
+    const a = ok && Array.isArray(t[k]) ? t[k].slice(-60) : [];
+    out[k] = a.map(v => (typeof v === 'number' && isFinite(v) ? v : null));
+  });
+  return out;
+}
+// The tiles, in the use line's order. FPS has no tile: it is a text line under them (current, then the 60 s high and low).
+const GAME_TILES = [{k: 'cpu', label: 'CPU'}, {k: 'mem', label: 'RAM'}, {k: 'gpu', label: 'GPU'}, {k: 'vram', label: 'Video memory'}];
+// The smallest range a graph spans, so a steady number is a steady line and not noise: 10 points, or 0.5 GB of memory.
+const GAME_SPAN = {cpu: 10, gpu: 10, fps: 10, mem: 536870912, vram: 536870912};
+const GAME_W = 96, GAME_H = 22;
+// A value as the tiles and the hover box show it: "13%", "9.0 GB", "135".
+function gameFmt(kind, v) { return kind === 'fps' ? String(Math.round(v)) : kind === 'cpu' || kind === 'gpu' ? Math.round(v) + '%' : gb(v) + ' GB'; }
+// The graph's scale: the data's own low and high, widened to GAME_SPAN around their middle; CPU and GPU kept inside 0 to 100.
+// null when there is no usable range (a span too large to compute): the line is then drawn flat in the middle.
+function gameScale(nums, kind) {
+  let lo = Math.min.apply(null, nums), hi = Math.max.apply(null, nums);
+  if (!isFinite(hi - lo)) return null;
+  const span = GAME_SPAN[kind] || 0;
+  if (hi - lo < span) { const m = lo / 2 + hi / 2; lo = m - span / 2; hi = m + span / 2; }
+  if (kind === 'cpu' || kind === 'gpu') {
+    if (lo < 0) { hi -= lo; lo = 0; }
+    if (hi > 100) { lo = Math.max(0, lo - (hi - 100)); hi = 100; }
+  }
+  return hi > lo && isFinite(hi - lo) ? {lo, hi} : null;
+}
+// The x of reading i of n in a graph (the newest at the right edge, a short history filling from the right).
+function gameX(i, n) { return (60 - n + i) * GAME_W / 59; }
+// A 96 by 22 inline SVG graph of `values` (oldest first): a soft fill, the line, a dot on the newest reading and the hover marker.
+// A null breaks the line. Fewer than 2 numbers draw only the (hidden) marker, keeping the size.
+function gameSpark(values, kind) {
+  const r1 = x => String(Math.round(x * 10) / 10);
+  const vals = Array.isArray(values) ? values.slice(-60).map(v => (typeof v === 'number' && isFinite(v) ? v : null)) : [];
+  const pct = kind === 'cpu' || kind === 'gpu';
+  const data = vals.map(v => (v !== null && pct ? Math.min(100, Math.max(0, v)) : v));
+  const nums = data.filter(v => v !== null);
+  const head = '<svg class="spark spark-' + kind + '" viewBox="0 0 ' + GAME_W + ' ' + GAME_H + '" width="' + GAME_W + '" height="' + GAME_H + '" aria-hidden="true">';
+  const mk = '<line class="mk" x1="0" x2="0" y1="0" y2="' + GAME_H + '"/>';
+  if (nums.length < 2) return head + mk + '</svg>';
+  const sc = gameScale(nums, kind), n = data.length;
+  const yOf = v => (sc ? (GAME_H - 2) - (GAME_H - 4) * ((v - sc.lo) / (sc.hi - sc.lo)) : GAME_H / 2);
+  let line = '', area = '', seg = [], last = null;
+  const flush = () => {
+    if (seg.length) {
+      line += 'M' + seg.join('L');
+      area += 'M' + seg[0].split(',')[0] + ',' + GAME_H + 'L' + seg.join('L') + 'L' + seg[seg.length - 1].split(',')[0] + ',' + GAME_H + 'Z';
+    }
+    seg = [];
+  };
+  data.forEach((v, i) => {
+    if (v === null) { flush(); return; }
+    last = r1(gameX(i, n)) + ',' + r1(yOf(v));
+    seg.push(last);
+  });
+  flush();
+  const dot = last.split(',');
+  return head + '<path class="ar" d="' + area + '"/><path class="ln" d="' + line + '"/><circle cx="' + dot[0] + '" cy="' + dot[1] + '" r="2"/>' + mk + '</svg>';
+}
+// The tiles as HTML: one per number the row has, with its label, its value and its graph. title="" keeps the row's own tooltip
+// (the game's programs) off the tiles, where the page's hover box is shown instead.
+function gameTilesHtml(g) {
+  const tr = gameTrendOf(g);
+  return '<div class="gtiles">' + GAME_TILES.filter(t => g[t.k] != null).map(t => {
+    const v = Number(g[t.k]);
+    const val = isFinite(v) ? gameFmt(t.k, v) + (t.k === 'cpu' && g.cores != null && isFinite(Number(g.cores)) ? ' <span class="sub">' + Number(g.cores).toFixed(1) + ' cores</span>' : '') : '';
+    return '<div class="gtile" data-k="' + t.k + '" title=""><div class="gl">' + t.label + '</div><div class="gv">' + val + '</div>' + gameSpark(tr[t.k], t.k) + '</div>';
+  }).join('') + '</div>';
+}
+// The hover box for one graph: the reading at `frac` (0 to 1 across the graph; null for the newest), how long ago it was, and the
+// low and high of the last 60 s. {html, x} with x the marker's position in the graph, or null when the graph has no readings.
+function gameTipAt(g, kind, frac) {
+  const vals = gameTrendOf(g)[kind] || [];
+  const pct = kind === 'cpu' || kind === 'gpu';
+  const data = vals.map(v => (v !== null && pct ? Math.min(100, Math.max(0, v)) : v));
+  const nums = data.filter(v => v !== null);
+  if (!nums.length) return null;
+  const n = data.length;
+  let at = n - 1;
+  if (typeof frac === 'number' && isFinite(frac)) at = Math.max(0, Math.min(n - 1, Math.round(Math.max(0, Math.min(1, frac)) * 59) - (60 - n)));
+  const v = data[at], ago = n - 1 - at;
+  const label = kind === 'fps' ? 'FPS' : (GAME_TILES.find(t => t.k === kind) || {label: kind}).label;
+  return {x: Math.round(gameX(at, n) * 10) / 10,
+    html: '<b>' + esc(label) + '</b> ' + (v === null ? 'no reading' : gameFmt(kind, v)) + ' <span class="sub">' + (ago ? ago + ' s ago' : 'now') + '</span><br>' +
+      '<span class="sub">Last 60 s: low</span> ' + gameFmt(kind, Math.min.apply(null, nums)) + ' <span class="sub">high</span> ' + gameFmt(kind, Math.max.apply(null, nums))};
+}
+function gameHasTrend(g) { return g.trend !== null && typeof g.trend === 'object' && !Array.isArray(g.trend); }
 // The icon shown when the game has none (Lucide gamepad-2, ISC license; see the README).
 const GAME_PAD_SVG = '<svg class="gicon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="11" y2="11"/>' +
@@ -527,15 +626,30 @@ function gameTitle(g) {
 // The icon URL, or '' (the gamepad) when the app number is not 1 to 10 digits: another machine's /stats may hold anything.
 function gameIconUrl(base, g) { return /^[0-9]{1,10}$/.test(String(g.appId)) ? gameArtUrl(base, g.appId) : ''; }
 // The text part of a row (everything but the icon): the name line, the FPS line and the use line.
+// The FPS line's text with a trend: the current reading, then the high and low of the last 60 s, then the rest of the line.
+// "135 FPS (60 s high 137, low 88) <dot> 1% low 55 <dot> ...". RivaTuner off or waiting: its message, with the high and low
+// while the last 60 s hold a reading. No readings: the line as before.
+function gameFpsTrendText(g, fps) {
+  const nums = gameTrendOf(g).fps.filter(v => v !== null);
+  if (!nums.length || !fps.text) return fps.text;
+  const hl = '60 s high ' + Math.round(Math.max.apply(null, nums)) + ', low ' + Math.round(Math.min.apply(null, nums));
+  const m = g.fpsState === 'ok' ? /^(-?[0-9]+ FPS)(.*)$/.exec(fps.text) : null;
+  if (m) return m[1] + ' (' + hl + ')' + m[2];
+  return fps.text + ' (' + hl + ')';
+}
+// The body: the name line, then with a trend the tiles and the FPS line under them; without one (an older host) the v1.4.0 lines.
 function gameBodyHtml(g, nowMs) {
   const fps = gameFpsText(g) || {text: '', dim: false};
   const held = heldBackText(g);
   const use = gameUseText(g);
+  const trended = gameHasTrend(g);
   const playing = gamePlayingText(g.startedTs, nowMs);
-  return '<div><strong>' + esc(g.name) + '</strong>' + (playing ? ' <span class="sub">' + esc(playing) + '</span>' : '') +
-    (held ? ' <span class="badge">' + esc(held) + '</span>' : '') + '</div>' +
-    (fps.text ? '<div' + (fps.dim ? ' class="sub"' : '') + '>' + esc(fps.text) + '</div>' : '') +
-    (use ? '<div class="sub">' + esc(use) + '</div>' : '');
+  const cls = [trended ? 'gfps' : '', fps.dim ? 'sub' : ''].filter(Boolean).join(' ');
+  const fpsLine = text => (text ? '<div' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(text) + '</div>' : '');
+  const head = '<div><strong>' + esc(g.name) + '</strong>' + (playing ? ' <span class="sub">' + esc(playing) + '</span>' : '') +
+    (held ? ' <span class="badge">' + esc(held) + '</span>' : '') + '</div>';
+  if (trended) return head + (use ? gameTilesHtml(g) : '') + fpsLine(gameFpsTrendText(g, fps));
+  return head + fpsLine(fps.text) + (use ? '<div class="sub">' + esc(use) + '</div>' : '');
 }
 function gameRowHtml(g, base, nowMs) {
   const url = gameIconUrl(base, g);
@@ -558,12 +672,72 @@ function gameRowMake(doc, url) {
     row.innerHTML = GAME_PAD_SVG;
   }
   row.appendChild(body);
-  return {url, row, body, bodyHtml: null, title: null};
+  return {url, row, body, html: null, title: null};
 }
 // Renders from the reading passed in. Each game keeps its row (by app number and icon URL) from one reading to the next and only
 // its text parts are updated when they change. Hidden when no game runs (or an older host sends no `games`). The time is the
 // host's own clock (s.ts), so the two machines' clocks never disagree about "playing".
 const gameRowsOf = new WeakMap();
+// The game each row element last showed, for the hover box; and the cards whose hover is wired, with the pointer's last place.
+const gameOfRow = new WeakMap();
+const gameHover = new WeakMap();
+// Shows the hover box for the tile under (cx, cy), or hides it. Over a graph the box gives the reading under the pointer and a
+// marker line shows where it is; elsewhere on the tile it gives the newest reading.
+function gameHoverAt(el, cx, cy) {
+  const doc = el.ownerDocument || document;
+  const st = gameHover.get(el);
+  if (!st) return;
+  Array.prototype.forEach.call(el.querySelectorAll('line.mk.on'), m => m.setAttribute('class', 'mk'));
+  const hit = st.inside ? doc.elementFromPoint(cx, cy) : null;
+  const tile = hit && hit.closest ? hit.closest('.gtile') : null;
+  const row = tile && el.contains(tile) ? tile.closest('.gamerow') : null;
+  const g = row ? gameOfRow.get(row) : null;
+  const kind = tile ? tile.getAttribute('data-k') : null;
+  const svg = tile ? tile.querySelector('svg.spark') : null;
+  let frac = null;
+  if (svg) {
+    const r = svg.getBoundingClientRect();
+    if (r.width > 0 && cx >= r.left - 4 && cx <= r.right + 4) frac = (cx - r.left) / r.width;
+  }
+  const t = g && kind ? gameTipAt(g, kind, frac) : null;
+  if (!t) { st.tip.hidden = true; return; }
+  const mk = frac !== null && svg ? svg.querySelector('line.mk') : null;
+  if (mk) { mk.setAttribute('x1', t.x); mk.setAttribute('x2', t.x); mk.setAttribute('class', 'mk on'); }
+  st.tip.innerHTML = t.html;
+  st.tip.hidden = false;
+  const pos = tipPosition(cx, cy, st.tip.offsetWidth, st.tip.offsetHeight, innerWidth, innerHeight);
+  st.tip.style.left = pos.left + 'px'; st.tip.style.top = pos.top + 'px';
+}
+// Wires the hover box to a card once (browsers only: it needs elementFromPoint). The box is the page's own, like the graphs' marker tip.
+function gameHoverWire(el) {
+  const doc = el.ownerDocument || document;
+  if (gameHover.has(el) || typeof doc.elementFromPoint !== 'function' || typeof el.addEventListener !== 'function' || !doc.body) return;
+  const tip = doc.createElement('div');
+  tip.className = 'marktip'; tip.hidden = true;
+  doc.body.appendChild(tip);
+  const st = {tip, inside: false, cx: 0, cy: 0};
+  gameHover.set(el, st);
+  el.addEventListener('pointermove', e => { st.inside = true; st.cx = e.clientX; st.cy = e.clientY; gameHoverAt(el, st.cx, st.cy); });
+  el.addEventListener('pointerleave', () => { st.inside = false; gameHoverAt(el, st.cx, st.cy); });
+}
+// Copies the child nodes of `src` onto those of `dst` in place: text values and attributes are updated, elements are kept. An
+// element whose children differ in number or kind gets copies of the new ones. Returns false when `dst`'s own children differ.
+function gameMorph(dst, src, doc) {
+  const a = dst.childNodes, b = src.childNodes;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < b.length; i++) {
+    const x = a[i], y = b[i];
+    if (x.nodeType !== y.nodeType || (x.nodeType === 1 && x.nodeName !== y.nodeName)) return false;
+    if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; continue; }
+    Array.prototype.slice.call(y.attributes).forEach(n => { if (x.getAttribute(n.name) !== n.value) x.setAttribute(n.name, n.value); });
+    Array.prototype.slice.call(x.attributes).forEach(n => { if (!y.hasAttribute(n.name)) x.removeAttribute(n.name); });
+    if (!gameMorph(x, y, doc)) {
+      while (x.firstChild) x.removeChild(x.firstChild);
+      Array.prototype.slice.call(y.childNodes).forEach(c => x.appendChild(doc.importNode(c, true)));
+    }
+  }
+  return true;
+}
 function renderGameCard(el, s, base) {
   if (!el) return;
   const games = (s && Array.isArray(s.games) ? s.games : []).filter(g => g && typeof g === 'object');
@@ -579,13 +753,26 @@ function renderGameCard(el, s, base) {
     else { rec = gameRowMake(doc, url); rec.appId = String(g.appId); }
     const title = gameTitle(g), bodyHtml = gameBodyHtml(g, nowMs);
     if (rec.title !== title) { rec.row.setAttribute('title', title); rec.title = title; }
-    if (rec.bodyHtml !== bodyHtml) { rec.body.innerHTML = bodyHtml; rec.bodyHtml = bodyHtml; }
+    gameOfRow.set(rec.row, g);
+    // In a browser the new body is parsed aside and copied onto the old one node by node (text, attributes, path d), so the
+    // numbers and lines move while every element stays under the pointer. Elsewhere (no template element) it is rebuilt.
+    if (rec.html !== bodyHtml) {
+      const t = rec.html != null && typeof doc.createElement === 'function' ? doc.createElement('template') : null;
+      let done = false;
+      if (t && t.content && t.content.childNodes && rec.body.childNodes) { t.innerHTML = bodyHtml; done = gameMorph(rec.body, t.content, doc); }
+      if (!done) rec.body.innerHTML = bodyHtml;
+      rec.html = bodyHtml;
+    }
     next.push(rec);
   });
   old.forEach(r => el.removeChild(r.row));
   next.forEach((r, i) => { if (el.children[i] !== r.row) el.insertBefore(r.row, el.children[i] || null); });
   gameRowsOf.set(el, next);
   el.hidden = !games.length;
+  // The hover box follows the new reading while the pointer rests on a tile.
+  gameHoverWire(el);
+  const st = gameHover.get(el);
+  if (st && st.inside) gameHoverAt(el, st.cx, st.cy);
 }
 
 // --- FPS (#141): the FPS line of a game's row.
