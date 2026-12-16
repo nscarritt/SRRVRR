@@ -990,7 +990,7 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 
 | Id | Req | Lvl | Inputs | Expected | Asset |
 |---|---|---|---|---|---|
-| T113-01 | MT1 | U | `normalizeLayout` with nothing saved | The default: 11 tiles in order, default sizes, none hidden | - |
+| T113-01 | MT1 | U | `normalizeLayout` with nothing saved | The default: 12 tiles in order (11 before the Game card in v1.4.0), default sizes, none hidden | - |
 | T113-02 | MT1 | U | Corrupt JSON, a list, `null`, a number, a newer version, a huge string | The default each time; never a throw | - |
 | T113-03 | MT1 | U | A layout with an unknown id, a repeated id, a bad size, a non-boolean hidden, and tiles missing | Repaired: unknown and repeated dropped, defaults for bad values, each missing tile straight after the nearest tile before it in the default order (#154; it was appended) | - |
 | T113-04 | MT2 | U | `shiftTile` by -1 at the start, +2, +5 at the end, -100, an unknown id | Moves by places, stops at the ends, input never changed | - |

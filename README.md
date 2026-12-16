@@ -731,8 +731,8 @@ goes to Discord. Game names and Steam app numbers appear only on the live page: 
 list or Discord.
 
 **Where it sits in your layout.** The Game card is the first wide card, after Network. If you have already arranged the
-page ([Arranging the page](#arranging-the-page)), it goes straight after Network in your layout too (from v1.5.1;
-before that it was added at the end); use Edit layout to move or hide it.
+page ([Arranging the page](#arranging-the-page)), it goes straight after Network in your layout too, or after the nearest tile before it that your layout has (from
+v1.5.1; before that it was added at the end); use Edit layout to move or hide it.
 
 **In `/stats` (Workstation only):** `games` is an array, empty when no game runs. Each game is
 

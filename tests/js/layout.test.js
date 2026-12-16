@@ -56,7 +56,7 @@ test('T113-03 a layout is repaired: unknown and repeated ids dropped, bad values
   // Each missing tile follows the nearest tile before it in the default order: storage and flagged after procs, the rest after cpu.
   eq(ids(l), ['procs', 'storage', 'flagged', 'cpu', 'mem', 'gpu', 'vram', 'net', 'game', 'activity', 'ai', 'top']);
   eq(l.tiles[0], { id: 'procs', size: 'half', hidden: true });
-  eq(l.tiles[1], { id: 'cpu', size: 'half', hidden: false });
+  eq(l.tiles.find(t => t.id === 'cpu'), { id: 'cpu', size: 'half', hidden: false });
   assert.strictEqual(l.tiles.find(t => t.id === 'storage').size, 'wide');
 });
 
