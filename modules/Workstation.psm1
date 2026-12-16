@@ -729,7 +729,7 @@ function Get-AiWatchEvents {
 # Spotting a running game from Steam's own "running" mark, its processes, its numbers and its start and end
 # (docs/specs/2026-12-15-srrvrr-game-card-design.md, sections 2 and 3). Every reading comes through the $Readers the
 # context holds. The slow sampler works out a game's slow numbers and writes the game link's Games; the fast sampler
-# adds GPU % and FPS and is the only writer of $State.games. Stubs until the story's tasks land.
+# adds GPU % and FPS and is the only writer of $State.games.
 
 # The library folders in Steam's libraryfolders.vdf ("path" values, \\ unescaped to \), as a list of strings.
 function ConvertFrom-SteamLibraryFolders {
@@ -805,38 +805,189 @@ function New-GameWatch {
 }
 
 # The games running now, as sessions: @{ AppId; Name; Pids = [int[]]; Procs = @(@{ name; count }); StartedTs = [long] }, unrolled.
+# A session starts when Steam marks the app running and a process is in its folder, and ends when either stops; its
+# StartedTs is the earliest process start seen when it began, and stays. Each app's folder is resolved once and kept
+# (a $null answer too). NowMs is only the start time to use when no process has a readable start time.
 function Update-GameSessions {
-    param([hashtable]$Watch, [object[]]$Running, [string]$SteamPath, [scriptblock]$ReadText, [object[]]$Processes)
-    return
+    param([hashtable]$Watch, [object[]]$Running, [string]$SteamPath, [scriptblock]$ReadText, [object[]]$Processes, [long]$NowMs = 0)
+    $live = @{}
+    foreach ($app in @($Running)) {
+        if ($null -eq $app) { continue }
+        $id = [int]$app.AppId
+        if (-not $Watch.Folders.ContainsKey($id)) {
+            $Watch.Folders[$id] = Resolve-SteamGameFolder -AppId $id -SteamPath $SteamPath -ReadText $ReadText
+        }
+        $folder = $Watch.Folders[$id]
+        if (-not $folder) { continue }
+        $procs = @(Select-GameProcesses -Folder $folder -Processes $Processes)
+        if ($procs.Count -eq 0) { continue }
+        if (-not $Watch.Sessions.ContainsKey($id)) {
+            $starts = @($procs | Where-Object { $_.StartMs -gt 0 } | ForEach-Object { $_.StartMs })
+            $Watch.Sessions[$id] = @{ StartedTs = $(if ($starts.Count) { [long]($starts | Measure-Object -Minimum).Minimum } else { [long]$NowMs }) }
+        }
+        $live[$id] = $true
+        $counts = @{}
+        foreach ($p in $procs) { $counts[[string]$p.Name] = 1 + [int]$counts[[string]$p.Name] }
+        $groups = @($counts.Keys | Sort-Object | ForEach-Object { @{ name = [string]$_; count = [int]$counts[$_] } })
+        @{ AppId = $id; Name = $(if ($app.Name) { [string]$app.Name } else { $null })
+           Pids = [int[]]@($procs | ForEach-Object { $_.Id } | Sort-Object); Procs = $groups; StartedTs = [long]$Watch.Sessions[$id].StartedTs }
+    }
+    foreach ($id in @($Watch.Sessions.Keys)) { if (-not $live.ContainsKey($id)) { $Watch.Sessions.Remove($id) } }
 }
 
-# The game's CPU, cores used, RAM and video memory, summed over its process ids from two counter snapshots.
+# The game's CPU, cores used, RAM and video memory, summed over its process ids from two counter snapshots. Like
+# Get-TopPrograms, but by process id: cpu is the share of the whole machine (each process's % Processor Time over
+# Cores, no previous reading gives 0), cores is that as cores (1.0 = one core flat out), mem is Working Set - Private,
+# vram is GPU Process Memory Dedicated Usage on the chosen card.
 function Get-GameSlowNumbers {
     param([int[]]$Pids, $Previous, $Current, [int]$Cores, [string]$GpuLuid)
-    @{ cpu = 0.0; cores = 0.0; mem = [long]0; vram = [long]0 }
+    $cpu = 0.0; $mem = [long]0; $vram = [long]0
+    $want = @{}
+    foreach ($p in @($Pids)) { $want[[int]$p] = $true }
+    if ($Current -and $Current.Contains('Process') -and $want.Count) {
+        $proc = $Current['Process']
+        $oldProc = if ($Previous -and $Previous.Contains('Process')) { $Previous['Process'] } else { $null }
+        $oldCpu = @{}   # process id -> the previous % Processor Time sample
+        if ($oldProc -and $Cores -gt 0 -and $oldProc.Contains('ID Process') -and $oldProc.Contains('% Processor Time')) {
+            foreach ($k in @($oldProc['ID Process'].Keys)) {
+                if ($oldProc['% Processor Time'].Contains($k)) { $oldCpu[[int]$oldProc['ID Process'][$k].RawValue] = $oldProc['% Processor Time'][$k].Sample }
+            }
+        }
+        if ($proc.Contains('ID Process')) {
+            foreach ($inst in @($proc['ID Process'].Keys)) {
+                $id = [int]$proc['ID Process'][$inst].RawValue
+                if (-not $want.ContainsKey($id)) { continue }
+                if ($proc.Contains('Working Set - Private') -and $proc['Working Set - Private'].Contains($inst)) { $mem += [long]$proc['Working Set - Private'][$inst].RawValue }
+                if ($Cores -gt 0 -and $oldCpu.ContainsKey($id) -and $proc.Contains('% Processor Time') -and $proc['% Processor Time'].Contains($inst)) {
+                    try {
+                        $v = [Diagnostics.CounterSample]::Calculate($oldCpu[$id], $proc['% Processor Time'][$inst].Sample) / $Cores
+                        if ($v -ge 0 -and -not [double]::IsNaN($v)) { $cpu += $v }
+                    } catch { $null = $_ }   # not comparable: no number from this process
+                }
+            }
+        }
+    }
+    if ($Current -and $Current.Contains('GPU Process Memory') -and $Current['GPU Process Memory'].Contains('Dedicated Usage') -and $want.Count) {
+        $ded = $Current['GPU Process Memory']['Dedicated Usage']
+        foreach ($k in $ded.Keys) {
+            if ($k -notmatch '^pid_(\d+)_luid_(\w+?_\w+?)_phys_\d+') { continue }
+            if ($GpuLuid -and $Matches[2] -ne $GpuLuid) { continue }
+            if ($want.ContainsKey([int]$Matches[1])) { $vram += [long]$ded[$k].RawValue }
+        }
+    }
+    @{ cpu = [math]::Round($cpu, 1); cores = [math]::Round($cpu * $Cores / 100.0, 1); mem = $mem; vram = $vram }
 }
 
-# The game's GPU %: Get-GpuUsage's ByProcess shape, per engine summed over the pids, then the busiest engine.
+# The game's GPU %: Get-GpuUsage's ByProcess shape (process id -> engine -> utilization), per engine summed over the
+# pids, then the busiest engine, at most 100.
 function Get-GameGpuPercent {
     param([int[]]$Pids, [hashtable]$GpuByProcess)
-    0.0
+    if (-not $GpuByProcess) { return 0.0 }
+    $engines = @{}
+    foreach ($p in @($Pids)) {
+        if (-not $GpuByProcess.ContainsKey([int]$p)) { continue }
+        foreach ($e in $GpuByProcess[[int]$p].Keys) {
+            if (-not $engines.ContainsKey($e)) { $engines[$e] = 0.0 }
+            $engines[$e] += [double]$GpuByProcess[[int]$p][$e]
+        }
+    }
+    $best = 0.0
+    foreach ($v in $engines.Values) { if ($v -gt $best) { $best = $v } }
+    [math]::Min(100.0, $best)
 }
 
 # The slow sampler's pass for games: reads Steam only while an app is marked running, and writes Link.Games whole.
+# SteamApps (a registry read) is the mark itself; SteamPath and GameProcesses are read only when an app is marked.
 function Update-WorkstationGames {
     param([hashtable]$State, [hashtable]$Context, $Snapshot, [long]$NowMs)
+    $link = $Context.GameLink
+    $readers = $Context.Readers
+    # The GPU's mean since the last pass (the fast sampler adds a sample a second), then start again.
+    $mean = $null
+    [System.Threading.Monitor]::Enter($link.SyncRoot)
+    try {
+        $g5 = $link.Gpu5
+        if ($g5 -and $g5.N -gt 0) { $mean = [double]($g5.Sum / $g5.N) }
+        $link.Gpu5 = @{ Sum = 0.0; N = 0 }
+    } finally { [System.Threading.Monitor]::Exit($link.SyncRoot) }
+    if ($null -eq $mean) { $mean = if ($null -ne $State['gpu']) { [double]$State['gpu'] } else { 0.0 } }
+
+    $running = @(Select-RunningSteamApps -Apps @(& $readers.SteamApps))
+    $steamPath = $null; $procs = @()
+    if ($running.Count) {
+        $steamPath = [string](& $readers.SteamPath)
+        $procs = @(& $readers.GameProcesses)
+    }
+    $sessions = @(Update-GameSessions -Watch $Context.GameWatch -Running $running -SteamPath $steamPath -ReadText $readers.ReadText -Processes $procs -NowMs $NowMs)
+
+    $rows = New-Object System.Collections.Generic.List[object]
+    $live = @{}
+    foreach ($s in $sessions) {
+        $live[$s.AppId] = $true
+        $n = Get-GameSlowNumbers -Pids $s.Pids -Previous $Context.Previous -Current $Snapshot -Cores $Context.Cores -GpuLuid $Context.GpuLuid
+        if (-not $Context.HeldBack.ContainsKey($s.AppId)) { $Context.HeldBack[$s.AppId] = New-HeldBackWatch }
+        $held = ''
+        try {
+            $held = [string](Get-GameHeldBack -Watch $Context.HeldBack[$s.AppId] -Pids $s.Pids -ThreadReader $readers.GameThreads -NowMs $NowMs `
+                -Gpu $mean -Limits @($State['gpuLimits'] | Where-Object { $_ }) -Spill ([bool]$State['gpuSpill']))
+        } catch { $held = '' }   # the badge is a nicety: never lose the card for it
+        $name = if ($s.Name) { [string]$s.Name } else { 'Steam app' }
+        $rows.Add(@{ appId = [int]$s.AppId; name = $name; startedTs = [long]$s.StartedTs; pids = [int[]]$s.Pids; procs = @($s.Procs)
+                     cpu = $n.cpu; cores = $n.cores; mem = $n.mem; vram = $n.vram; heldBack = $held })
+        $link.Seen[[string]$s.AppId] = $true
+    }
+    foreach ($id in @($Context.HeldBack.Keys)) { if (-not $live.ContainsKey($id)) { $Context.HeldBack.Remove($id) } }
+    $link.Games = $rows.ToArray()   # a new array each pass: the fast sampler reads it whole
 }
 
 # The fast sampler's pass for games: adds each game's GPU % and FPS to the link's rows and publishes $State.games.
+# seenTs (when this row was published) lets Get-GameEvents work out how long a game ran without reading a clock.
 function Invoke-GameFastTick {
     param([hashtable]$State, [hashtable]$Link, [hashtable]$GpuByProcess, [hashtable]$Fps, [scriptblock]$FpsReader, [long]$NowMs)
-    $State.games = @()
+    [System.Threading.Monitor]::Enter($Link.SyncRoot)
+    try {
+        $g5 = $Link.Gpu5
+        $g5.Sum = [double]$g5.Sum + $(if ($null -ne $State['gpu']) { [double]$State['gpu'] } else { 0.0 })
+        $g5.N = [int]$g5.N + 1
+    } finally { [System.Threading.Monitor]::Exit($Link.SyncRoot) }
+    $out = New-Object System.Collections.Generic.List[object]
+    $apps = @{}
+    foreach ($row in @($Link.Games)) {
+        if ($null -eq $row) { continue }
+        $apps[[int]$row.appId] = $true
+        $f = Update-GameFps -Fps $Fps -AppId ([int]$row.appId) -Pids ([int[]]@($row.pids)) -Reader $FpsReader -NowMs $NowMs
+        $g = @{}
+        foreach ($k in $row.Keys) { if ($k -ne 'pids') { $g[$k] = $row[$k] } }
+        $g.gpu = [math]::Round((Get-GameGpuPercent -Pids ([int[]]@($row.pids)) -GpuByProcess $GpuByProcess), 1)
+        foreach ($k in 'fpsState', 'fps', 'frameMs', 'low1', 'resX', 'resY', 'api') { $g[$k] = $f[$k] }
+        if ($null -ne $g.fps) { $g.fps = [math]::Round([double]$g.fps, 1) }
+        if ($null -ne $g.low1) { $g.low1 = [math]::Round([double]$g.low1, 1) }
+        if ($null -ne $g.frameMs) { $g.frameMs = [math]::Round([double]$g.frameMs, 2) }
+        $g.seenTs = [long]$NowMs
+        $out.Add($g)
+    }
+    if ($Fps) { foreach ($k in @($Fps.Keys)) { if (-not $apps.ContainsKey([int]$k)) { $Fps.Remove($k) } } }
+    $State.games = $out.ToArray()
 }
 
 # game-start and game-stop between two detection readings, keyed by startedTs. No name or Steam app number in Data.
+# The minutes of a game are from startedTs to the last time its row was published (seenTs), at least 1.
 function Get-GameEvents {
     param([object]$Old, [object]$New)
-    return
+    if ($Old -isnot [System.Collections.IDictionary] -or $New -isnot [System.Collections.IDictionary]) { return }
+    if (-not $Old.Contains('games') -or -not $New.Contains('games')) { return }
+    $was = @{}; $is = @{}
+    foreach ($g in @($Old['games'])) { if ($g) { $was[[long]$g['startedTs']] = $g } }
+    foreach ($g in @($New['games'])) { if ($g) { $is[[long]$g['startedTs']] = $g } }
+    foreach ($ts in @($is.Keys | Sort-Object)) {
+        if (-not $was.ContainsKey($ts)) { @{ Type = 'game-start'; Data = @{}; Key = "game-start|$ts" } }
+    }
+    foreach ($ts in @($was.Keys | Sort-Object)) {
+        if ($is.ContainsKey($ts)) { continue }
+        $end = $was[$ts]['seenTs']
+        $min = if ($null -ne $end) { [math]::Round(([long]$end - $ts) / 60000.0) } else { 1 }
+        @{ Type = 'game-stop'; Data = @{ minutes = [int][math]::Max(1, $min) }; Key = "game-stop|$ts" }
+    }
 }
 
 # The startup line for Steam: found, or not.

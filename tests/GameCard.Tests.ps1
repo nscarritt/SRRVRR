@@ -103,12 +103,250 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
         $r[1].Name | Should -BeNullOrEmpty
         @(Select-RunningSteamApps -Apps $null).Count | Should -Be 0
     }
-    It 'T140-07 Update-GameSessions: launcher and game start, launcher exits, game exits' -Skip {}
-    It 'T140-08 Update-GameSessions: marked running with no process; a process but no mark; two apps at once' -Skip {}
-    It 'T140-09 Get-GameSlowNumbers on two recorded snapshots sums only the game''s pids' -Skip {}
-    It 'T140-10 Get-GameGpuPercent with two pids on two engines' -Skip {}
-    It 'T140-11 Invoke-GameFastTick publishes the link''s rows with gpu and the FPS fields, without pids' -Skip {}
-    It 'T140-12 Get-GameEvents for a start, no change and a stop after 72 minutes' -Skip {}
+    It 'T140-07 Update-GameSessions: launcher and game start, launcher exits, game exits' {
+        $files = @{
+            'C:\Steam\steamapps\libraryfolders.vdf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'libraryfolders.vdf') -Raw)
+            'C:\Steam\steamapps\appmanifest_1174180.acf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'appmanifest_1174180.acf') -Raw)
+        }
+        $calls = @{ n = 0 }
+        $read = { param($p) $calls.n++; if ($files.ContainsKey($p)) { $files[$p] } else { $null } }.GetNewClosure()
+        $dir = 'C:\Steam\steamapps\common\Red Dead Redemption 2'
+        $launcher = @{ Id = 10; Name = 'PlayRDR2'; Path = "$dir\PlayRDR2.exe"; StartMs = 1000 }
+        $game = @{ Id = 11; Name = 'RDR2'; Path = "$dir\RDR2.exe"; StartMs = 5000 }
+        $game2 = @{ Id = 12; Name = 'RDR2'; Path = "$dir\RDR2.exe"; StartMs = 5100 }
+        $running = @(@{ AppId = 1174180; Name = 'Red Dead Redemption 2' })
+        $watch = New-GameWatch
+        $watch.Folders | Should -BeOfType [hashtable]
+        $watch.Sessions | Should -BeOfType [hashtable]
+
+        # The launcher alone: the session starts from its start time.
+        $r = @(Update-GameSessions -Watch $watch -Running $running -SteamPath 'C:\Steam' -ReadText $read -Processes @($launcher))
+        $r.Count | Should -Be 1
+        $r[0].AppId | Should -Be 1174180
+        $r[0].AppId | Should -BeOfType [int]
+        $r[0].Name | Should -BeExactly 'Red Dead Redemption 2'
+        $r[0].StartedTs | Should -Be 1000
+        $r[0].StartedTs | Should -BeOfType [long]
+        @($r[0].Pids) | Should -Be @(10)
+        # The launcher and the game: still one session, the same start.
+        $r = @(Update-GameSessions -Watch $watch -Running $running -SteamPath 'C:\Steam' -ReadText $read -Processes @($launcher, $game, $game2, @{ Id = 99; Name = 'chrome'; Path = 'C:\Chrome\chrome.exe'; StartMs = 1 }))
+        $r.Count | Should -Be 1
+        $r[0].StartedTs | Should -Be 1000
+        @($r[0].Pids | Sort-Object) | Should -Be @(10, 11, 12)
+        $r[0].Pids | Should -BeOfType [int]
+        $p = @($r[0].Procs | Sort-Object { $_.name })
+        $p.Count | Should -Be 2
+        $p[0].name | Should -BeExactly 'PlayRDR2'; $p[0].count | Should -Be 1
+        $p[1].name | Should -BeExactly 'RDR2'; $p[1].count | Should -Be 2
+        $afterTwo = $calls.n
+        # The launcher exits while the game keeps running: one session, its start time kept.
+        $r = @(Update-GameSessions -Watch $watch -Running $running -SteamPath 'C:\Steam' -ReadText $read -Processes @($game))
+        $r.Count | Should -Be 1
+        $r[0].StartedTs | Should -Be 1000 -Because 'the session keeps the start time it began with'
+        @($r[0].Pids) | Should -Be @(11)
+        $calls.n | Should -Be $afterTwo -Because 'the folder is resolved once per app'
+        # The game exits: no session. A later start is a new session from its own earliest process.
+        @(Update-GameSessions -Watch $watch -Running $running -SteamPath 'C:\Steam' -ReadText $read -Processes @()).Count | Should -Be 0
+        $r = @(Update-GameSessions -Watch $watch -Running $running -SteamPath 'C:\Steam' -ReadText $read -Processes @($game2))
+        $r[0].StartedTs | Should -Be 5100
+        # Steam clears the mark while the process is still there: no session.
+        @(Update-GameSessions -Watch $watch -Running @() -SteamPath 'C:\Steam' -ReadText $read -Processes @($game2)).Count | Should -Be 0
+        $watch.Sessions.Count | Should -Be 0
+    }
+    It 'T140-08 Update-GameSessions: marked running with no process; a process but no mark; two apps at once; a folder that is not found' {
+        $files = @{
+            'C:\Steam\steamapps\libraryfolders.vdf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'libraryfolders.vdf') -Raw)
+            'C:\Steam\steamapps\appmanifest_892970.acf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'appmanifest_892970.acf') -Raw)
+            'C:\Steam\steamapps\appmanifest_1174180.acf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'appmanifest_1174180.acf') -Raw)
+        }
+        $calls = @{ n = 0 }
+        $read = { param($p) $calls.n++; if ($files.ContainsKey($p)) { $files[$p] } else { $null } }.GetNewClosure()
+        $valheim = @{ AppId = 892970; Name = 'Valheim' }
+        $rdr = @{ AppId = 1174180; Name = 'Red Dead Redemption 2' }
+        $vProc = @{ Id = 1; Name = 'valheim'; Path = 'C:\Steam\steamapps\common\Valheim\valheim.exe'; StartMs = 300 }
+        $rProc = @{ Id = 2; Name = 'RDR2'; Path = 'C:\Steam\steamapps\common\Red Dead Redemption 2\RDR2.exe'; StartMs = 200 }
+        $wallpaper = @{ Id = 3; Name = 'wallpaper64'; Path = 'C:\Steam\steamapps\common\wallpaper_engine\bin\wallpaper64.exe'; StartMs = 50 }
+        $watch = New-GameWatch
+        @(Update-GameSessions -Watch $watch -Running @($valheim) -SteamPath 'C:\Steam' -ReadText $read -Processes @($wallpaper)).Count | Should -Be 0 -Because 'marked running, no process'
+        @(Update-GameSessions -Watch $watch -Running @() -SteamPath 'C:\Steam' -ReadText $read -Processes @($wallpaper, $vProc)).Count | Should -Be 0 -Because 'a process, but not marked'
+        $r = @(Update-GameSessions -Watch $watch -Running @($valheim, $rdr) -SteamPath 'C:\Steam' -ReadText $read -Processes @($wallpaper, $vProc, $rProc))
+        $r.Count | Should -Be 2
+        ($r | Where-Object { $_.AppId -eq 892970 }).StartedTs | Should -Be 300
+        ($r | Where-Object { $_.AppId -eq 1174180 }).StartedTs | Should -Be 200
+        # An app Steam marks but whose manifest isn't found: no session, and the answer ($null) is kept, not read again.
+        $unknown = @{ AppId = 4242; Name = 'Elsewhere' }
+        @(Update-GameSessions -Watch $watch -Running @($unknown) -SteamPath 'C:\Steam' -ReadText $read -Processes @($wallpaper)).Count | Should -Be 0
+        $watch.Folders.ContainsKey(4242) | Should -BeTrue
+        $n = $calls.n
+        @(Update-GameSessions -Watch $watch -Running @($unknown) -SteamPath 'C:\Steam' -ReadText $read -Processes @($wallpaper)).Count | Should -Be 0
+        $calls.n | Should -Be $n
+    }
+    It 'T140-08 Update-WorkstationGames reads Steam only while an app is marked, writes Link.Games whole and sets Link.Seen' {
+        $files = @{
+            'C:\Steam\steamapps\libraryfolders.vdf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'libraryfolders.vdf') -Raw)
+            'C:\Steam\steamapps\appmanifest_892970.acf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'appmanifest_892970.acf') -Raw)
+        }
+        $marked = @{ Running = 0 }
+        $counts = @{ path = 0; procs = 0 }
+        $readers = @{
+            SteamPath = { $counts.path++; 'C:\Steam' }.GetNewClosure()
+            SteamApps = { @(@{ AppId = 892970; Name = 'Valheim'; Running = $marked.Running }, @{ AppId = 431960; Name = 'Wallpaper Engine'; Running = 0 }) }.GetNewClosure()
+            ReadText = { param($p) if ($files.ContainsKey($p)) { $files[$p] } else { $null } }.GetNewClosure()
+            GameProcesses = { $counts.procs++; @(@{ Id = 7; Name = 'valheim'; Path = 'C:\Steam\steamapps\common\Valheim\valheim.exe'; StartMs = 1765795680000 }) }.GetNewClosure()
+            GameThreads = { param($p) @{} }
+        }
+        $link = [hashtable]::Synchronized(@{ Games = @(); Gpu5 = @{ Sum = 180.0; N = 2 }; Seen = [hashtable]::Synchronized(@{}) })
+        $ctx = @{ Readers = $readers; GameLink = $link; GameWatch = (New-GameWatch); HeldBack = @{}; Previous = $null; Cores = 10; GpuLuid = 'x_y' }
+        $state = @{ gpu = 12.0; gpuLimits = @('power'); gpuSpill = $true }
+        Mock -ModuleName Workstation Get-GameHeldBack { 'cpu' }
+
+        Update-WorkstationGames -State $state -Context $ctx -Snapshot $null -NowMs 1000
+        $counts.path | Should -Be 0
+        $counts.procs | Should -Be 0
+        @($link.Games).Count | Should -Be 0
+        $link.Gpu5.N | Should -Be 0 -Because 'the slow pass reads the mean and resets it'
+        $link.Seen.Count | Should -Be 0
+
+        $marked.Running = 1
+        $link.Gpu5 = @{ Sum = 180.0; N = 2 }
+        Update-WorkstationGames -State $state -Context $ctx -Snapshot $null -NowMs 2000
+        $counts.procs | Should -Be 1
+        $rows = @($link.Games)
+        $rows.Count | Should -Be 1
+        $g = $rows[0]
+        $g.appId | Should -Be 892970
+        $g.name | Should -BeExactly 'Valheim'
+        $g.startedTs | Should -Be 1765795680000
+        @($g.pids) | Should -Be @(7)
+        @($g.procs).Count | Should -Be 1
+        $g.procs[0].name | Should -BeExactly 'valheim'
+        $g.heldBack | Should -BeExactly 'cpu'
+        foreach ($k in 'cpu', 'cores', 'mem', 'vram') { $g.ContainsKey($k) | Should -BeTrue -Because $k }
+        $link.Seen['892970'] | Should -BeTrue
+        $link.Gpu5.N | Should -Be 0
+        Should -Invoke Get-GameHeldBack -ModuleName Workstation -Times 1 -ParameterFilter { $Gpu -eq 90 -and $Spill -eq $true -and $Limits -contains 'power' -and $Pids -contains 7 }
+
+        $marked.Running = 0
+        Update-WorkstationGames -State $state -Context $ctx -Snapshot $null -NowMs 7000
+        @($link.Games).Count | Should -Be 0
+        $ctx.HeldBack.Count | Should -Be 0 -Because 'the badge memory of an ended game is dropped'
+    }
+    It 'T140-09 Get-GameSlowNumbers on two recorded snapshots sums only the game''s pids' {
+        $luid = '0x00000000_0x0000a1b2'
+        function New-Inst([string]$Name, [long]$Raw, [long]$Ts100, $Type = [Diagnostics.PerformanceCounterType]::NumberOfItems64) {
+            $s = New-Object Diagnostics.CounterSample $Raw, ([long]0), ([long]10000000), ([long]10000000), $Ts100, $Ts100, $Type
+            [pscustomobject]@{ InstanceName = $Name; Sample = $s; RawValue = $Raw }
+        }
+        function New-Snap([long]$Ts, [hashtable]$CpuRaw) {
+            $ids = @{}; $cpu = @{}; $ws = @{}
+            $rows = @(@('valheim', 100, 1000), @('valheim#1', 101, 2000), @('other', 200, 9000))
+            foreach ($r in $rows) {
+                $ids[$r[0]] = New-Inst $r[0] $r[1] $Ts
+                $ws[$r[0]] = New-Inst $r[0] $r[2] $Ts
+                $cpu[$r[0]] = New-Inst $r[0] $CpuRaw[$r[1]] $Ts ([Diagnostics.PerformanceCounterType]::Timer100Ns)
+            }
+            $ded = @{
+                "pid_100_luid_${luid}_phys_0" = (New-Inst 'a' 500 $Ts)
+                "pid_101_luid_${luid}_phys_0" = (New-Inst 'b' 300 $Ts)
+                "pid_100_luid_0x00000000_0x0000ffff_phys_0" = (New-Inst 'c' 7000 $Ts)   # another card
+                "pid_200_luid_${luid}_phys_0" = (New-Inst 'd' 4000 $Ts)                   # not the game
+            }
+            @{ 'Process' = @{ 'ID Process' = $ids; '% Processor Time' = $cpu; 'Working Set - Private' = $ws }
+               'GPU Process Memory' = @{ 'Dedicated Usage' = $ded } }
+        }
+        $prev = New-Snap 100000000 @{ 100 = 0; 101 = 0; 200 = 0 }
+        $cur = New-Snap 150000000 @{ 100 = 10000000; 101 = 5500000; 200 = 40000000 }   # 5 s later: 20%, 11% and 80% of one core
+        $r = Get-GameSlowNumbers -Pids @(100, 101) -Previous $prev -Current $cur -Cores 10 -GpuLuid $luid
+        $r.cpu | Should -Be 3.1 -Because '(20 + 11) / 10 cores'
+        $r.cores | Should -Be 0.3 -Because '3.1% of 10 cores, one decimal'
+        $r.mem | Should -Be 3000
+        $r.mem | Should -BeOfType [long]
+        $r.vram | Should -Be 800
+        $r.vram | Should -BeOfType [long]
+        # No previous reading: no CPU number, the rest still there. No snapshot at all: zeros.
+        $r = Get-GameSlowNumbers -Pids @(100, 101) -Previous $null -Current $cur -Cores 10 -GpuLuid $luid
+        $r.cpu | Should -Be 0; $r.mem | Should -Be 3000; $r.vram | Should -Be 800
+        $r = Get-GameSlowNumbers -Pids @(100) -Previous $prev -Current $null -Cores 10 -GpuLuid $luid
+        $r.cpu | Should -Be 0; $r.cores | Should -Be 0; $r.mem | Should -Be 0; $r.vram | Should -Be 0
+        $r = Get-GameSlowNumbers -Pids @() -Previous $prev -Current $cur -Cores 10 -GpuLuid $luid
+        $r.mem | Should -Be 0
+    }
+    It 'T140-10 Get-GameGpuPercent with two pids on two engines' {
+        $by = @{
+            100 = @{ 'l|0|1' = 30.0; 'l|0|2' = 10.0 }
+            101 = @{ 'l|0|1' = 5.0; 'l|0|2' = 50.0 }
+            200 = @{ 'l|0|1' = 99.0 }
+        }
+        Get-GameGpuPercent -Pids @(100, 101) -GpuByProcess $by | Should -Be 60 -Because 'engine 1 holds 35, engine 2 holds 60'
+        Get-GameGpuPercent -Pids @(100) -GpuByProcess $by | Should -Be 30
+        Get-GameGpuPercent -Pids @(555) -GpuByProcess $by | Should -Be 0
+        Get-GameGpuPercent -Pids @(100) -GpuByProcess @{} | Should -Be 0
+        Get-GameGpuPercent -Pids @(100) -GpuByProcess $null | Should -Be 0
+        Get-GameGpuPercent -Pids @(100, 101, 200) -GpuByProcess $by | Should -Be 100 -Because 'capped at 100'
+    }
+    It 'T140-11 Invoke-GameFastTick publishes the link''s rows with gpu and the FPS fields, without pids' {
+        Mock -ModuleName Workstation Update-GameFps { @{ fpsState = 'ok'; fps = 82.04; frameMs = 12.071; low1 = 68.0; resX = 3440; resY = 1440; api = 'D3D11' } }
+        $row = @{ appId = 892970; name = 'Valheim'; startedTs = [long]1765795680000; pids = [int[]]@(100, 101)
+                  procs = @(@{ name = 'valheim'; count = 1 }); cpu = 4.0; cores = 0.9; mem = [long]11811160064; vram = [long]21904333210; heldBack = 'cpu' }
+        $link = [hashtable]::Synchronized(@{ Games = @($row); Gpu5 = @{ Sum = 0.0; N = 0 }; Seen = [hashtable]::Synchronized(@{}) })
+        $state = @{ gpu = 34.0 }
+        $fps = @{ 892970 = @{ keep = 1 }; 5 = @{ stale = 1 } }
+        $by = @{ 100 = @{ 'l|0|1' = 20.04 }; 101 = @{ 'l|0|1' = 14.0 } }
+        Invoke-GameFastTick -State $state -Link $link -GpuByProcess $by -Fps $fps -FpsReader { $null } -NowMs 1765799999000
+        $link.Gpu5.N | Should -Be 1
+        $link.Gpu5.Sum | Should -Be 34
+        $g = @($state.games)
+        $g.Count | Should -Be 1
+        $g[0].ContainsKey('pids') | Should -BeFalse
+        $g[0].gpu | Should -Be 34.0 -Because 'the busiest engine, one decimal'
+        $g[0].fpsState | Should -BeExactly 'ok'
+        $g[0].fps | Should -Be 82.0
+        $g[0].frameMs | Should -Be 12.07
+        $g[0].low1 | Should -Be 68.0
+        $g[0].resX | Should -Be 3440; $g[0].resY | Should -Be 1440; $g[0].api | Should -BeExactly 'D3D11'
+        foreach ($k in 'appId', 'name', 'startedTs', 'cpu', 'cores', 'mem', 'vram', 'heldBack') { $g[0][$k] | Should -Be $row[$k] -Because $k }
+        $g[0].procs[0].name | Should -BeExactly 'valheim'
+        $row.ContainsKey('pids') | Should -BeTrue -Because 'the link''s own row is left alone'
+        $fps.ContainsKey(5) | Should -BeFalse -Because 'an app no longer running loses its FPS window'
+        $fps.ContainsKey(892970) | Should -BeTrue
+        Should -Invoke Update-GameFps -ModuleName Workstation -Times 1 -ParameterFilter { $AppId -eq 892970 -and $Pids -contains 101 -and $NowMs -eq 1765799999000 }
+        # No game: an empty array, a new one each time, and the GPU still adds up.
+        $link.Games = @()
+        Invoke-GameFastTick -State $state -Link $link -GpuByProcess $by -Fps $fps -FpsReader { $null } -NowMs 1
+        @($state.games).Count | Should -Be 0
+        $fps.Count | Should -Be 0
+        $link.Gpu5.N | Should -Be 2
+    }
+    It 'T140-12 Get-GameEvents for a start, no change and a stop after 72 minutes' {
+        $start = [long]1765795680000
+        $none = @{ games = @() }
+        $before = @{ games = @(@{ appId = 892970; name = 'Valheim'; startedTs = $start; seenTs = $start + 100000 }) }
+        $later = @{ games = @(@{ appId = 892970; name = 'Valheim'; startedTs = $start; seenTs = $start + 72 * 60000 + 20000 }) }
+        $e = @(Get-GameEvents -Old $none -New $later)
+        $e.Count | Should -Be 1
+        $e[0].Type | Should -BeExactly 'game-start'
+        $e[0].Key | Should -BeExactly "game-start|$start"
+        @($e[0].Data.Keys).Count | Should -Be 0
+        @(Get-GameEvents -Old $before -New $later).Count | Should -Be 0
+        $e = @(Get-GameEvents -Old $later -New $none)
+        $e.Count | Should -Be 1
+        $e[0].Type | Should -BeExactly 'game-stop'
+        $e[0].Key | Should -BeExactly "game-stop|$start"
+        $e[0].Data.minutes | Should -Be 72
+        $e[0].Data.minutes | Should -BeOfType [int]
+        foreach ($x in $e) { ($x.Data | ConvertTo-Json -Compress) | Should -Not -Match 'Valheim|892970' }
+        # Under a minute still says 1; a row with no seenTs says 1 too; two games at once.
+        @(Get-GameEvents -Old @{ games = @(@{ startedTs = $start; seenTs = $start + 5000 }) } -New $none)[0].Data.minutes | Should -Be 1
+        @(Get-GameEvents -Old @{ games = @(@{ startedTs = $start }) } -New $none)[0].Data.minutes | Should -Be 1
+        $two = @{ games = @(@{ startedTs = $start; seenTs = $start }, @{ startedTs = $start + 1000; seenTs = $start + 1000 }) }
+        $e = @(Get-GameEvents -Old $none -New $two)
+        $e.Count | Should -Be 2
+        # No reading to compare, or no games on a side (an older reading): nothing.
+        @(Get-GameEvents -Old $null -New $later).Count | Should -Be 0
+        @(Get-GameEvents -Old $later -New $null).Count | Should -Be 0
+        @(Get-GameEvents -Old @{} -New $later).Count | Should -Be 0
+        @(Get-GameEvents -Old $later -New @{}).Count | Should -Be 0
+    }
     It 'T140-13 Get-SteamStartupLine with a path and with null' {
         Get-SteamStartupLine -SteamPath 'C:\Steam' | Should -BeExactly 'Games: Steam found, watching for a running game'
         Get-SteamStartupLine -SteamPath $null | Should -BeExactly 'Games: Steam not found, no Game card'
