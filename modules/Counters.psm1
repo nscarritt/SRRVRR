@@ -170,7 +170,8 @@ function New-FastTickContext {
     param(
         [scriptblock]$Reader, [scriptblock]$Processes, [scriptblock]$Tracer, [object[]]$Services, [double]$TotalRam,
         [string]$GpuLuid, [int]$Cores, [string[]]$CpuCounter, $TickStopwatch, $IntervalStopwatch, $History,
-        [bool]$Workstation = $false, [double]$GpuTotal = 0, $Day = $null, [string[]]$Lines = $null
+        [bool]$Workstation = $false, [double]$GpuTotal = 0, $Day = $null, [string[]]$Lines = $null,
+        [hashtable]$GameLink = $null, [scriptblock]$FpsReader = $null
     )
     # Without -Lines the history lines are what v0.10.0 kept (the 15-minute store ignores names it doesn't hold).
     if (-not $Lines) { $Lines = @('cpu', 'mem', 'gpu', 'rx', 'tx') + $(if ($Workstation) { @('vram', 'vramShared') } else { @() }) }
@@ -179,6 +180,7 @@ function New-FastTickContext {
         GpuLuid = $GpuLuid; Cores = $Cores; CpuCounter = $CpuCounter; TickStopwatch = $TickStopwatch
         IntervalStopwatch = $IntervalStopwatch; CpuTimes = @{}; History = $History
         Workstation = $Workstation; GpuTotal = $GpuTotal; Spill = (New-SpillWatch); Day = $Day; Lines = $Lines
+        GameLink = $GameLink; FpsReader = $FpsReader; Fps = @{}   # the Game card (Workstation.psm1, region 140): the link the slow sampler writes, and RivaTuner's reader
     }
 }
 
@@ -210,6 +212,7 @@ function Invoke-FastTick {
                 $State.gpuShared = Get-GpuMemory -Values (Get-CounterDelta $Previous $cur 'GPU Adapter Memory' 'Shared Usage') -GpuLuid $Context.GpuLuid
                 $State.gpuSpill = [bool](Update-SpillWatch -Watch $Context.Spill -Dedicated $State.gpuMem -Total $Context.GpuTotal `
                     -Shared $State.gpuShared -NowMs $Now.ToUnixTimeMilliseconds())
+                if ($Context.GameLink) { Invoke-GameFastTick -State $State -Link $Context.GameLink -GpuByProcess $gpu.ByProcess -Fps $Context.Fps -FpsReader $Context.FpsReader -NowMs $Now.ToUnixTimeMilliseconds() }
             }
             $State.diskIO = Get-DiskIO -Reads (Get-CounterDelta $Previous $cur 'LogicalDisk' 'Disk Read Bytes/sec') `
                 -Writes (Get-CounterDelta $Previous $cur 'LogicalDisk' 'Disk Write Bytes/sec')

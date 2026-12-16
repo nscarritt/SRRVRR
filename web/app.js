@@ -368,7 +368,7 @@ function showVersion(v, el) {
 }
 // The cards each role shows (any role but 'workstation', including none from an older SRRVRR, gets the server's).
 function cardsFor(role) {
-  return role === 'workstation' ? {proc: false, vram: true, ai: true, top: true} : {proc: true, vram: false, ai: false, top: false};
+  return role === 'workstation' ? {proc: false, vram: true, ai: true, top: true, game: true} : {proc: true, vram: false, ai: false, top: false, game: false};
 }
 // The Video memory tile (Workstation): dedicated memory in use of the card's total, and the shared memory beside it.
 function vramTile(s) {
@@ -489,6 +489,73 @@ function renderAiCard(el, s) {
   el.hidden = !rows.length;
   el.innerHTML = rows.length ? '<div class="label">AI server</div>' + aiRowsHtml(rows, s.wsl) : '';
 }
+// --- Game card (#140): one row per running game, from the host's /stats `games` (docs/specs/2026-12-15-srrvrr-game-card-design.md).
+function gameArtUrl(base, appId) { return viewUrl(base, '/game-art?app=' + appId); }
+// "playing 1 h 12 min", "playing 59 min", "playing under 1 min".
+function gamePlayingText(startedTs, nowMs) {
+  const m = Math.max(0, Math.floor((nowMs - startedTs) / 60000));
+  if (!(m >= 1)) return 'playing under 1 min';
+  return 'playing ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min');
+}
+// "CPU 4% (0.9 cores) <dot> RAM 11.0 GB <dot> GPU 34% <dot> Video memory 20.4 GB"; a number the row lacks is left out.
+function gameUseText(g) {
+  const parts = [];
+  if (g.cpu != null) parts.push('CPU ' + Math.round(g.cpu) + '%' + (g.cores != null ? ' (' + Number(g.cores).toFixed(1) + ' cores)' : ''));
+  if (g.mem != null) parts.push('RAM ' + gb(g.mem) + ' GB');
+  if (g.gpu != null) parts.push('GPU ' + Math.round(g.gpu) + '%');
+  if (g.vram != null) parts.push('Video memory ' + gb(g.vram) + ' GB');
+  return parts.join(' ' + String.fromCharCode(183) + ' ');
+}
+// The icon shown when the game has none (Lucide gamepad-2, ISC license; see the README).
+const GAME_PAD_SVG = '<svg class="gicon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+  'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="11" y2="11"/>' +
+  '<line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/>' +
+  '<path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/></svg>';
+function gameIconError(img) { img.outerHTML = GAME_PAD_SVG; }
+// The hover: the game's programs ("valheim", "RDR2 (2)"), the graphics API when RivaTuner gave one, and the Steam app.
+function gameTitle(g) {
+  const procs = (g.procs || []).map(p => p.name + (p.count > 1 ? ' (' + p.count + ')' : ''));
+  const lines = [];
+  if (procs.length) lines.push(procs.join(', '));
+  if (g.api) lines.push(g.api);
+  lines.push('Steam app ' + g.appId);
+  return lines.join('\n');
+}
+function gameRowHtml(g, base, nowMs) {
+  const fps = gameFpsText(g) || {text: '', dim: false};
+  const held = heldBackText(g);
+  const use = gameUseText(g);
+  return '<div class="gamerow" title="' + esc(gameTitle(g)) + '"><img class="gicon" alt="" src="' + esc(gameArtUrl(base, g.appId)) + '">' +
+    '<div><div><strong>' + esc(g.name) + '</strong> <span class="sub">' + esc(gamePlayingText(g.startedTs, nowMs)) + '</span>' +
+    (held ? ' <span class="badge">' + esc(held) + '</span>' : '') + '</div>' +
+    (fps.text ? '<div' + (fps.dim ? ' class="sub"' : '') + '>' + esc(fps.text) + '</div>' : '') +
+    (use ? '<div class="sub">' + esc(use) + '</div>' : '') + '</div></div>';
+}
+// Sets only el.innerHTML and el.hidden, from the reading passed in. Hidden when no game runs (or an older host sends no
+// `games`). The time is the host's own clock (s.ts), so the two machines' clocks never disagree about "playing".
+const gameCardHtml = new WeakMap();
+function renderGameCard(el, s, base) {
+  if (!el) return;
+  const games = s && Array.isArray(s.games) ? s.games : [];
+  const nowMs = s && s.ts != null ? s.ts : Date.now();
+  const html = games.map(g => gameRowHtml(g, base, nowMs)).join('');
+  if (gameCardHtml.get(el) !== html) {
+    el.innerHTML = html; gameCardHtml.set(el, html);
+    // An icon that will not load (no art, an older host) becomes the gamepad; no error is shown.
+    if (el.querySelectorAll) el.querySelectorAll('img.gicon').forEach(img => img.addEventListener('error', () => gameIconError(img)));
+  }
+  el.hidden = !games.length;
+}
+
+// --- FPS (#141): the FPS line of a game's row.
+function gameFpsText(g) { return {text: '', dim: false}; }
+
+// --- Held back (#142): the badge on a game's row.
+function heldBackText(g) { return ''; }
+
+// --- AI on demand (#143): whether the AI server card shows (today's rule until the story changes it).
+function aiCardShown(ai) { return !!(ai && ai.length); }
+
 // One /stats reading drawn into one view: v.q finds an element in the view's tiles, v.h one in its header.
 function renderStats(v, s) {
   const $ = v.q, H = v.h, vs = v.state;
@@ -549,6 +616,8 @@ function renderStats(v, s) {
   renderTopCard($('topCard'), s);
   renderProcs(s, $);
   renderAiCard($('aiCard'), s);
+  const gameEl = $('gameCard');   // the Game card (#140): Workstation only, hidden on a Server and when no game runs
+  if (cardsFor(s.role).game) renderGameCard(gameEl, s, v.base); else if (gameEl) gameEl.hidden = true;
   v.renderDrives(s);
 }
 function size(b) {                  // bytes -> "931 GB" / "7.3 TB", counted in 1024s like Windows does
@@ -781,6 +850,10 @@ function eventBanner(e) {
     case 'history-save-failed': return b('', 'Could not save the graph history', ['The live graphs still work.', d.error]);
     case 'ai-job-done': return b('', 'AI job finished', [(d.name || 'AI server') + ', took ' + aiMinutes(d.seconds || 0)]);
     case 'ai-stopped-answering': return b('', 'AI server stopped answering during a job', [d.name]);
+    case 'game-start': return b('', 'Game started', []);
+    case 'game-stop': return b('', 'Game ended', ['after ' + d.minutes + ' min']);
+    case 'game-ai-vram': return b('', 'AI server is holding video memory',
+      [(d.entries || []).map(x => x.name + ' ' + Number(x.holdsGb).toFixed(1) + ' GB').join(', ') + ' while a game runs']);
     case 'restart-pending': return b('', 'Windows is waiting to restart', [d.reason]);
     case 'sampler-error': return b('', 'A reading failed', [d.error]);
     case 'worker-stopped': return b('', 'A background task stopped', [d.name, d.error]);
@@ -1286,7 +1359,7 @@ const LAYOUT_KEY = 'srrvrr.layout';
 const LAYOUT_TILES = [
   {id: 'cpu', size: 'half', label: 'CPU'}, {id: 'mem', size: 'half', label: 'Memory'}, {id: 'gpu', size: 'half', label: 'GPU'},
   {id: 'vram', size: 'half', label: 'Video memory'}, {id: 'net', size: 'half', label: 'Network'},
-  {id: 'activity', size: 'wide', label: 'Activity'}, {id: 'ai', size: 'wide', label: 'AI server'}, {id: 'top', size: 'wide', label: 'Top programs'},
+  {id: 'game', size: 'wide', label: 'Game'}, {id: 'activity', size: 'wide', label: 'Activity'}, {id: 'ai', size: 'wide', label: 'AI server'}, {id: 'top', size: 'wide', label: 'Top programs'},
   {id: 'procs', size: 'wide', label: 'Processes'}, {id: 'storage', size: 'wide', label: 'Storage'}, {id: 'flagged', size: 'wide', label: 'Flagged'},
 ];
 const layoutDefault = id => LAYOUT_TILES.find(t => t.id === id);

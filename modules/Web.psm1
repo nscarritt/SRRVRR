@@ -213,6 +213,42 @@ function Add-CorsToResult([hashtable]$Result, [hashtable]$Cors) {
     $Result
 }
 
+# The game icon (#140): the top-level 40-hex .jpg in <SteamPath>\appcache\librarycache\<AppId>\ (Steam's 32 x 32 icon, in
+# its newer layout with other art in hashed subfolders, and in its older flat one), as a full path, or $null. The folder
+# comes from the Steam path and the number only, and the file name is one ListDir returned that matches the 40-hex rule
+# exactly (the \z is the end of the name, so a trailing newline does not count). ListDir takes a folder and returns its names.
+function Find-SteamIcon {
+    param([string]$SteamPath, [long]$AppId, [scriptblock]$ListDir)
+    if ([string]::IsNullOrWhiteSpace($SteamPath) -or $AppId -lt 1) { return $null }
+    try {
+        $dir = Join-Path (Join-Path $SteamPath 'appcache\librarycache') ([string]$AppId)
+        $names = @(& $ListDir $dir | ForEach-Object { $_ } | Where-Object { $_ -is [string] -and $_ -cmatch '^[0-9a-f]{40}\.jpg\z' } | Sort-Object)
+        if ($names.Count -eq 0) { return $null }
+        Join-Path $dir $names[0]
+    } catch { $null }
+}
+
+# GET /game-art?app=<n> (spec section 8): n is 1 to 10 digits and an app seen running since SRRVRR started; the file is
+# the one Find-SteamIcon matches, at most 65,536 bytes. 200 image/jpeg for a day, anything else 404. No CORS header (an
+# <img> needs none). Context.GameArt = @{ SteamPath; Seen; ListDir; ReadBytes }.
+function Get-GameArtResult {
+    param([hashtable]$Query, [hashtable]$Context)
+    $notFound = { New-Result 404 'text/plain; charset=utf-8' 'Not found' }
+    try {
+        $art = $Context['GameArt']
+        $app = if ($Query) { [string]$Query['app'] } else { '' }
+        if (-not $art -or $app -cnotmatch '^[0-9]{1,10}\z' -or -not $art.Seen.ContainsKey($app)) { return (& $notFound) }
+        $steam = [string](& $art.SteamPath)
+        $file = Find-SteamIcon -SteamPath $steam -AppId ([long]$app) -ListDir $art.ListDir
+        if (-not $file) { return (& $notFound) }
+        $raw = & $art.ReadBytes $file
+        if ($null -eq $raw) { return (& $notFound) }
+        $bytes = [byte[]]@($raw)
+        if ($bytes.Length -lt 1 -or $bytes.Length -gt 65536) { return (& $notFound) }
+        New-Result 200 'image/jpeg' $bytes @{ 'X-Content-Type-Options' = 'nosniff'; 'Cache-Control' = 'max-age=86400' }
+    } catch { & $notFound }
+}
+
 # Returns @{ Status; ContentType; Body ([string] or [byte[]]); Headers }.
 function Invoke-SrrRoute {
     param(
@@ -263,6 +299,8 @@ function Invoke-SrrRoute {
         if ($Path -eq '/events' -and $Context['ReadEvents']) { return Add-CorsToResult (Get-EventsResult -Query $Query -Context $Context) $cors }
         # 15 minutes of graph history: a copy taken under the store's lock, then written to JSON (modules\History.psm1).
         if ($Path -eq '/history' -and $Context.History) { return Add-CorsToResult (Get-HistoryResult -Query $Query -Context $Context) $cors }
+        # The game icon (#140): only a Workstation's context has GameArt; on the Server this falls through to the 404 below.
+        if ($Path -eq '/game-art' -and $Context['GameArt']) { return Get-GameArtResult -Query $Query -Context $Context }
         $route = Get-StaticRoute $Path
         if (-not $route) { return New-Result 404 'text/plain; charset=utf-8' 'Not found' }
         $file = Join-Path $Context.WebRoot $route.File
@@ -355,5 +393,5 @@ function Send-SrrResponse($ListenerContext, [hashtable]$Result) {
     $resp.Close()
 }
 
-Export-ModuleMember -Function Get-CorsHeaders, New-WebManifest, Get-HistoryResult, Get-StaticRoute, Test-HostAllowed, Test-ProxyName, Get-HostIdentity, New-StatsSnapshot, Get-EventsSince, Read-StaticFile,
+Export-ModuleMember -Function Get-CorsHeaders, Find-SteamIcon, Get-GameArtResult, New-WebManifest, Get-HistoryResult, Get-StaticRoute, Test-HostAllowed, Test-ProxyName, Get-HostIdentity, New-StatsSnapshot, Get-EventsSince, Read-StaticFile,
     Invoke-SrrRoute, Invoke-SrrRequest, ConvertTo-SrrRequest, Send-SrrResponse

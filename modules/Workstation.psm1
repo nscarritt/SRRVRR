@@ -4,6 +4,8 @@
 # 93), the only network call, which is fixed to GET on 127.0.0.1. One region per story
 # (docs/plans/2026-11-26-srrvrr-v0.10.0-implementation-plan.md, Shared interfaces): change only your own.
 # Every function is exported (no Export-ModuleMember), so the regions never share a line.
+# v1.4.0 adds regions 140 to 143 (the Game card, FPS, what holds a game back, the AI alert during a game): each is one
+# story of docs/plans/2026-12-15-srrvrr-v1.4.0-implementation-plan.md, and changes only its own region.
 Set-StrictMode -Version 2
 
 #region 90 Roles and the host name (#90)
@@ -150,7 +152,7 @@ function Set-GpuDetail {
 }
 
 # Events from two detection readings (SRRVRR.ps1 adds each with Add-SrrEvent). The spill: gpuSpill changing; the AI
-# server: Get-AiWatchEvents (region 93).
+# server: Get-AiWatchEvents (region 93); a game starting or ending: Get-GameEvents (region 140).
 function Get-WorkstationEvents {
     param([object]$Old, [object]$New)
     $out = New-Object System.Collections.Generic.List[hashtable]
@@ -166,6 +168,7 @@ function Get-WorkstationEvents {
         }
     }
     foreach ($e in @(Get-AiWatchEvents -Old $Old -New $New)) { $out.Add($e) }
+    foreach ($e in @(Get-GameEvents -Old $Old -New $New)) { $out.Add($e) }   # game-start and game-stop (region 140)
     $out.ToArray()
 }
 #endregion 91
@@ -306,11 +309,12 @@ function Get-TopPrograms {
 # the page must not see: /stats gets a fixed label (see Invoke-WorkstationTick), and SRRVRR.ps1 writes the queue to the log.
 function New-WorkstationContext {
     param([object[]]$ComfyEntries = @(), [string]$GpuLuid, [int]$Cores, [double]$TotalRam, [int]$PageSize = 4096,
-          [hashtable]$Readers, [int]$WslConfigEveryMs = 60000, [object]$ErrorLog = $null)
+          [hashtable]$Readers, [int]$WslConfigEveryMs = 60000, [object]$ErrorLog = $null, [hashtable]$GameLink = $null)
     @{ ComfyEntries = $ComfyEntries; GpuLuid = $GpuLuid; Cores = $Cores; TotalRam = $TotalRam; PageSize = $PageSize
        Readers = $Readers; WslConfigEveryMs = $WslConfigEveryMs; ErrorLog = $ErrorLog
        Previous = $null; PreviousMs = $null; WslCap = $null; WslCapReadMs = $null; Ai = (New-AiWatch -Entries $ComfyEntries)
-       OwnError = $null; LastDetail = $null }
+       OwnError = $null; LastDetail = $null
+       GameWatch = (New-GameWatch); HeldBack = @{}; GameLink = $GameLink }   # the Game card (region 140): HeldBack is appId -> New-HeldBackWatch
 }
 
 # One slow-sampler pass: each part in its own try/catch, so one failing leaves the others running. A part that fails
@@ -356,6 +360,10 @@ function Invoke-WorkstationTick {
         $labels.Add('process list unavailable')
         if (-not $readFailed) { $details.Add("top programs: $($_.Exception.Message)") }
     }
+
+    try {   # the game, when Steam marks one running (region 140): its slow numbers and the badge
+        if ($Context.GameLink) { Update-WorkstationGames -State $State -Context $Context -Snapshot $snap -NowMs $NowMs }
+    } catch { $labels.Add('game readings unavailable'); $details.Add("games: $($_.Exception.Message)") }
 
     if (@($Context.ComfyEntries).Count -gt 0) {
         try {   # ai server: each entry's replies, after the wsl part so the VM state is this pass's
@@ -716,3 +724,369 @@ function Get-AiWatchEvents {
     $found.ToArray()
 }
 #endregion 93
+
+#region 140 The Game card (#140)
+# Spotting a running game from Steam's own "running" mark, its processes, its numbers and its start and end
+# (docs/specs/2026-12-15-srrvrr-game-card-design.md, sections 2 and 3). Every reading comes through the $Readers the
+# context holds. The slow sampler works out a game's slow numbers and writes the game link's Games; the fast sampler
+# adds GPU % and FPS and is the only writer of $State.games.
+
+# The library folders in Steam's libraryfolders.vdf ("path" values, \\ unescaped to \), as a list of strings.
+function ConvertFrom-SteamLibraryFolders {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return }
+    # Not a parser: every "path" "value" pair (a regex: a quoted key, white space, a quoted value). \\ in the file is one \.
+    foreach ($m in [regex]::Matches($Text, '"path"\s+"([^"]*)"', 'IgnoreCase')) {
+        $p = $m.Groups[1].Value.Replace('\\', '\')
+        if ($p) { $p }
+    }
+}
+
+# One appmanifest_<id>.acf: @{ AppId = [int]; Name = [string]; InstallDir = [string] }, or $null for anything else.
+function ConvertFrom-SteamAppManifest {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $null }
+    $pairs = @{}
+    foreach ($m in [regex]::Matches($Text, '"([^"]+)"\s+"([^"]*)"')) {
+        $k = $m.Groups[1].Value.ToLowerInvariant()
+        if (-not $pairs.ContainsKey($k)) { $pairs[$k] = $m.Groups[2].Value }
+    }
+    if ($pairs['appid'] -notmatch '^[0-9]{1,9}$' -or -not $pairs['installdir']) { return $null }
+    $name = $null
+    if ($pairs['name']) { $name = [string]$pairs['name'] }
+    @{ AppId = [int]$pairs['appid']; Name = $name; InstallDir = [string]$pairs['installdir'] }
+}
+
+# The apps Steam marks running, from rows of @{ AppId; Name; Running }: @{ AppId = [int]; Name = [string] }, unrolled.
+function Select-RunningSteamApps {
+    param([object[]]$Apps)
+    foreach ($a in @($Apps)) {
+        if ($null -eq $a -or [int]$a.Running -ne 1) { continue }
+        @{ AppId = [int]$a.AppId; Name = $(if ($a.Name) { [string]$a.Name } else { $null }) }
+    }
+}
+
+# The folder of a game, <library>\steamapps\common\<installdir>\ (ends with a backslash), or $null.
+function Resolve-SteamGameFolder {
+    param([int]$AppId, [string]$SteamPath, [scriptblock]$ReadText)
+    if (-not $SteamPath) { return $null }
+    try {
+        $steam = $SteamPath.Replace('/', '\').TrimEnd('\')
+        $libs = New-Object System.Collections.Generic.List[string]
+        $libs.Add($steam)
+        foreach ($l in @(ConvertFrom-SteamLibraryFolders -Text ([string](& $ReadText "$steam\steamapps\libraryfolders.vdf")))) {
+            $l = $l.Replace('/', '\').TrimEnd('\')
+            if (-not $libs.Contains($l) -and @($libs | Where-Object { $_ -ieq $l }).Count -eq 0) { $libs.Add($l) }
+        }
+        foreach ($lib in $libs) {
+            $m = ConvertFrom-SteamAppManifest -Text ([string](& $ReadText "$lib\steamapps\appmanifest_$AppId.acf"))
+            if ($m -and $m.AppId -eq $AppId) { return "$lib\steamapps\common\$($m.InstallDir)\" }
+        }
+    } catch { return $null }
+    $null
+}
+
+# The processes (rows of @{ Id; Name; Path; StartMs }) whose program is inside the folder: @{ Id; Name; StartMs }, unrolled.
+function Select-GameProcesses {
+    param([string]$Folder, [object[]]$Processes)
+    if (-not $Folder) { return }
+    if (-not $Folder.EndsWith('\')) { $Folder += '\' }   # so "Valheim" doesn't match "Valheim dedicated server"
+    foreach ($p in @($Processes)) {
+        if ($null -eq $p -or -not $p.Path) { continue }
+        if (([string]$p.Path).StartsWith($Folder, [System.StringComparison]::OrdinalIgnoreCase)) {
+            @{ Id = [int]$p.Id; Name = [string]$p.Name; StartMs = [long]$p.StartMs }
+        }
+    }
+}
+
+# What the slow sampler keeps between passes: each app's folder, and the sessions in progress.
+function New-GameWatch {
+    @{ Folders = @{}; Sessions = @{} }
+}
+
+# The games running now, as sessions: @{ AppId; Name; Pids = [int[]]; Procs = @(@{ name; count }); StartedTs = [long] }, unrolled.
+# A session starts when Steam marks the app running and a process is in its folder, and ends when either stops; its
+# StartedTs is the earliest process start seen when it began, and stays. Each app's folder is resolved once and kept
+# (a $null answer too). NowMs is only the start time to use when no process has a readable start time.
+function Update-GameSessions {
+    param([hashtable]$Watch, [object[]]$Running, [string]$SteamPath, [scriptblock]$ReadText, [object[]]$Processes, [long]$NowMs = 0)
+    $live = @{}
+    foreach ($app in @($Running)) {
+        if ($null -eq $app) { continue }
+        $id = [int]$app.AppId
+        if (-not $Watch.Folders.ContainsKey($id)) {
+            $Watch.Folders[$id] = Resolve-SteamGameFolder -AppId $id -SteamPath $SteamPath -ReadText $ReadText
+        }
+        $folder = $Watch.Folders[$id]
+        if (-not $folder) { continue }
+        $procs = @(Select-GameProcesses -Folder $folder -Processes $Processes)
+        if ($procs.Count -eq 0) { continue }
+        if (-not $Watch.Sessions.ContainsKey($id)) {
+            $starts = @($procs | Where-Object { $_.StartMs -gt 0 } | ForEach-Object { $_.StartMs })
+            $Watch.Sessions[$id] = @{ StartedTs = $(if ($starts.Count) { [long]($starts | Measure-Object -Minimum).Minimum } else { [long]$NowMs }) }
+        }
+        $live[$id] = $true
+        $counts = @{}
+        foreach ($p in $procs) { $counts[[string]$p.Name] = 1 + [int]$counts[[string]$p.Name] }
+        $groups = @($counts.Keys | Sort-Object | ForEach-Object { @{ name = [string]$_; count = [int]$counts[$_] } })
+        @{ AppId = $id; Name = $(if ($app.Name) { [string]$app.Name } else { $null })
+           Pids = [int[]]@($procs | ForEach-Object { $_.Id } | Sort-Object); Procs = $groups; StartedTs = [long]$Watch.Sessions[$id].StartedTs }
+    }
+    foreach ($id in @($Watch.Sessions.Keys)) { if (-not $live.ContainsKey($id)) { $Watch.Sessions.Remove($id) } }
+}
+
+# The game's CPU, cores used, RAM and video memory, summed over its process ids from two counter snapshots. Like
+# Get-TopPrograms, but by process id: cpu is the share of the whole machine (each process's % Processor Time over
+# Cores, no previous reading gives 0), cores is that as cores (1.0 = one core flat out), mem is Working Set - Private,
+# vram is GPU Process Memory Dedicated Usage on the chosen card.
+function Get-GameSlowNumbers {
+    param([int[]]$Pids, $Previous, $Current, [int]$Cores, [string]$GpuLuid)
+    $cpu = 0.0; $mem = [long]0; $vram = [long]0
+    $want = @{}
+    foreach ($p in @($Pids)) { $want[[int]$p] = $true }
+    if ($Current -and $Current.Contains('Process') -and $want.Count) {
+        $proc = $Current['Process']
+        $oldProc = if ($Previous -and $Previous.Contains('Process')) { $Previous['Process'] } else { $null }
+        $oldCpu = @{}   # process id -> the previous % Processor Time sample
+        if ($oldProc -and $Cores -gt 0 -and $oldProc.Contains('ID Process') -and $oldProc.Contains('% Processor Time')) {
+            foreach ($k in @($oldProc['ID Process'].Keys)) {
+                if ($oldProc['% Processor Time'].Contains($k)) { $oldCpu[[int]$oldProc['ID Process'][$k].RawValue] = $oldProc['% Processor Time'][$k].Sample }
+            }
+        }
+        if ($proc.Contains('ID Process')) {
+            foreach ($inst in @($proc['ID Process'].Keys)) {
+                $id = [int]$proc['ID Process'][$inst].RawValue
+                if (-not $want.ContainsKey($id)) { continue }
+                if ($proc.Contains('Working Set - Private') -and $proc['Working Set - Private'].Contains($inst)) { $mem += [long]$proc['Working Set - Private'][$inst].RawValue }
+                if ($Cores -gt 0 -and $oldCpu.ContainsKey($id) -and $proc.Contains('% Processor Time') -and $proc['% Processor Time'].Contains($inst)) {
+                    try {
+                        $v = [Diagnostics.CounterSample]::Calculate($oldCpu[$id], $proc['% Processor Time'][$inst].Sample) / $Cores
+                        if ($v -ge 0 -and -not [double]::IsNaN($v)) { $cpu += $v }
+                    } catch { $null = $_ }   # not comparable: no number from this process
+                }
+            }
+        }
+    }
+    if ($Current -and $Current.Contains('GPU Process Memory') -and $Current['GPU Process Memory'].Contains('Dedicated Usage') -and $want.Count) {
+        $ded = $Current['GPU Process Memory']['Dedicated Usage']
+        foreach ($k in $ded.Keys) {
+            if ($k -notmatch '^pid_(\d+)_luid_(\w+?_\w+?)_phys_\d+') { continue }
+            if ($GpuLuid -and $Matches[2] -ne $GpuLuid) { continue }
+            if ($want.ContainsKey([int]$Matches[1])) { $vram += [long]$ded[$k].RawValue }
+        }
+    }
+    @{ cpu = [math]::Round($cpu, 1); cores = [math]::Round($cpu * $Cores / 100.0, 1); mem = $mem; vram = $vram }
+}
+
+# The game's GPU %: Get-GpuUsage's ByProcess shape (process id -> engine -> utilization), per engine summed over the
+# pids, then the busiest engine, at most 100.
+function Get-GameGpuPercent {
+    param([int[]]$Pids, [hashtable]$GpuByProcess)
+    if (-not $GpuByProcess) { return 0.0 }
+    $engines = @{}
+    foreach ($p in @($Pids)) {
+        if (-not $GpuByProcess.ContainsKey([int]$p)) { continue }
+        foreach ($e in $GpuByProcess[[int]$p].Keys) {
+            if (-not $engines.ContainsKey($e)) { $engines[$e] = 0.0 }
+            $engines[$e] += [double]$GpuByProcess[[int]$p][$e]
+        }
+    }
+    $best = 0.0
+    foreach ($v in $engines.Values) { if ($v -gt $best) { $best = $v } }
+    [math]::Min(100.0, $best)
+}
+
+# The slow sampler's pass for games: reads Steam only while an app is marked running, and writes Link.Games whole.
+# SteamApps (a registry read) is the mark itself; SteamPath and GameProcesses are read only when an app is marked.
+function Update-WorkstationGames {
+    param([hashtable]$State, [hashtable]$Context, $Snapshot, [long]$NowMs)
+    $link = $Context.GameLink
+    $readers = $Context.Readers
+    # The GPU's mean since the last pass (the fast sampler adds a sample a second), then start again.
+    $mean = $null
+    [System.Threading.Monitor]::Enter($link.SyncRoot)
+    try {
+        $g5 = $link.Gpu5
+        if ($g5 -and $g5.N -gt 0) { $mean = [double]($g5.Sum / $g5.N) }
+        $link.Gpu5 = @{ Sum = 0.0; N = 0 }
+    } finally { [System.Threading.Monitor]::Exit($link.SyncRoot) }
+    if ($null -eq $mean) { $mean = if ($null -ne $State['gpu']) { [double]$State['gpu'] } else { 0.0 } }
+
+    $running = @(Select-RunningSteamApps -Apps @(& $readers.SteamApps))
+    $steamPath = $null; $procs = @()
+    if ($running.Count) {
+        $steamPath = [string](& $readers.SteamPath)
+        $procs = @(& $readers.GameProcesses)
+    }
+    $sessions = @(Update-GameSessions -Watch $Context.GameWatch -Running $running -SteamPath $steamPath -ReadText $readers.ReadText -Processes $procs -NowMs $NowMs)
+
+    $rows = New-Object System.Collections.Generic.List[object]
+    $live = @{}
+    foreach ($s in $sessions) {
+        $live[$s.AppId] = $true
+        $n = Get-GameSlowNumbers -Pids $s.Pids -Previous $Context.Previous -Current $Snapshot -Cores $Context.Cores -GpuLuid $Context.GpuLuid
+        if (-not $Context.HeldBack.ContainsKey($s.AppId)) { $Context.HeldBack[$s.AppId] = New-HeldBackWatch }
+        $held = ''
+        try {
+            $held = [string](Get-GameHeldBack -Watch $Context.HeldBack[$s.AppId] -Pids $s.Pids -ThreadReader $readers.GameThreads -NowMs $NowMs `
+                -Gpu $mean -Limits @($State['gpuLimits'] | Where-Object { $_ }) -Spill ([bool]$State['gpuSpill']))
+        } catch { $held = '' }   # the badge is a nicety: never lose the card for it
+        $name = if ($s.Name) { [string]$s.Name } else { 'Steam app' }
+        $rows.Add(@{ appId = [int]$s.AppId; name = $name; startedTs = [long]$s.StartedTs; pids = [int[]]$s.Pids; procs = @($s.Procs)
+                     cpu = $n.cpu; cores = $n.cores; mem = $n.mem; vram = $n.vram; heldBack = $held })
+        $link.Seen[[string]$s.AppId] = $true
+    }
+    foreach ($id in @($Context.HeldBack.Keys)) { if (-not $live.ContainsKey($id)) { $Context.HeldBack.Remove($id) } }
+    $link.Games = $rows.ToArray()   # a new array each pass: the fast sampler reads it whole
+}
+
+# The fast sampler's pass for games: adds each game's GPU % and FPS to the link's rows and publishes $State.games.
+# seenTs (when this row was published) lets Get-GameEvents work out how long a game ran without reading a clock.
+function Invoke-GameFastTick {
+    param([hashtable]$State, [hashtable]$Link, [hashtable]$GpuByProcess, [hashtable]$Fps, [scriptblock]$FpsReader, [long]$NowMs)
+    [System.Threading.Monitor]::Enter($Link.SyncRoot)
+    try {
+        $g5 = $Link.Gpu5
+        $g5.Sum = [double]$g5.Sum + $(if ($null -ne $State['gpu']) { [double]$State['gpu'] } else { 0.0 })
+        $g5.N = [int]$g5.N + 1
+    } finally { [System.Threading.Monitor]::Exit($Link.SyncRoot) }
+    $out = New-Object System.Collections.Generic.List[object]
+    $apps = @{}
+    foreach ($row in @($Link.Games)) {
+        if ($null -eq $row) { continue }
+        $apps[[int]$row.appId] = $true
+        $f = Update-GameFps -Fps $Fps -AppId ([int]$row.appId) -Pids ([int[]]@($row.pids)) -Reader $FpsReader -NowMs $NowMs
+        $g = @{}
+        foreach ($k in $row.Keys) { if ($k -ne 'pids') { $g[$k] = $row[$k] } }
+        $g.gpu = [math]::Round((Get-GameGpuPercent -Pids ([int[]]@($row.pids)) -GpuByProcess $GpuByProcess), 1)
+        foreach ($k in 'fpsState', 'fps', 'frameMs', 'low1', 'resX', 'resY', 'api') { $g[$k] = $f[$k] }
+        if ($null -ne $g.fps) { $g.fps = [math]::Round([double]$g.fps, 1) }
+        if ($null -ne $g.low1) { $g.low1 = [math]::Round([double]$g.low1, 1) }
+        if ($null -ne $g.frameMs) { $g.frameMs = [math]::Round([double]$g.frameMs, 2) }
+        $g.seenTs = [long]$NowMs
+        $out.Add($g)
+    }
+    if ($Fps) { foreach ($k in @($Fps.Keys)) { if (-not $apps.ContainsKey([int]$k)) { $Fps.Remove($k) } } }
+    $State.games = $out.ToArray()
+}
+
+# game-start and game-stop between two detection readings, keyed by startedTs. No name or Steam app number in Data.
+# The minutes of a game are from startedTs to the last time its row was published (seenTs), at least 1.
+function Get-GameEvents {
+    param([object]$Old, [object]$New)
+    if ($Old -isnot [System.Collections.IDictionary] -or $New -isnot [System.Collections.IDictionary]) { return }
+    if (-not $Old.Contains('games') -or -not $New.Contains('games')) { return }
+    $was = @{}; $is = @{}
+    foreach ($g in @($Old['games'])) { if ($g) { $was[[long]$g['startedTs']] = $g } }
+    foreach ($g in @($New['games'])) { if ($g) { $is[[long]$g['startedTs']] = $g } }
+    foreach ($ts in @($is.Keys | Sort-Object)) {
+        if (-not $was.ContainsKey($ts)) { @{ Type = 'game-start'; Data = @{}; Key = "game-start|$ts" } }
+    }
+    foreach ($ts in @($was.Keys | Sort-Object)) {
+        if ($is.ContainsKey($ts)) { continue }
+        $end = $was[$ts]['seenTs']
+        $min = if ($null -ne $end) { [math]::Round(([long]$end - $ts) / 60000.0) } else { 1 }
+        @{ Type = 'game-stop'; Data = @{ minutes = [int][math]::Max(1, $min) }; Key = "game-stop|$ts" }
+    }
+}
+
+# The startup line for Steam: found, or not.
+function Get-SteamStartupLine {
+    param([string]$SteamPath)
+    if ($SteamPath) { return 'Games: Steam found, watching for a running game' }
+    'Games: Steam not found, no Game card'
+}
+#endregion 140
+
+#region 141 FPS from RivaTuner (#141)
+# FPS, frame time, resolution and the 1% low from RivaTuner Statistics Server's shared memory, opened read-only
+# (spec section 4). -Read and -Reader are { param([long]$Offset, [int]$Count) } and give [byte[]] or $null.
+
+# The header of the shared memory: @{ Version; EntrySize; ArrOffset; ArrSize }, or $null when it isn't a usable one.
+function Read-RtssHeader {
+    param([scriptblock]$Read)
+    $null
+}
+
+# The slot of the game (one of Pids, with frames): @{ Pid; Frames; Time0; Time1; FrameTimeUs; Api; ResX; ResY; RingPos; Ring }, or $null.
+function Read-RtssSlot {
+    param([scriptblock]$Read, [hashtable]$Header, [int[]]$Pids)
+    $null
+}
+
+# The last 60 seconds of frame times, kept between reads.
+function New-FpsWindow {
+    @{ Times = (New-Object 'System.Collections.Generic.Queue[object]'); RingPos = $null; Pid = $null }
+}
+
+# Takes the frame times written since the last read and gives the 1% low, or $null before 10 s of frames.
+function Update-FpsWindow {
+    param([hashtable]$Window, [hashtable]$Slot, [long]$NowMs, [int]$WindowMs = 60000)
+    $null
+}
+
+# One game's FPS reading: @{ fpsState = 'ok'|'off'|'waiting'; fps; frameMs; low1; resX; resY; api }.
+function Update-GameFps {
+    param([hashtable]$Fps, [int]$AppId, [int[]]$Pids, [scriptblock]$Reader, [long]$NowMs)
+    @{ fpsState = 'off'; fps = $null; frameMs = $null; low1 = $null; resX = $null; resY = $null; api = $null }
+}
+
+# The production reader: opens the mapping read-only, and reopens it after RivaTuner restarts.
+function New-RtssReader {
+    { $null }
+}
+
+# The startup line for RivaTuner: found (with its layout), or not running.
+function Get-RtssStartupLine {
+    param([scriptblock]$Reader)
+    ''
+}
+#endregion 141
+
+#region 142 What is holding the game back (#142)
+# The one badge on the Game card (spec section 5): video memory, throttled, GPU or CPU, shown after two passes in a row.
+
+# The busiest thread's share of one core, from two readings of thread id -> CPU ms over ElapsedMs.
+function Get-BusiestThreadPercent {
+    param([hashtable]$Previous, [hashtable]$Current, [double]$ElapsedMs)
+    0.0
+}
+
+# The first reason that holds: '' or 'vram', 'throttled', 'gpu', 'cpu'.
+function Select-HeldBack {
+    param([bool]$Spill, [string[]]$Limits, [double]$Gpu, [double]$BusiestThread)
+    ''
+}
+
+# What one game's badge remembers between passes.
+function New-HeldBackWatch {
+    @{ Shown = ''; Candidate = ''; Streak = 0; Misses = 0; Threads = $null; ThreadsMs = $null }
+}
+
+# The badge to show after this pass's candidate: it shows after 2 passes in a row and clears after 2 without it.
+function Update-HeldBack {
+    param([hashtable]$Watch, [string]$Candidate)
+    ''
+}
+
+# One pass for one game: reads its threads, and gives the badge to show.
+function Get-GameHeldBack {
+    param([hashtable]$Watch, [int[]]$Pids, [scriptblock]$ThreadReader, [long]$NowMs, [double]$Gpu, [string[]]$Limits, [bool]$Spill)
+    ''
+}
+#endregion 142
+
+#region 143 The AI alert during a game (#143)
+# game-ai-vram (spec section 7): a game is running and the AI server's rows hold 1 GiB or more for 10 s, once per game session.
+
+# What the alert remembers: when the rule began to hold, and the sessions already alerted.
+function New-GameAiWatch {
+    @{ SinceMs = $null; Fired = @{} }
+}
+
+# The events for one detection reading (it carries games and ai): @{ Type; Data; Key }, unrolled.
+function Get-GameAiEvents {
+    param([hashtable]$Watch, [hashtable]$Reading, [long]$NowMs, [int]$HoldMs = 10000, [long]$MinBytes = 1073741824)
+    return
+}
+#endregion 143

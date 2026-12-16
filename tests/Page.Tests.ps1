@@ -216,10 +216,11 @@ Describe 'T102-08 the Activity card and the summary line' {
         $Cards[$act] | Should -Match '<canvas\b[^>]*\bdata-k="actC"' -Because 'the Activity card has its graph'
         $Cards[$act] | Should -Match '>\s*Activity\s*<' -Because 'the card is labelled Activity'
     }
-    It 'T102-08 #actCard sits after the Network tile and before #aiCard' {
-        $net = Get-TileIndex $Cards 'netV'; $act = Get-TileIndex $Cards 'actCard'; $ai = Get-TileIndex $Cards 'aiCard'
+    It 'T102-08 #actCard sits after the Network tile (and the Game card, v1.4.0) and before #aiCard' {
+        $net = Get-TileIndex $Cards 'netV'; $game = Get-TileIndex $Cards 'gameCard'; $act = Get-TileIndex $Cards 'actCard'; $ai = Get-TileIndex $Cards 'aiCard'
         $net | Should -BeGreaterThan -1
-        $act | Should -Be ($net + 1) -Because 'the Activity card comes right after the Network tile'
+        $game | Should -Be ($net + 1) -Because 'the Game card comes right after the Network tile'
+        $act | Should -Be ($game + 1) -Because 'the Activity card comes right after the Game card'
         $ai | Should -Be ($act + 1) -Because 'the AI server card comes right after the Activity card'
     }
     It 'T102-08 the Activity card has a key line (#actS) and the GPU tile a note line (#gpuKey), both hidden until filled' {
@@ -244,7 +245,7 @@ Describe 'T113 arranging the page: the markup' {
     BeforeAll {
         $script:Html = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'web\index.html'))
         $script:Js = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'web\app.js'))
-        $script:Tiles = [ordered]@{ cpu = $false; mem = $false; gpu = $false; vram = $false; net = $false; activity = $true; ai = $true; top = $true; procs = $true; storage = $true; flagged = $true }
+        $script:Tiles = [ordered]@{ cpu = $false; mem = $false; gpu = $false; vram = $false; net = $false; game = $true; activity = $true; ai = $true; top = $true; procs = $true; storage = $true; flagged = $true }
     }
     It 'T113-08 every tile has exactly one data-tile on a card section, its wide class matches its default size, and app.js lists the same tiles in the same order' {
         $found = [regex]::Matches($Html, '<section class="card( wide)?"[^>]*data-tile="([a-z]+)"')
