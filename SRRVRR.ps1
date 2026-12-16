@@ -1000,7 +1000,11 @@ public static class SrrvrrSensorLoader {
                         if (-not [int]::TryParse($k.PSChildName, [ref]$id)) { continue }
                         $v = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
                         $name = $null; $running = 0
-                        if ($v) { $name = $v.Name; if ($null -ne $v.Running) { $running = $v.Running } }
+                        if ($v) {   # a key without these values must not throw (strict mode)
+                            $pn = $v.PSObject.Properties['Name']; $pr = $v.PSObject.Properties['Running']
+                            if ($pn) { $name = $pn.Value }
+                            if ($pr -and $null -ne $pr.Value) { $running = $pr.Value }
+                        }
                         @{ AppId = $id; Name = [string]$name; Running = $running }
                     }
                 }

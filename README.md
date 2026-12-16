@@ -647,6 +647,7 @@ One case to know: a ComfyUI that runs on Windows itself, with no WSL virtual mac
 show Off at once. After it has answered, and then stops, it shows Off after 3 missed checks (15 seconds). If it stopped
 during a job, that still raises **AI server stopped answering during a job**. An entry in the Unknown reply state is logged
 once (its name only) when it enters that state.
+
 ### Games
 
 A Workstation shows a **Game** card while Steam has a game running, and nothing while it has not (the page looks as it
