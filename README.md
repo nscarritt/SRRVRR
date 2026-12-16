@@ -427,7 +427,8 @@ on a phone, where there is one column, only the order matters) and **Hide**. Hid
 tile back.
 
 The layout is kept in your browser, so your phone and your PC each have their own, and it survives reloads and upgrades: a
-tile added by a later version appears at its default place. Nothing is sent to SRRVRR. A tile that SRRVRR hides by itself
+tile added by a later version appears at its default place, straight after the tile it follows on a fresh page (or
+first, if none of the tiles before it is in your layout). Nothing is sent to SRRVRR. A tile that SRRVRR hides by itself
 (no GPU, no Plex, a workstation without Processes) stays hidden whatever you chose. If the browser blocks site data, the
 page says so and the layout lasts until you close it.
 
@@ -729,9 +730,9 @@ AI server holds 1 GB or more of video memory for 10 seconds while a game runs, o
 goes to Discord. Game names and Steam app numbers appear only on the live page: never in history, the log, the Flagged
 list or Discord.
 
-**Where it sits in your layout.** In a page with no saved layout the Game card is the first wide card. If you have
-already arranged the page ([Arranging the page](#arranging-the-page)), a new card is added at the end: use Edit layout
-to move it once.
+**Where it sits in your layout.** The Game card is the first wide card, after Network. If you have already arranged the
+page ([Arranging the page](#arranging-the-page)), it goes straight after Network in your layout too (from v1.5.1;
+before that it was added at the end); use Edit layout to move or hide it.
 
 **In `/stats` (Workstation only):** `games` is an array, empty when no game runs. Each game is
 
