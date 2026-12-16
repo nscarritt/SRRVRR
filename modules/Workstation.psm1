@@ -1196,14 +1196,28 @@ function Get-RtssStartupLine {
 # The one badge on the Game card (spec section 5): video memory, throttled, GPU or CPU, shown after two passes in a row.
 
 # The busiest thread's share of one core, from two readings of thread id -> CPU ms over ElapsedMs.
+# A thread only in Current counts from 0; no elapsed time gives 0.
 function Get-BusiestThreadPercent {
     param([hashtable]$Previous, [hashtable]$Current, [double]$ElapsedMs)
-    0.0
+    $best = 0.0
+    if ($ElapsedMs -le 0 -or -not $Current) { return $best }
+    foreach ($id in @($Current.Keys)) {
+        $before = 0.0
+        if ($Previous -and $Previous.ContainsKey($id)) { $before = [double]$Previous[$id] }
+        $pct = 100.0 * ([double]$Current[$id] - $before) / $ElapsedMs
+        if ($pct -gt $best) { $best = $pct }
+    }
+    [math]::Round($best, 1)
 }
 
 # The first reason that holds: '' or 'vram', 'throttled', 'gpu', 'cpu'.
 function Select-HeldBack {
     param([bool]$Spill, [string[]]$Limits, [double]$Gpu, [double]$BusiestThread)
+    $lim = @($Limits)
+    if ($Spill) { return 'vram' }
+    if ($lim -contains 'thermal' -or $lim -contains 'slowed') { return 'throttled' }
+    if ($Gpu -ge 95 -or $lim -contains 'power') { return 'gpu' }
+    if ($BusiestThread -ge 90 -and $Gpu -lt 90) { return 'cpu' }
     ''
 }
 
@@ -1215,13 +1229,37 @@ function New-HeldBackWatch {
 # The badge to show after this pass's candidate: it shows after 2 passes in a row and clears after 2 without it.
 function Update-HeldBack {
     param([hashtable]$Watch, [string]$Candidate)
-    ''
+    if ($Candidate -and $Candidate -ceq $Watch.Candidate) { $Watch.Streak = [int]$Watch.Streak + 1 }
+    elseif ($Candidate) { $Watch.Streak = 1 }
+    else { $Watch.Streak = 0 }
+    $Watch.Candidate = $Candidate
+    if ($Watch.Shown -ceq '') {
+        if ($Candidate -and $Watch.Streak -ge 2) { $Watch.Shown = $Candidate }
+        $Watch.Misses = 0
+    } elseif ($Candidate -ceq $Watch.Shown) {
+        $Watch.Misses = 0
+    } else {
+        $Watch.Misses = [int]$Watch.Misses + 1
+        if ($Watch.Misses -ge 2) {
+            $Watch.Shown = if ($Candidate -and $Watch.Streak -ge 2) { $Candidate } else { '' }
+            $Watch.Misses = 0
+        }
+    }
+    [string]$Watch.Shown
 }
 
 # One pass for one game: reads its threads, and gives the badge to show.
 function Get-GameHeldBack {
     param([hashtable]$Watch, [int[]]$Pids, [scriptblock]$ThreadReader, [long]$NowMs, [double]$Gpu, [string[]]$Limits, [bool]$Spill)
-    ''
+    $cur = $null
+    try { $cur = & $ThreadReader $Pids } catch { $cur = $null }
+    $busiest = 0.0
+    if ($cur -is [hashtable] -and $Watch.Threads -is [hashtable] -and $null -ne $Watch.ThreadsMs) {
+        $busiest = Get-BusiestThreadPercent -Previous $Watch.Threads -Current $cur -ElapsedMs ([double]($NowMs - [long]$Watch.ThreadsMs))
+    }
+    if ($cur -is [hashtable]) { $Watch.Threads = $cur; $Watch.ThreadsMs = $NowMs }
+    $candidate = Select-HeldBack -Spill $Spill -Limits $Limits -Gpu $Gpu -BusiestThread $busiest
+    Update-HeldBack -Watch $Watch -Candidate $candidate
 }
 #endregion 142
 

@@ -564,7 +564,7 @@ function gameFpsText(g) {
 }
 
 // --- Held back (#142): the badge on a game's row.
-function heldBackText(g) { return ''; }
+function heldBackText(g) { var h = g && g.heldBack; return h === 'vram' ? 'Held back by: Video memory' : h === 'throttled' ? 'Held back by: GPU throttled' : h === 'gpu' ? 'Held back by: GPU' : h === 'cpu' ? 'Held back by: CPU' : ''; }
 
 // --- AI on demand (#143): whether the AI server card shows (today's rule until the story changes it).
 function aiCardShown(ai) { return !!(ai && ai.length); }
