@@ -28,4 +28,10 @@ const sandbox = {
 vm.runInNewContext(source, sandbox);
 const page = sandbox;
 
-test.skip('T142-07 heldBackText for the five values', () => {});
+test('T142-07 heldBackText for the five values', () => {
+  assert.strictEqual(page.heldBackText({ heldBack: 'vram' }), 'Held back by: Video memory');
+  assert.strictEqual(page.heldBackText({ heldBack: 'throttled' }), 'Held back by: GPU throttled');
+  assert.strictEqual(page.heldBackText({ heldBack: 'gpu' }), 'Held back by: GPU');
+  assert.strictEqual(page.heldBackText({ heldBack: 'cpu' }), 'Held back by: CPU');
+  assert.strictEqual(page.heldBackText({ heldBack: '' }), '');
+});
