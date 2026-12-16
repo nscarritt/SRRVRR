@@ -823,7 +823,7 @@ $sampler = {
     if ($workstation -and $gameLink) {
         try {
             Import-Module -Name $workstationModulePath -Force -ErrorAction Stop
-            $gameArgs = @{ GameLink = $gameLink; FpsReader = (New-RtssReader) }
+            $gameArgs = @{ GameLink = $gameLink; FpsReader = (New-RtssReader); Trend = @{} }
         } catch { $gameArgs = @{} }
     }
     $ctx = New-FastTickContext -Reader $reader -Processes $(if ($readProcesses) { { Get-Process } } else { { @() } }) -Tracer $tracer -Services $services `

@@ -171,7 +171,7 @@ function New-FastTickContext {
         [scriptblock]$Reader, [scriptblock]$Processes, [scriptblock]$Tracer, [object[]]$Services, [double]$TotalRam,
         [string]$GpuLuid, [int]$Cores, [string[]]$CpuCounter, $TickStopwatch, $IntervalStopwatch, $History,
         [bool]$Workstation = $false, [double]$GpuTotal = 0, $Day = $null, [string[]]$Lines = $null,
-        [hashtable]$GameLink = $null, [scriptblock]$FpsReader = $null
+        [hashtable]$GameLink = $null, [scriptblock]$FpsReader = $null, [hashtable]$Trend = $null
     )
     # Without -Lines the history lines are what v0.10.0 kept (the 15-minute store ignores names it doesn't hold).
     if (-not $Lines) { $Lines = @('cpu', 'mem', 'gpu', 'rx', 'tx') + $(if ($Workstation) { @('vram', 'vramShared') } else { @() }) }
@@ -180,7 +180,7 @@ function New-FastTickContext {
         GpuLuid = $GpuLuid; Cores = $Cores; CpuCounter = $CpuCounter; TickStopwatch = $TickStopwatch
         IntervalStopwatch = $IntervalStopwatch; CpuTimes = @{}; History = $History
         Workstation = $Workstation; GpuTotal = $GpuTotal; Spill = (New-SpillWatch); Day = $Day; Lines = $Lines
-        GameLink = $GameLink; FpsReader = $FpsReader; Fps = @{}   # the Game card (Workstation.psm1, region 140): the link the slow sampler writes, and RivaTuner's reader
+        GameLink = $GameLink; FpsReader = $FpsReader; Fps = @{}; Trend = $Trend   # the Game card (Workstation.psm1, region 140): the link the slow sampler writes, and RivaTuner's reader
     }
 }
 
@@ -215,7 +215,7 @@ function Invoke-FastTick {
                 if ($Context.GameLink) {
                     # The Game card must never cost the rest of the tick (ts, ready, history): a failure here gives no games.
                     # The message is dropped, not kept in State.error: it can hold a game's install folder.
-                    try { Invoke-GameFastTick -State $State -Link $Context.GameLink -GpuByProcess $gpu.ByProcess -Fps $Context.Fps -FpsReader $Context.FpsReader -NowMs $Now.ToUnixTimeMilliseconds() }
+                    try { Invoke-GameFastTick -State $State -Link $Context.GameLink -GpuByProcess $gpu.ByProcess -Fps $Context.Fps -FpsReader $Context.FpsReader -NowMs $Now.ToUnixTimeMilliseconds() -Trend $Context.Trend }
                     catch { $State.games = @() }
                 }
             }

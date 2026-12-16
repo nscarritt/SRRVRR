@@ -446,7 +446,7 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
 
 Describe 'T140-23 no placeholder left' {
     It 'T140-23 the four new Pester files and four JavaScript files have no skipped Appendix A id' {
-        $files = @('GameCard.Tests.ps1', 'GameArt.Tests.ps1', 'GameFps.Tests.ps1', 'GameHeldBack.Tests.ps1', 'GameAi.Tests.ps1',
+        $files = @('GameCard.Tests.ps1', 'GameArt.Tests.ps1', 'GameFps.Tests.ps1', 'GameHeldBack.Tests.ps1', 'GameAi.Tests.ps1', 'GameGraphs.Tests.ps1',
             'js\game.test.js', 'js\gamefps.test.js', 'js\heldback.test.js', 'js\aiondemand.test.js')
         $id = 'T14[0-3]-\d\d'
         $skipped = foreach ($f in $files) {
