@@ -1175,6 +1175,28 @@ Files: `tests\GameAi.Tests.ps1`, `tests\js\aiondemand.test.js`.
 | T143-07 | AO1 | U | `renderAiCard` with all `off` | Hidden | - |
 | T143-08 | AO1 | U | `memLine` with all `off` and the WSL VM amber | The WSL text on the Memory line, as with no AI server | - |
 
+### 6.32 #150 The Game card's graphs (v1.5.0)
+
+Files: `tests\GameGraphs.Tests.ps1`, `tests\js\gamegraphs.test.js`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T150-01 | GS1 | U | 61 calls of `Update-GameTrend` with `cpu` = 1, 2, ..., 61 | A ring of length 60 in all five arrays; `cpu[0]` is 2, `cpu[59]` is 61 | - |
+| T150-02 | GS1 | U | `fpsState` `ok`, `waiting`, `off`; `fps` 82.04, `cpu` 4.55, `gpu` 97.25, `mem` and `vram` 1234.6; `cpu` `$null` | `fps` 82.0, `$null`, `$null`; one decimal for fps, cpu, gpu; whole bytes (`[long]` 1235) for mem and vram; a null entry | - |
+| T150-03 | GS1 | U | A game seen 5 ticks, then the same `appId` with a new `startedTs`; then `-Games @()` | A ring of length 1 for the new key and the old key gone; `$Trend.Count` 0 | - |
+| T150-04 | GS1 | U | `Invoke-GameFastTick` with `-Trend @{}`, twice; with `Update-GameTrend` throwing; with `-Trend` left out | Five arrays of length 1, then 2; the row (name, `gpu`, `seenTs`) still published with no `trend`; no `trend` key (v1.4.0) | - |
+| T150-05 | GS2 | U | A State with a worst-case trend (fps 999.9, cpu and gpu 100, mem and vram 99999999999, 60 entries) through `Invoke-SrrRoute` GET `/stats` | `games[0].trend.fps` is an array of 60 numbers, not a string; `trend` is at most 3072 bytes in UTF-8 | - |
+| T150-06 | GS1 | U | A State with a trend-carrying game given to the history sample, the day-store sample and `Get-GameEvents` | No `trend` and no `fps":[` in any output | - |
+| T150-07 | GS2 | S | `SRRVRR.ps1` and `modules\Counters.psm1` | `$gameArgs` has a `Trend` key; the call to `Invoke-GameFastTick` passes `-Trend`; region 150 holds `Update-GameTrend` | - |
+| T150-08 | GS3 | U | `gameSpark` of 60 values on `cpu`; the value 150 | A path from `M0,11` to `48,1` for 0 to 100; 150 drawn as 100 | - |
+| T150-09 | GS3 | U | `gameSpark` of 3 values; of 1 value; of all null | First x is `57*48/59` to one decimal, last x is 48; no `<path>` and still `width="48"` | - |
+| T150-10 | GS3 | U | `gameSpark` of `[5, 6, null, 7, 8]` | Exactly 2 `M` in `d` | - |
+| T150-11 | GS3 | U | The scales: `fps` `[60, 90]`; `vram` `[10e9, 10.1e9]`; all zeros; the titles for `fps` `[68, 91]` and `cpu` `[3.2, 9.4]` | y 11 then 1; both y 6 (span under 2%); y 6; `Last 60 s: low 68, high 91`; `Last 60 s: low 3%, high 9%` | - |
+| T150-12 | GS3 | U | `gameTrendOf` with `'x'`, `[]`, `{fps: 'abc'}`, mixed junk entries, 500 numbers, `{cpu: ['<b>']}` | No throw; odd entries become `null`; the last 60 of the 500; `renderGameCard` never outputs `<b>` | - |
+| T150-13 | GS3 | U | `stats-games.json` with and without `trend`; the use line with each `<svg>` removed | Without `trend`, v1.4.0's body HTML (no `<svg`); with it, the text equals `gameUseText(g)` | FX |
+| T150-14 | GS3 | U | Two renders of one row with `trend` lengths 1 then 2, on the DOM double | The same `img` object; 4 `svg`s on the use line | FX |
+| T150-15 | GS4 | MS | The test build with Valheim and RivaTuner | Within `budgets.workstation.psd1`; tick median and /stats p95 in the PR | NTB |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1438,8 +1460,12 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | AO2 | AI card on demand (v1.4.0), 7 | `game-ai-vram` fires once per game session when the AI server holds 1 GiB for 10 s while a game runs | T140-01, T143-01 to T143-04 |
 | AO3 | AI card on demand (v1.4.0), 7 | `game-start`, `game-stop` and `game-ai-vram` never go to Discord | T143-05 |
 | GW1 | Game card (v1.4.0), 14 | The budgets hold with no game and with a game running | T140-24 |
+| GS1 | Game graphs (v1.5.0), D1 | The fast sampler keeps a 60-sample ring for each running game, with its own key, rounding and fps rule, and it is never saved | T150-01 to T150-04, T150-06 |
+| GS2 | Game graphs (v1.5.0), D2 | Each game in `/stats` carries `trend` (five equal-length arrays of numbers or null) and it survives the JSON depth | T150-05, T150-07 |
+| GS3 | Game graphs (v1.5.0), D3 | The page draws each number's sparkline (scales, gaps, hover, hostile peer data) and the text reads the same | T150-08 to T150-14 |
+| GS4 | Game graphs (v1.5.0), D4 | The budgets hold with the graphs and a game running | T150-15 |
 
-**Coverage of this table:** 234 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 238 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

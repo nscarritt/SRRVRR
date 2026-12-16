@@ -669,6 +669,13 @@ been running ("playing 1 h 12 min"), and:
 - **A badge, "Held back by"**, when something is limiting the game (see below).
 - **On hover:** the game's processes (name and count), the graphics API RivaTuner reports for it, and its Steam app number.
 
+**The 60-second graphs.** Each number on the row (FPS, CPU, RAM, GPU and video memory) has a small line graph after it
+showing its last 60 seconds. SRRVRR keeps the readings, so a page refresh keeps the lines. CPU, RAM and video memory step
+every 5 seconds (that is how often they are worked out), while GPU and FPS move every second. A line starts again when the
+game restarts or SRRVRR restarts, and fills from the right while it is new. Hover a graph for its low and high, such as
+"Last 60 s: low 68, high 91". The CPU and GPU graphs run from 0 to 100%; the others from their own lowest to highest value.
+The text of the card is the same as before.
+
 **How a game is found.** Every 5 seconds SRRVRR reads Steam's own "running" mark in your Windows registry
 (`HKCU\Software\Valve\Steam`, each app's `Running` value), finds the game's folder from Steam's library files
 (`libraryfolders.vdf` and the app's `appmanifest`), and counts every process that runs from that folder (so a launcher
@@ -732,6 +739,7 @@ to move it once.
 | `seenTs` | When this row was last published by the one-second loop, in milliseconds since 1970 (used for the length of a game in the `game-stop` event, in minutes) |
 | `fpsState` | `ok`, `off` (RivaTuner is not running) or `waiting` (no frames for this game yet) |
 | `fps`, `low1`, `frameMs`, `resX`, `resY`, `api` | The FPS (one decimal), the 1% low (one decimal), the frame time in ms (two decimals), the resolution and the graphics API; `null` unless `fpsState` is `ok` |
+| `trend` | The last 60 seconds of five numbers, oldest first, as `{ fps, cpu, gpu, mem, vram }`: five arrays of the same length (1 to 60) whose last entry is this second's reading. An entry is a number or `null` (no reading); `fps` is `null` unless `fpsState` is `ok`. `fps`, `cpu` and `gpu` have one decimal; `mem` and `vram` are whole bytes. Missing from a host older than v1.5.0 |
 | `heldBack` | `''`, `vram`, `throttled`, `gpu` or `cpu` |
 | `procs` | The game's processes: `{ name, count }` |
 
