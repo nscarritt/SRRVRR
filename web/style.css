@@ -52,11 +52,17 @@ td.offline{text-align:left;color:var(--muted)}
 /* Game card (#140) */
 .gamerow{display:grid;grid-template-columns:32px 1fr;gap:12px;align-items:start;padding:6px 0}
 .gicon{width:32px;height:32px;border-radius:4px;display:block;background:center/contain no-repeat}
-/* Game graphs (#150): a 60-second sparkline after each number */
-.spark{width:48px;height:12px;vertical-align:-1px;margin-left:4px;overflow:visible}
-.spark path{fill:none;stroke-width:1.25;stroke-linejoin:round;stroke-linecap:round}
-.spark-cpu{stroke:var(--cpu)}.spark-mem{stroke:var(--mem)}.spark-gpu,.spark-vram{stroke:var(--gpu)}.spark-fps{stroke:var(--rx)}
-.gpart{white-space:nowrap}
+/* Game graphs (#150): a tile per number, each with its label, value and a 60-second graph; FPS is a text line under them */
+.gtiles{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 4px}
+.gtile{border:1px solid var(--border);border-radius:6px;padding:4px 8px 3px;min-width:112px;cursor:default}
+.gl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.gv{font-weight:600}.gv .sub{font-weight:400}
+.spark{display:block;width:96px;height:22px;margin-top:2px;overflow:visible}
+.spark-cpu{color:var(--cpu)}.spark-mem{color:var(--mem)}.spark-gpu,.spark-vram{color:var(--gpu)}.spark-fps{color:var(--rx)}
+.spark .ln{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+.spark .ar{fill:currentColor;fill-opacity:.18;stroke:none}
+.spark circle{fill:currentColor}
+.spark .mk{display:none;stroke:var(--text);stroke-opacity:.6;stroke-width:1}.spark .mk.on{display:inline}
 /* Memory makers' logos (see the README for sources), drawn in the text color through a mask so they match the theme */
 .blogo{display:none;background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
 [data-k="memIcon"]:not([data-v=""]) .v-generic{display:none} [data-k="memIcon"]:not([data-v=""]) .blogo{display:inline-block}

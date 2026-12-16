@@ -64,36 +64,43 @@ Each object in `games` gains a `trend` field:
 
 ### D3. The page
 
-- **Where the lines go:** each number gets a sparkline (a tiny line graph with no axes) right after its text. The text
-  is unchanged.
-  - The use line: after "CPU 4% (0.9 cores)", "RAM 11.0 GB", "GPU 34%" and "Video memory 20.4 GB".
-  - The FPS line: after "82 FPS". The rest of the FPS line stays as it is.
-- **Size:** each sparkline is an inline SVG about 48 by 12 px, sitting on the text's baseline. The card is no taller.
-  On a phone the line wraps as text already does.
+- **Revised after the first live look** (owner, 2026-12-16): the first build's 48 by 12 px sparklines after each number
+  were hard to see, and their hover (the SVG's own tooltip) did not work in use. The owner picked style D of four
+  mock-ups (tiles), with FPS as text and no FPS graph. What follows is that revision.
+- **Where the graphs go:** under the name line, a row of tiles, one for each number the row has: CPU, RAM, GPU and
+  video memory, in the use line's order. Each tile holds its label ("CPU"), its value in bold ("4%", with "0.9 cores"
+  after the CPU value) and a 96 by 22 px graph. The tiles wrap on a narrow screen. The card grows by about 40 px.
+- **FPS:** no graph. The FPS line goes under the tiles and gives the current reading, then the high and low of the last
+  60 s, then the rest of the line as before: "135 FPS (60 s high 137, low 88) · 1% low 55 · 7.4 ms a frame · 3440 x
+  1440". While RivaTuner is off or waiting, its message keeps the high and low while the last 60 s hold a reading:
+  "FPS: RivaTuner isn't running (60 s high 137, low 88)". With no readings, the line is as in v1.4.0.
+- **The graph:** a 1.75 px line, a soft fill under it and a dot on the newest reading.
 - **Colours:** the same colours as the big graphs, so they work in light and dark.
   - CPU: `--cpu`.
   - RAM: `--mem`.
   - GPU and video memory: `--gpu`.
-  - FPS: `--rx` (my call: the page has no FPS colour, and orange stands apart from the other three).
-- **Scales:**
-  - CPU and GPU: fixed at 0 to 100%.
-  - FPS, RAM and video memory: the window's own lowest to highest value, so small changes show. When that span is under
-    2% of the highest value, the line is drawn flat at mid-height; my call, so noise doesn't look like a trend.
+- **Scales:** each graph follows its own data, so its changes show: the lowest to highest value of the window, widened
+  to a minimum span around their middle so a steady number is a steady line, not noise. The minimum span is 10 points
+  for CPU and GPU, and 0.5 GB for RAM and video memory. CPU and GPU stay inside 0 to 100%, so an idle CPU sits at the
+  bottom and a busy GPU at the top. A span too large to compute (hostile data) is drawn flat at mid-height.
 - **Time:** time runs left to right. The newest sample is at the right edge, and 60 samples fill the width. A shorter
   history fills from the right, so the left side is empty for the first minute.
-- **Gaps:** a null breaks the line. Fewer than two non-null samples draw no line, but the space is kept, so the text
-  doesn't jump.
-  - **FPS while RivaTuner is off or waiting** (owner, 2026-12-16): the FPS graph stays visible while the FPS text says
-    RivaTuner isn't running. It shows a gap that grows from the right, where readings are missing, and the line
-    resumes when RivaTuner is back.
-- **Hover:** each sparkline's hover reads "Last 60 s: low 68, high 91", in the number's own unit.
+- **Gaps:** a null breaks the line and its fill. Fewer than two non-null samples draw no line, but the space is kept,
+  so the tile doesn't jump.
+- **Hover:** a box the page draws itself, as the big graphs do, shown anywhere on a tile. Over the graph it gives the
+  reading under the pointer and how long ago it was, with a marker line on the graph; elsewhere on the tile, the newest
+  reading. Its second line is the low and high of the last 60 s: "GPU 48% 24 s ago / Last 60 s: low 36%, high 53%".
+  It follows the new readings each second while the pointer rests. The tiles keep the row's own tooltip (the game's
+  programs) off them.
+- **Updating in place:** each second the new tiles are copied onto the old ones node by node (text, attributes, path
+  data), so the elements under the pointer stay.
 - **Another machine's `/stats`:** in side by side it may hold anything, so the page guards it.
   - A `trend` that is not an object is ignored.
   - So is an array that is not an array.
   - Non-numbers become gaps.
   - Only the last 60 entries are used.
   - Arrays of different lengths are each drawn on their own.
-  - An older host with no `trend` shows today's text with no sparklines.
+  - An older host with no `trend` shows the v1.4.0 text with no tiles.
 
 ### D4. Cost
 

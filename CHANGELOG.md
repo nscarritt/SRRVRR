@@ -10,7 +10,7 @@ called out under **Changed** or **Removed** with upgrade notes.
 ## [Unreleased]
 
 ### Added
-- **60-second graphs on the Game card.** Each of the game's numbers (FPS, CPU, RAM, GPU, video memory) has a small line graph of its last 60 seconds, kept by SRRVRR so a page refresh keeps it. `/stats` `games[]` gains `trend`. (#150)
+- **60-second graphs on the Game card.** A tile for each of CPU, RAM, GPU and video memory shows its value and a graph of its last 60 seconds, scaled to its own data, with a hover box giving the reading under the pointer and the low and high. The FPS line gains the high and low of the last 60 seconds. SRRVRR keeps the readings, so a page refresh keeps them. `/stats` `games[]` gains `trend`. (#150)
 - **The Game card (Workstation).** While Steam has a game running, a card shows its icon, name, time played and its own CPU, RAM, GPU and video memory. `/stats` gains `games[]` and a new route `/game-art?app=<n>` serves the icon from Steam's picture cache. Game start and end are logged events (`game-start`, `game-stop`) with no game name, and never go to Discord. (#140)
 - **FPS from RivaTuner.** With RivaTuner Statistics Server running, the Game card shows FPS, the 1% low, the frame time and the resolution, read from RivaTuner's shared memory read-only; without it the card says so, and FPS returns by itself when RivaTuner starts. (#141)
 - **What's holding the game back.** A badge on the Game card: video memory, GPU throttled, GPU or CPU, from the game's busiest thread and the GPU readings; it shows after 10 seconds and clears after 10 seconds without it. (#142)

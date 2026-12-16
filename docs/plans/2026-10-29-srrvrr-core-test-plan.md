@@ -1188,13 +1188,13 @@ Files: `tests\GameGraphs.Tests.ps1`, `tests\js\gamegraphs.test.js`.
 | T150-05 | GS2 | U | A State with a worst-case trend (fps 999.9, cpu and gpu 100, mem and vram 99999999999, 60 entries) through `Invoke-SrrRoute` GET `/stats` | `games[0].trend.fps` is an array of 60 numbers, not a string; `trend` is at most 3072 bytes in UTF-8 | - |
 | T150-06 | GS1 | U | A State with a trend-carrying game given to the history sample, the day-store sample and `Get-GameEvents` | No `trend` and no `fps":[` in any output | - |
 | T150-07 | GS2 | S | `SRRVRR.ps1` and `modules\Counters.psm1` | `$gameArgs` has a `Trend` key; the call to `Invoke-GameFastTick` passes `-Trend`; region 150 holds `Update-GameTrend` | - |
-| T150-08 | GS3 | U | `gameSpark` of 60 values on `cpu`; the value 150 | A path from `M0,11` to `48,1` for 0 to 100; 150 drawn as 100 | - |
-| T150-09 | GS3 | U | `gameSpark` of 3 values; of 1 value; of all null | First x is `57*48/59` to one decimal, last x is 48; no `<path>` and still `width="48"` | - |
-| T150-10 | GS3 | U | `gameSpark` of `[5, 6, null, 7, 8]` | Exactly 2 `M` in `d` | - |
-| T150-11 | GS3 | U | The scales: `fps` `[60, 90]`; `vram` `[10e9, 10.1e9]`; all zeros; the titles for `fps` `[68, 91]` and `cpu` `[3.2, 9.4]` | y 11 then 1; both y 6 (span at most 2% of the highest value); y 6; `Last 60 s: low 68, high 91`; `Last 60 s: low 3%, high 9%` | - |
-| T150-12 | GS3 | U | `gameTrendOf` with `'x'`, `[]`, `{fps: 'abc'}`, mixed junk entries, 500 numbers, `{cpu: ['<b>']}`, all-equal negatives, a 1e308 range | No throw; odd entries become `null`; the last 60 of the 500; `renderGameCard` never outputs `<b>`; no `NaN` in any path | - |
-| T150-13 | GS3 | U | `stats-games.json` with and without `trend`; the use line with each `<svg>` removed | Without `trend`, v1.4.0's body HTML (no `<svg`); with it, the text equals `gameUseText(g)`; the FPS graph stays while `fpsState` is off or waiting | FX |
-| T150-14 | GS3 | U | Two renders of one row with `trend` lengths 1 then 2, on the DOM double | The same `img` object; 4 `svg`s on the use line; renders that change only numbers and lines keep every svg element (the DOM double's path and `gameMorph`, the browser's) | FX |
+| T150-08 | GS3 | U | `gameSpark` of 60 values on `cpu`; the value 150 | A 96 by 22 svg; a line from `M0,20` to `96,2` for 0 to 100, a fill from `M0,22`, the dot at 96,2 and the hidden marker; 150 drawn as 100 | - |
+| T150-09 | GS3 | U | `gameSpark` of 3 values; of 1 value; of all null; of a string | First x is `57*96/59` to one decimal, last x is 96; no `<path>`, no dot, still `width="96"` and the marker | - |
+| T150-10 | GS3 | U | `gameSpark` of `[5, 6, null, 7, 8]` | Exactly 2 `M` in the line and 2 closed shapes in the fill | - |
+| T150-11 | GS3 | U | The scales: `fps` `[60, 90]`; `cpu` `[3.2, 9.4]`; `cpu` zeros; `gpu` `[100, 100]`; steady `mem`; `vram` `[10e9, 10.1e9]`. `gameTipAt` for the newest, the oldest, a gap and no readings | y 20 then 2; 16.6 and 5.4 (a 10-point span); 20; 2; 11; a small move about 11. `<b>CPU</b> 9% now` with low 3% and high 9%, marker x 96; `3% 1 s ago`; `no reading`; `null` | - |
+| T150-12 | GS3 | U | `gameTrendOf` with `'x'`, `[]`, `{fps: 'abc'}`, mixed junk entries, 500 numbers, `{cpu: ['<b>']}`, all-equal negatives, a 1e308 range; a row with `cpu` `'<b>'`, `cores` `'x'`, `gpu` `{}` | No throw; odd entries become `null`; the last 60 of the 500; `renderGameCard` never outputs `<b>` or `NaN`; the flat cases at y 11 | - |
+| T150-13 | GS3 | U | `stats-games.json` with and without `trend`; `fpsState` off and waiting with and without fps readings | Without `trend`, v1.4.0's body HTML (no `<svg`, no tiles); with it, 4 tiles (cpu, mem, gpu, vram) with label, value and graph, no FPS graph, then the FPS line `82 FPS (60 s high 80, low 80) ...`; off or waiting keep the high and low only while there are readings | FX |
+| T150-14 | GS3 | U | Two renders of one row with `trend` lengths 1 then 2, on the DOM double; `gameMorph` on a node tree | The same `img` object; 4 graphs; `gameMorph` keeps every element and changes text, attributes and path data in place, and drops the marker's `on` class | FX |
 | T150-15 | GS4 | MS | The test build with Valheim and RivaTuner | Within `budgets.workstation.psd1`; tick median and /stats p95 in the PR | NTB |
 
 ## 7. Traceability
@@ -1462,7 +1462,7 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | GW1 | Game card (v1.4.0), 14 | The budgets hold with no game and with a game running | T140-24 |
 | GS1 | Game graphs (v1.5.0), D1 | The fast sampler keeps a 60-sample ring for each running game, with its own key, rounding and fps rule, and it is never saved | T150-01 to T150-04, T150-06 |
 | GS2 | Game graphs (v1.5.0), D2 | Each game in `/stats` carries `trend` (five equal-length arrays of numbers or null) and it survives the JSON depth | T150-05, T150-07 |
-| GS3 | Game graphs (v1.5.0), D3 | The page draws each number's sparkline (scales, gaps, hover, hostile peer data) and the text reads the same | T150-08 to T150-14 |
+| GS3 | Game graphs (v1.5.0), D3 | The page draws a tile and graph for each number and the FPS high and low as text (scales, gaps, hover box, hostile peer data) | T150-08 to T150-14 |
 | GS4 | Game graphs (v1.5.0), D4 | The budgets hold with the graphs and a game running | T150-15 |
 
 **Coverage of this table:** 238 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs); every one has at least one test id. Automated tests exist for
