@@ -362,8 +362,14 @@ function Invoke-WorkstationTick {
     }
 
     try {   # the game, when Steam marks one running (region 140): its slow numbers and the badge
-        if ($Context.GameLink) { Update-WorkstationGames -State $State -Context $Context -Snapshot $snap -NowMs $NowMs }
-    } catch { $labels.Add('game readings unavailable'); $details.Add("games: $($_.Exception.Message)") }
+        if ($Context.GameLink) { Update-WorkstationGames -State $State -Context $Context -Snapshot $snap -NowMs $NowMs -Labels $labels -Details $details }
+    } catch {
+        # A failed pass writes nothing, so the old rows would keep a closed game on the page (and game-stop never fire)
+        # for as long as the failure lasts. Deliberate choice: show no game until a pass succeeds. The text of the error
+        # is not logged, because it can hold a game's install folder.
+        try { $Context.GameLink.Games = @() } catch { $null = $_ }
+        $labels.Add('game readings unavailable'); $details.Add('game readings unavailable')
+    }
 
     if (@($Context.ComfyEntries).Count -gt 0) {
         try {   # ai server: each entry's replies, after the wsl part so the VM state is this pass's
@@ -751,7 +757,10 @@ function ConvertFrom-SteamAppManifest {
         $k = $m.Groups[1].Value.ToLowerInvariant()
         if (-not $pairs.ContainsKey($k)) { $pairs[$k] = $m.Groups[2].Value }
     }
-    if ($pairs['appid'] -notmatch '^[0-9]{1,9}$' -or -not $pairs['installdir']) { return $null }
+    # An app id is up to 10 digits (like /game-art), and must fit the [int] the rest of the code uses.
+    if ($pairs['appid'] -notmatch '^[0-9]{1,10}$' -or [long]$pairs['appid'] -gt [int]::MaxValue -or -not $pairs['installdir']) { return $null }
+    # The folder is under <library>\steamapps\common: a rooted path or a '..' would widen what Select-GameProcesses matches.
+    if ($pairs['installdir'] -match '(^|[\\/])\.\.([\\/]|$)|^[\\/]|^[A-Za-z]:') { return $null }
     $name = $null
     if ($pairs['name']) { $name = [string]$pairs['name'] }
     @{ AppId = [int]$pairs['appid']; Name = $name; InstallDir = [string]$pairs['installdir'] }
@@ -767,22 +776,28 @@ function Select-RunningSteamApps {
 }
 
 # The folder of a game, <library>\steamapps\common\<installdir>\ (ends with a backslash), or $null.
+# $null is either "no library holds a manifest" (a definite answer) or "could not tell" (an empty SteamPath, or a read
+# that threw): pass -Outcome @{} and read Outcome.Error afterwards to tell them apart. Each library is tried on its own,
+# so one unreadable file does not end the search.
 function Resolve-SteamGameFolder {
-    param([int]$AppId, [string]$SteamPath, [scriptblock]$ReadText)
-    if (-not $SteamPath) { return $null }
+    param([int]$AppId, [string]$SteamPath, [scriptblock]$ReadText, [hashtable]$Outcome = @{})
+    $Outcome.Error = $false
+    if (-not $SteamPath) { $Outcome.Error = $true; return $null }
+    $steam = $SteamPath.Replace('/', '\').TrimEnd('\')
+    $libs = New-Object System.Collections.Generic.List[string]
+    $libs.Add($steam)
     try {
-        $steam = $SteamPath.Replace('/', '\').TrimEnd('\')
-        $libs = New-Object System.Collections.Generic.List[string]
-        $libs.Add($steam)
         foreach ($l in @(ConvertFrom-SteamLibraryFolders -Text ([string](& $ReadText "$steam\steamapps\libraryfolders.vdf")))) {
             $l = $l.Replace('/', '\').TrimEnd('\')
             if (-not $libs.Contains($l) -and @($libs | Where-Object { $_ -ieq $l }).Count -eq 0) { $libs.Add($l) }
         }
-        foreach ($lib in $libs) {
+    } catch { $Outcome.Error = $true }   # the Steam library itself is still tried
+    foreach ($lib in $libs) {
+        try {
             $m = ConvertFrom-SteamAppManifest -Text ([string](& $ReadText "$lib\steamapps\appmanifest_$AppId.acf"))
-            if ($m -and $m.AppId -eq $AppId) { return "$lib\steamapps\common\$($m.InstallDir)\" }
-        }
-    } catch { return $null }
+            if ($m -and $m.AppId -eq $AppId) { $Outcome.Error = $false; return "$lib\steamapps\common\$($m.InstallDir)\" }
+        } catch { $Outcome.Error = $true }
+    }
     $null
 }
 
@@ -807,7 +822,7 @@ function New-GameWatch {
 # The games running now, as sessions: @{ AppId; Name; Pids = [int[]]; Procs = @(@{ name; count }); StartedTs = [long] }, unrolled.
 # A session starts when Steam marks the app running and a process is in its folder, and ends when either stops; its
 # StartedTs is the earliest process start seen when it began, and stays. Each app's folder is resolved once and kept
-# (a $null answer too). NowMs is only the start time to use when no process has a readable start time.
+# (a clean "no manifest" too), but never an error or an empty SteamPath: those are tried again on the next pass. NowMs is only the start time to use when no process has a readable start time.
 function Update-GameSessions {
     param([hashtable]$Watch, [object[]]$Running, [string]$SteamPath, [scriptblock]$ReadText, [object[]]$Processes, [long]$NowMs = 0)
     $live = @{}
@@ -815,7 +830,10 @@ function Update-GameSessions {
         if ($null -eq $app) { continue }
         $id = [int]$app.AppId
         if (-not $Watch.Folders.ContainsKey($id)) {
-            $Watch.Folders[$id] = Resolve-SteamGameFolder -AppId $id -SteamPath $SteamPath -ReadText $ReadText
+            $outcome = @{}
+            $resolved = Resolve-SteamGameFolder -AppId $id -SteamPath $SteamPath -ReadText $ReadText -Outcome $outcome
+            if ($outcome.Error) { continue }   # could not tell (a locked file, no Steam path yet): not cached, asked again next pass
+            $Watch.Folders[$id] = $resolved
         }
         $folder = $Watch.Folders[$id]
         if (-not $folder) { continue }
@@ -899,7 +917,7 @@ function Get-GameGpuPercent {
 # The slow sampler's pass for games: reads Steam only while an app is marked running, and writes Link.Games whole.
 # SteamApps (a registry read) is the mark itself; SteamPath and GameProcesses are read only when an app is marked.
 function Update-WorkstationGames {
-    param([hashtable]$State, [hashtable]$Context, $Snapshot, [long]$NowMs)
+    param([hashtable]$State, [hashtable]$Context, $Snapshot, [long]$NowMs, [object]$Labels = $null, [object]$Details = $null)
     $link = $Context.GameLink
     $readers = $Context.Readers
     # The GPU's mean since the last pass (the fast sampler adds a sample a second), then start again.
@@ -922,15 +940,24 @@ function Update-WorkstationGames {
 
     $rows = New-Object System.Collections.Generic.List[object]
     $live = @{}
+    $before = @{}   # the last pass's rows by app id: a failed counter read keeps their numbers instead of showing zeros
+    foreach ($r in @($link.Games)) { if ($r) { $before[[int]$r.appId] = $r } }
     foreach ($s in $sessions) {
         $live[$s.AppId] = $true
         $n = Get-GameSlowNumbers -Pids $s.Pids -Previous $Context.Previous -Current $Snapshot -Cores $Context.Cores -GpuLuid $Context.GpuLuid
+        if ($null -eq $Snapshot -and $before.ContainsKey([int]$s.AppId)) {
+            $o = $before[[int]$s.AppId]
+            $n = @{ cpu = $o.cpu; cores = $o.cores; mem = $o.mem; vram = $o.vram }
+        }
         if (-not $Context.HeldBack.ContainsKey($s.AppId)) { $Context.HeldBack[$s.AppId] = New-HeldBackWatch }
         $held = ''
         try {
             $held = [string](Get-GameHeldBack -Watch $Context.HeldBack[$s.AppId] -Pids $s.Pids -ThreadReader $readers.GameThreads -NowMs $NowMs `
                 -Gpu $mean -Limits @($State['gpuLimits'] | Where-Object { $_ }) -Spill ([bool]$State['gpuSpill']))
-        } catch { $held = '' }   # the badge is a nicety: never lose the card for it
+        } catch {   # the badge is a nicety: never lose the card for it, but say so (a fixed label: the text can hold a path)
+            $held = ''
+            foreach ($list in $Labels, $Details) { if ($null -ne $list -and -not $list.Contains('held-back badge unavailable')) { $list.Add('held-back badge unavailable') } }
+        }
         $name = if ($s.Name) { [string]$s.Name } else { 'Steam app' }
         $rows.Add(@{ appId = [int]$s.AppId; name = $name; startedTs = [long]$s.StartedTs; pids = [int[]]$s.Pids; procs = @($s.Procs)
                      cpu = $n.cpu; cores = $n.cores; mem = $n.mem; vram = $n.vram; heldBack = $held })
@@ -1085,20 +1112,27 @@ function Read-RtssSlotAt {
     }
 }
 
-# The last 60 seconds of frame times, kept between reads.
+# The last 60 seconds of frame times, kept between reads: two parallel queues (the ms each was read at, and its
+# frame time in microseconds, both [long]) and the running sum of the microseconds. Low1 and LowMs are the last 1% low
+# and when it was worked out (it is worked out at most every 2 s: sorting the whole window every second costs several ms).
+# ChangeMs is when RivaTuner's Time1 last changed (Update-GameFps).
 function New-FpsWindow {
-    @{ Times = (New-Object 'System.Collections.Generic.Queue[object]'); RingPos = $null; Pid = $null; Time1 = $null; LastMs = $null; SlotIndex = -1; ScanNext = 0 }
+    @{ ReadMs = (New-Object 'System.Collections.Generic.Queue[long]'); FrameUs = (New-Object 'System.Collections.Generic.Queue[long]'); TotalUs = [long]0
+       Low1 = $null; LowMs = $null; ChangeMs = $null
+       RingPos = $null; Pid = $null; Time1 = $null; LastMs = $null; SlotIndex = -1; ScanNext = 0 }
 }
 
 # Takes the frame times written since the last read and gives the 1% low, or $null before 10 s of frames.
+# The sorted 1% low is recomputed at most every LowEveryMs; between, the last value is reused.
 function Update-FpsWindow {
-    param([hashtable]$Window, [hashtable]$Slot, [long]$NowMs, [int]$WindowMs = 60000)
+    param([hashtable]$Window, [hashtable]$Slot, [long]$NowMs, [int]$WindowMs = 60000, [int]$LowEveryMs = 2000)
     $ring = $Slot.Ring
     $pos = [int]$Slot.RingPos
     $whole = $false
     if ($null -eq $Window.RingPos -or $Window.Pid -ne $Slot.Pid) {
         # A new process (or the first read): start over with everything the ring holds.
-        $Window.Times.Clear(); $whole = $true
+        $Window.ReadMs.Clear(); $Window.FrameUs.Clear(); $Window.TotalUs = [long]0; $Window.Low1 = $null; $Window.LowMs = $null
+        $whole = $true
     } elseif ($null -ne $Window.Time1 -and $null -ne $Slot.Time1 -and $Window.Time1 -eq $Slot.Time1) {
         $count = 0   # RivaTuner wrote nothing since the last read
     } else {
@@ -1109,30 +1143,35 @@ function Update-FpsWindow {
     }
     if ($whole) { $count = 1024 }
     for ($k = $count; $k -ge 1; $k--) {
-        $us = $ring[(($pos - $k) % 1024 + 1024) % 1024]
-        if ($us -gt 0) { $Window.Times.Enqueue(@{ Ms = $NowMs; Us = [long]$us }) }
+        $us = [long]$ring[(($pos - $k) % 1024 + 1024) % 1024]
+        if ($us -gt 0) { $Window.ReadMs.Enqueue($NowMs); $Window.FrameUs.Enqueue($us); $Window.TotalUs += $us }
     }
     $Window.RingPos = $pos; $Window.Pid = $Slot.Pid; $Window.Time1 = $Slot.Time1; $Window.LastMs = $NowMs
-    while ($Window.Times.Count -gt 0 -and $NowMs - $Window.Times.Peek().Ms -gt $WindowMs) { [void]$Window.Times.Dequeue() }
-    $n = $Window.Times.Count
-    if ($n -eq 0) { return $null }
-    $sorted = New-Object 'long[]' $n
-    $total = 0L; $j = 0
-    foreach ($e in $Window.Times) { $sorted[$j++] = $e.Us; $total += $e.Us }
-    if ($total -lt 10000000) { return $null }
+    while ($Window.ReadMs.Count -gt 0 -and $NowMs - $Window.ReadMs.Peek() -gt $WindowMs) {
+        [void]$Window.ReadMs.Dequeue(); $Window.TotalUs -= $Window.FrameUs.Dequeue()
+    }
+    $n = $Window.FrameUs.Count
+    if ($n -eq 0 -or $Window.TotalUs -lt 10000000) { $Window.Low1 = $null; $Window.LowMs = $null; return $null }
+    if ($null -ne $Window.LowMs -and $NowMs -ge $Window.LowMs -and $NowMs - $Window.LowMs -lt $LowEveryMs) { return $Window.Low1 }
+    $sorted = $Window.FrameUs.ToArray()
     [Array]::Sort($sorted)
     $idx = [int][math]::Floor((99 * $n + 99) / 100) - 1   # ceil(0.99 * n) - 1, in whole numbers
-    [math]::Round(1000000.0 / $sorted[$idx], 1)
+    $Window.Low1 = [math]::Round(1000000.0 / $sorted[$idx], 1); $Window.LowMs = $NowMs
+    $Window.Low1
 }
 
 # One game's FPS reading: @{ fpsState = 'ok'|'off'|'waiting'; fps; frameMs; low1; resX; resY; api }.
 function Update-GameFps {
-    param([hashtable]$Fps, [int]$AppId, [int[]]$Pids, [scriptblock]$Reader, [long]$NowMs)
+    param([hashtable]$Fps, [int]$AppId, [int[]]$Pids, [scriptblock]$Reader, [long]$NowMs, [int]$StaleMs = 3000)
     $empty = @{ fpsState = 'off'; fps = $null; frameMs = $null; low1 = $null; resX = $null; resY = $null; api = $null }
     if ($null -eq $Reader) { return $empty }
     $header = $null
     try { $header = Read-RtssHeader -Read $Reader } catch { $header = $null }
-    if ($null -eq $header) { return $empty }
+    if ($null -eq $header) {
+        # RivaTuner is gone or restarted: forget this app's window, so the 1% low is not mixed across the restart.
+        if ($null -ne $Fps) { $Fps.Remove($AppId) }
+        return $empty
+    }
     if (-not $Fps.ContainsKey($AppId)) { $Fps[$AppId] = New-FpsWindow }
     $win = $Fps[$AppId]
     $slot = $null
@@ -1143,7 +1182,15 @@ function Update-GameFps {
     $dt = 0L
     if ($slot) { $dt = ($slot.Time1 - $slot.Time0 + 4294967296) % 4294967296 }
     if ($null -eq $slot -or $dt -le 0) { $empty.fpsState = 'waiting'; return $empty }
-    $low1 = Update-FpsWindow -Window $win -Slot $slot -NowMs $NowMs
+    try {
+        # Time1 is the time of the game's last frame: unchanged for StaleMs means a paused, minimized or hung game.
+        if ($null -eq $win.ChangeMs -or $win.Pid -ne $slot.Pid -or $win.Time1 -ne $slot.Time1) { $win.ChangeMs = $NowMs }
+        $low1 = Update-FpsWindow -Window $win -Slot $slot -NowMs $NowMs
+        if ($NowMs - [long]$win.ChangeMs -ge $StaleMs) { $empty.fpsState = 'waiting'; return $empty }
+    } catch {
+        $Fps.Remove($AppId)   # a bad slot: start the window again next time
+        $empty.fpsState = 'waiting'; return $empty
+    }
     @{
         fpsState = 'ok'; fps = [math]::Round(1000.0 * $slot.Frames / $dt, 1); frameMs = [math]::Round($slot.FrameTimeUs / 1000.0, 2)
         low1 = $low1; resX = $slot.ResX; resY = $slot.ResY; api = $slot.Api
@@ -1196,7 +1243,7 @@ function Get-RtssStartupLine {
 # The one badge on the Game card (spec section 5): video memory, throttled, GPU or CPU, shown after two passes in a row.
 
 # The busiest thread's share of one core, from two readings of thread id -> CPU ms over ElapsedMs.
-# A thread only in Current counts from 0; no elapsed time gives 0.
+# A thread only in Current counts from 0; no elapsed time gives 0. Not rounded (round it where it is shown).
 function Get-BusiestThreadPercent {
     param([hashtable]$Previous, [hashtable]$Current, [double]$ElapsedMs)
     $best = 0.0
@@ -1207,7 +1254,7 @@ function Get-BusiestThreadPercent {
         $pct = 100.0 * ([double]$Current[$id] - $before) / $ElapsedMs
         if ($pct -gt $best) { $best = $pct }
     }
-    [math]::Round($best, 1)
+    $best   # not rounded: the 90 rule compares this figure, so 89.96 must stay under it
 }
 
 # The first reason that holds: '' or 'vram', 'throttled', 'gpu', 'cpu'.
@@ -1274,6 +1321,29 @@ function New-GameAiWatch {
 # The events for one detection reading (it carries games and ai): @{ Type; Data; Key }, unrolled.
 function Get-GameAiEvents {
     param([hashtable]$Watch, [hashtable]$Reading, [long]$NowMs, [int]$HoldMs = 10000, [long]$MinBytes = 1073741824)
-    return
+    $games = @($Reading['games'] | Where-Object { $_ })
+    $rows = @($Reading['ai'] | Where-Object { $_ } | ForEach-Object {
+        $h = if ($_ -is [Collections.IDictionary]) { $_['holds'] } else { $_.holds }
+        $n = if ($_ -is [Collections.IDictionary]) { $_['name'] } else { $_.name }
+        if ($null -ne $h -and [long]$h -gt 0) { @{ name = [string]$n; holds = [long]$h } }
+    })
+    $total = [long]0
+    foreach ($r in $rows) { $total += $r.holds }
+    if ($games.Count -eq 0 -or $total -lt $MinBytes) { $Watch.SinceMs = $null; return }
+    # The clock going back restarts the hold.
+    if ($null -eq $Watch.SinceMs -or $NowMs -lt [long]$Watch.SinceMs) { $Watch.SinceMs = $NowMs }
+    if ($NowMs - [long]$Watch.SinceMs -lt $HoldMs) { return }
+    $first = $null
+    foreach ($g in $games) {
+        $t = [long]$(if ($g -is [Collections.IDictionary]) { $g['startedTs'] } else { $g.startedTs })
+        if ($null -eq $first -or $t -lt $first) { $first = $t }
+    }
+    $key = "game-ai-vram|$first"
+    if ($Watch.Fired.ContainsKey($key)) { return }
+    $Watch.Fired[$key] = $true
+    $entries = @($rows | Where-Object { $_.holds -ge 107374183 } | ForEach-Object {
+        @{ name = $_.name; holdsGb = [math]::Round($_.holds / 1073741824.0, 1) }
+    })
+    @{ Type = 'game-ai-vram'; Data = @{ entries = $entries }; Key = $key }
 }
 #endregion 143

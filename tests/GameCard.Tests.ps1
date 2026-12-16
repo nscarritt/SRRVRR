@@ -1,9 +1,11 @@
 # The Game card (#140, test plan 6.28): Steam's libraries, sessions, the game's numbers, events and the module's regions.
-# Tasks 2 and 3 fill in their own placeholders (remove the -Skip on their ids only). Every It starts with its test id.
+# Every It starts with its test id. T140-23 checks that no v1.4.0 placeholder is still skipped.
 BeforeAll {
     Import-Module "$PSScriptRoot\TestHelpers.psm1" -Force
     Import-Module (Join-Path (Get-RepoRoot) 'modules\Events.psm1') -Force
-    Import-Module (Join-Path (Get-RepoRoot) 'modules\Workstation.psm1') -Force
+    Import-Module (Join-Path (Get-RepoRoot) 'modules\Workstation.psm1') -Force -Global
+    Import-Module "$PSScriptRoot\fakes\FakeCounterReader.psm1" -Force
+    Import-Module (Join-Path (Get-RepoRoot) 'modules\Counters.psm1') -Force
     $script:Fixtures = Join-Path (Get-RepoRoot) 'tests\fixtures\games'
 }
 
@@ -63,6 +65,13 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
         ConvertFrom-SteamAppManifest -Text '' | Should -BeNullOrEmpty
         ConvertFrom-SteamAppManifest -Text $null | Should -BeNullOrEmpty
         ConvertFrom-SteamAppManifest -Text '"AppState" { "appid" "abc" "installdir" "X" }' | Should -BeNullOrEmpty
+        # A 10-digit id is allowed (as /game-art does) when it fits an [int]; an installdir that is rooted or climbs out is not.
+        (ConvertFrom-SteamAppManifest -Text '"AppState" { "appid" "2000000000" "installdir" "X" }').AppId | Should -Be 2000000000
+        ConvertFrom-SteamAppManifest -Text '"AppState" { "appid" "99999999999" "installdir" "X" }' | Should -BeNullOrEmpty
+        foreach ($bad in '..', '..\\Other', 'a\\..\\b', 'C:\\Windows', '\\Windows', '/etc') {
+            ConvertFrom-SteamAppManifest -Text ('"AppState" { "appid" "5" "installdir" "' + $bad + '" }') | Should -BeNullOrEmpty -Because $bad
+        }
+        (ConvertFrom-SteamAppManifest -Text '"AppState" { "appid" "5" "installdir" "Mod..Name" }').InstallDir | Should -BeExactly 'Mod..Name'
     }
     It 'T140-05 Resolve-SteamGameFolder for 892970 with the manifest only in the second library; for an app with no manifest' {
         $files = @{
@@ -75,6 +84,21 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
         Resolve-SteamGameFolder -AppId 892970 -SteamPath '' -ReadText $read | Should -BeNullOrEmpty
         $throws = { param($p) throw 'unreadable' }
         Resolve-SteamGameFolder -AppId 892970 -SteamPath 'C:\Steam' -ReadText $throws | Should -BeNullOrEmpty
+        # "Not found" and "could not tell" are told apart: only the second sets Outcome.Error.
+        $o = @{}
+        Resolve-SteamGameFolder -AppId 12345 -SteamPath 'C:\Steam' -ReadText $read -Outcome $o | Should -BeNullOrEmpty
+        $o.Error | Should -BeFalse -Because 'a clean "no manifest in any library"'
+        Resolve-SteamGameFolder -AppId 892970 -SteamPath 'C:\Steam' -ReadText $throws -Outcome $o | Should -BeNullOrEmpty
+        $o.Error | Should -BeTrue
+        Resolve-SteamGameFolder -AppId 892970 -SteamPath '' -ReadText $read -Outcome $o | Should -BeNullOrEmpty
+        $o.Error | Should -BeTrue -Because 'no Steam path is not an answer'
+        # One unreadable file does not end the search: the first library's manifest throws, the second still has it.
+        $partly = { param($p) if ($p -like 'C:\Steam\steamapps\appmanifest_*') { throw 'locked' }; if ($files.ContainsKey($p)) { $files[$p] } else { $null } }.GetNewClosure()
+        Resolve-SteamGameFolder -AppId 892970 -SteamPath 'C:\Steam' -ReadText $partly -Outcome $o | Should -BeExactly 'D:\Steam Library\steamapps\common\Valheim\'
+        $o.Error | Should -BeFalse -Because 'found: a definite answer'
+        # A locked libraryfolders.vdf still leaves the Steam folder itself to try.
+        $noVdf = { param($p) if ($p -like '*libraryfolders.vdf') { throw 'locked' }; if ($p -eq 'C:\Steam\steamapps\appmanifest_892970.acf') { $files['D:\Steam Library\steamapps\appmanifest_892970.acf'] } else { $null } }.GetNewClosure()
+        Resolve-SteamGameFolder -AppId 892970 -SteamPath 'C:\Steam' -ReadText $noVdf | Should -BeExactly 'C:\Steam\steamapps\common\Valheim\'
     }
     It 'T140-06 Select-GameProcesses with Valheim''s folder, other-case and look-alike folders and a null path; Select-RunningSteamApps keeps the marked ones' {
         $folder = 'D:\Steam Library\steamapps\common\Valheim\'
@@ -153,7 +177,7 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
         @(Update-GameSessions -Watch $watch -Running @() -SteamPath 'C:\Steam' -ReadText $read -Processes @($game2)).Count | Should -Be 0
         $watch.Sessions.Count | Should -Be 0
     }
-    It 'T140-08 Update-GameSessions: marked running with no process; a process but no mark; two apps at once; a folder that is not found' {
+    It 'T140-08 Update-GameSessions: marked running with no process; a process but no mark; two apps at once; a folder that is not found or not readable; then Update-WorkstationGames reads Steam only while an app is marked, writes Link.Games whole, sets Link.Seen, and survives a failing pass' {
         $files = @{
             'C:\Steam\steamapps\libraryfolders.vdf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'libraryfolders.vdf') -Raw)
             'C:\Steam\steamapps\appmanifest_892970.acf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'appmanifest_892970.acf') -Raw)
@@ -180,8 +204,19 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
         $n = $calls.n
         @(Update-GameSessions -Watch $watch -Running @($unknown) -SteamPath 'C:\Steam' -ReadText $read -Processes @($wallpaper)).Count | Should -Be 0
         $calls.n | Should -Be $n
-    }
-    It 'T140-08 Update-WorkstationGames reads Steam only while an app is marked, writes Link.Games whole and sets Link.Seen' {
+        # An error is not an answer: a read that throws, or no Steam path yet, is not kept and is tried again on the next pass.
+        $w2 = New-GameWatch
+        $flaky = @{ Throw = $true }
+        $read2 = { param($p) if ($flaky.Throw) { throw 'locked' }; if ($files.ContainsKey($p)) { $files[$p] } else { $null } }.GetNewClosure()
+        @(Update-GameSessions -Watch $w2 -Running @($valheim) -SteamPath 'C:\Steam' -ReadText $read2 -Processes @($vProc)).Count | Should -Be 0
+        $w2.Folders.ContainsKey(892970) | Should -BeFalse -Because 'a thrown read is not cached'
+        @(Update-GameSessions -Watch $w2 -Running @($valheim) -SteamPath '' -ReadText $read -Processes @($vProc)).Count | Should -Be 0
+        $w2.Folders.ContainsKey(892970) | Should -BeFalse -Because 'an empty Steam path is not cached'
+        $flaky.Throw = $false
+        @(Update-GameSessions -Watch $w2 -Running @($valheim) -SteamPath 'C:\Steam' -ReadText $read2 -Processes @($vProc)).Count | Should -Be 1 -Because 'the next pass finds it'
+        $w2.Folders.ContainsKey(892970) | Should -BeTrue
+
+        # ---- Update-WorkstationGames (the same id): Steam is read only while an app is marked.
         $files = @{
             'C:\Steam\steamapps\libraryfolders.vdf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'libraryfolders.vdf') -Raw)
             'C:\Steam\steamapps\appmanifest_892970.acf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'appmanifest_892970.acf') -Raw)
@@ -230,6 +265,38 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
         Update-WorkstationGames -State $state -Context $ctx -Snapshot $null -NowMs 7000
         @($link.Games).Count | Should -Be 0
         $ctx.HeldBack.Count | Should -Be 0 -Because 'the badge memory of an ended game is dropped'
+
+        # A failed counter read (no Snapshot) keeps the game's last numbers instead of showing zeros.
+        $marked.Running = 1
+        $link.Games = @(@{ appId = 892970; name = 'Valheim'; startedTs = [long]1; pids = @(7); procs = @(); cpu = 4.5; cores = 0.9; mem = [long]1234; vram = [long]5678; heldBack = '' })
+        Update-WorkstationGames -State $state -Context $ctx -Snapshot $null -NowMs 12000
+        $g = @($link.Games)[0]
+        $g.cpu | Should -Be 4.5; $g.cores | Should -Be 0.9; $g.mem | Should -Be 1234; $g.vram | Should -Be 5678
+
+        # A held-back badge that throws keeps the card, with a fixed label (never the exception's text).
+        Mock -ModuleName Workstation Get-GameHeldBack { throw 'broke at D:\\Games\\SecretGame' }
+        $labels = New-Object 'System.Collections.Generic.List[string]'; $details = New-Object 'System.Collections.Generic.List[string]'
+        Update-WorkstationGames -State $state -Context $ctx -Snapshot $null -NowMs 17000 -Labels $labels -Details $details
+        @($link.Games).Count | Should -Be 1
+        @($link.Games)[0].heldBack | Should -BeExactly ''
+        ($labels -join ';') | Should -BeExactly 'held-back badge unavailable'
+        ($details -join ';') | Should -BeExactly 'held-back badge unavailable'
+
+        # A pass that fails before it writes Link.Games clears the rows (a closed game must not look running), and the log
+        # and the page get only fixed labels. The reader's message names a game folder.
+        $secret = 'Access denied: D:\\Games\\SecretGame\\steamapps'
+        $readers2 = @{ Counters = { $null }; WslProcess = { $null }; WslConfig = { $null }; SteamApps = { throw $secret }.GetNewClosure() }
+        $log = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+        $ctx2 = New-WorkstationContext -GpuLuid 'x_y' -Cores 4 -TotalRam ([double]8GB) -Readers $readers2 -ErrorLog $log -GameLink $link
+        $link.Games = @(@{ appId = 892970; name = 'Valheim'; startedTs = [long]1; pids = @(7); procs = @(); cpu = 1.0; cores = 0.1; mem = [long]1; vram = [long]1; heldBack = '' })
+        $st = @{}
+        Invoke-WorkstationTick -State $st -Context $ctx2 -NowMs 20000
+        @($link.Games).Count | Should -Be 0 -Because 'a failed pass shows no game until one succeeds'
+        $st.workstationError | Should -Match 'game readings unavailable'
+        $line = $null; [void]$log.TryDequeue([ref]$line)
+        $line | Should -Match 'game readings unavailable'
+        $line | Should -Not -Match 'SecretGame|Access denied|D:'
+        ($st | ConvertTo-Json -Depth 5 -Compress) | Should -Not -Match 'SecretGame'
     }
     It 'T140-09 Get-GameSlowNumbers on two recorded snapshots sums only the game''s pids' {
         $luid = '0x00000000_0x0000a1b2'
@@ -316,6 +383,29 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
         @($state.games).Count | Should -Be 0
         $fps.Count | Should -Be 0
         $link.Gpu5.N | Should -Be 2
+
+        # The Game card never costs the rest of the fast tick (ts, ready, history): a game that throws leaves no games, nothing more.
+        $snap = New-FakeSnapshot @{ 'Processor' = @{ '% Processor Time' = @{ '_Total' = 1 } }; 'Memory' = @{ 'Available Bytes' = @{ '' = 250 } } }
+        $good = @{ appId = 1; name = 'G'; startedTs = [long]1; pids = [int[]]@(5); procs = @(); cpu = 0.0; cores = 0.0; mem = [long]0; vram = [long]0; heldBack = '' }
+        $bad = @{ appId = 2; name = 'B'; startedTs = [long]2; pids = 'not a pid list'; procs = @() }
+        $tickLink = [hashtable]::Synchronized(@{ Games = @($good); Gpu5 = @{ Sum = 0.0; N = 0 }; Seen = [hashtable]::Synchronized(@{}) })
+        $ctx = New-FastTickContext -Reader (New-FakeCounterReader @($snap, $snap, $snap)) -Processes { @() } -Tracer { $null } -Services @() -TotalRam 1000 `
+            -GpuLuid $null -Cores 4 -CpuCounter @('Processor', '% Processor Time') -TickStopwatch (New-FakeStopwatch 5) -IntervalStopwatch (New-FakeStopwatch 1000) `
+            -Workstation $true -GpuTotal 0 -GameLink $tickLink -FpsReader { $null }
+        $t0 = [DateTimeOffset]::new(2026, 1, 5, 12, 0, 0, [TimeSpan]::Zero)
+        $st = @{}
+        $prev = Invoke-FastTick -State $st -Context $ctx -Previous $null -Now $t0
+        $prev = Invoke-FastTick -State $st -Context $ctx -Previous $prev -Now $t0.AddSeconds(1)
+        $st.ready | Should -BeTrue
+        @($st.games).Count | Should -Be 1 -Because 'a good row is published (Update-GameFps is the mock above; T141-09 covers a throwing reader)'
+        $tickLink.Games = @($good, $bad)
+        $prev = Invoke-FastTick -State $st -Context $ctx -Previous $prev -Now $t0.AddSeconds(2)
+        $st.ts | Should -Be ($t0.AddSeconds(2).ToUnixTimeMilliseconds()) -Because 'the tick finished'
+        $st.ready | Should -BeTrue
+        $st.error | Should -BeNullOrEmpty
+        $null -ne $st.tickMs | Should -BeTrue
+        @($st.games).Count | Should -Be 0
+        ($st | ConvertTo-Json -Depth 5 -Compress) | Should -Not -Match 'SecretGame|not a pid'
     }
     It 'T140-12 Get-GameEvents for a start, no change and a stop after 72 minutes' {
         $start = [long]1765795680000
@@ -355,5 +445,15 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
 }
 
 Describe 'T140-23 no placeholder left' {
-    It 'T140-23 the four new Pester files and four JavaScript files have no -Skip left on an Appendix A id' -Skip {}
+    It 'T140-23 the four new Pester files and four JavaScript files have no skipped Appendix A id' {
+        $files = @('GameCard.Tests.ps1', 'GameArt.Tests.ps1', 'GameFps.Tests.ps1', 'GameHeldBack.Tests.ps1', 'GameAi.Tests.ps1',
+            'js\game.test.js', 'js\gamefps.test.js', 'js\heldback.test.js', 'js\aiondemand.test.js')
+        $id = 'T14[0-3]-\d\d'
+        $skipped = foreach ($f in $files) {
+            $path = Join-Path $PSScriptRoot $f
+            Test-Path -LiteralPath $path | Should -BeTrue -Because $f
+            Select-String -LiteralPath $path -Pattern ("It '" + $id + "[^']*'.*-Skip"), ("test\.skip\('" + $id) | ForEach-Object { "${f}:$($_.LineNumber)" }
+        }
+        @($skipped) | Should -BeNullOrEmpty
+    }
 }

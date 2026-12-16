@@ -212,7 +212,12 @@ function Invoke-FastTick {
                 $State.gpuShared = Get-GpuMemory -Values (Get-CounterDelta $Previous $cur 'GPU Adapter Memory' 'Shared Usage') -GpuLuid $Context.GpuLuid
                 $State.gpuSpill = [bool](Update-SpillWatch -Watch $Context.Spill -Dedicated $State.gpuMem -Total $Context.GpuTotal `
                     -Shared $State.gpuShared -NowMs $Now.ToUnixTimeMilliseconds())
-                if ($Context.GameLink) { Invoke-GameFastTick -State $State -Link $Context.GameLink -GpuByProcess $gpu.ByProcess -Fps $Context.Fps -FpsReader $Context.FpsReader -NowMs $Now.ToUnixTimeMilliseconds() }
+                if ($Context.GameLink) {
+                    # The Game card must never cost the rest of the tick (ts, ready, history): a failure here gives no games.
+                    # The message is dropped, not kept in State.error: it can hold a game's install folder.
+                    try { Invoke-GameFastTick -State $State -Link $Context.GameLink -GpuByProcess $gpu.ByProcess -Fps $Context.Fps -FpsReader $Context.FpsReader -NowMs $Now.ToUnixTimeMilliseconds() }
+                    catch { $State.games = @() }
+                }
             }
             $State.diskIO = Get-DiskIO -Reads (Get-CounterDelta $Previous $cur 'LogicalDisk' 'Disk Read Bytes/sec') `
                 -Writes (Get-CounterDelta $Previous $cur 'LogicalDisk' 'Disk Write Bytes/sec')

@@ -13,7 +13,10 @@ called out under **Changed** or **Removed** with upgrade notes.
 - **The Game card (Workstation).** While Steam has a game running, a card shows its icon, name, time played and its own CPU, RAM, GPU and video memory. `/stats` gains `games[]` and a new route `/game-art?app=<n>` serves the icon from Steam's picture cache. Game start and end are logged events (`game-start`, `game-stop`) with no game name, and never go to Discord. (#140)
 - **FPS from RivaTuner.** With RivaTuner Statistics Server running, the Game card shows FPS, the 1% low, the frame time and the resolution, read from RivaTuner's shared memory read-only; without it the card says so, and FPS returns by itself when RivaTuner starts. (#141)
 - **What's holding the game back.** A badge on the Game card: video memory, GPU throttled, GPU or CPU, from the game's busiest thread and the GPU readings; it shows after 10 seconds and clears after 10 seconds without it. (#142)
-- **The AI card on demand, and an alert for the AI server during a game.** The AI server card shows only while an entry is not Off, and a new amber `game-ai-vram` alert (once for each game, never to Discord) says when the AI server holds 1 GB or more of video memory while a game runs. (#143)
+- **An alert for the AI server during a game.** A new amber `game-ai-vram` alert (once for each game, never to Discord) says when the AI server holds 1 GB or more of video memory while a game runs. (#143)
+
+### Changed
+- **The AI server card shows only while an entry is not Off.** It used to show whenever `ComfyUi` was set; now it is hidden while every entry is Off, and the WSL VM line moves to the Memory tile's hover meanwhile. (#143)
 
 ## [1.3.0] - 2026-12-15
 

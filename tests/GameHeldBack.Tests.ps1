@@ -14,6 +14,10 @@ Describe 'T142-01 to T142-06 the busiest thread and the badge' {
         $cur2 = @{ 1 = 1100.0; 9 = 4000.0 }
         Get-BusiestThreadPercent -Previous @{ 1 = 1000.0 } -Current $cur2 -ElapsedMs 5000 | Should -Be 80.0
         Get-BusiestThreadPercent -Previous $prev -Current $cur -ElapsedMs 0 | Should -Be 0.0
+        # The figure is not rounded: 89.96 stays under the 90 rule.
+        $near = Get-BusiestThreadPercent -Previous @{ 1 = 0.0 } -Current @{ 1 = 4498.0 } -ElapsedMs 5000
+        $near | Should -BeLessThan 90
+        Select-HeldBack -Spill $false -Limits @() -Gpu 50 -BusiestThread $near | Should -BeExactly ''
     }
     It 'T142-02 Select-HeldBack for each reason and for none' {
         Select-HeldBack -Spill $true -Limits @() -Gpu 10 -BusiestThread 0 | Should -BeExactly 'vram'
@@ -59,5 +63,20 @@ Describe 'T142-01 to T142-06 the busiest thread and the badge' {
         $w.Streak | Should -Be 1
         $b | Should -BeExactly ''
         $w.ThreadsMs | Should -Be 105000
+        # A third pass with the thread busy again: the badge shows (two passes in a row).
+        $script:reads += @{ 1 = 10200.0; 2 = 30.0 }
+        $c = Get-GameHeldBack -Watch $w -Pids @(4) -ThreadReader $reader -NowMs 110000 -Gpu 50 -Limits @() -Spill $false
+        $w.Streak | Should -Be 2
+        $c | Should -BeExactly 'cpu'
+        # A thread reader that throws, and one that gives $null: the busiest figure is 0, the old reading is kept, and the card is not lost.
+        $w2 = New-HeldBackWatch; $w2.Shown = 'cpu'; $w2.Threads = @{ 1 = 1000.0 }; $w2.ThreadsMs = 100000
+        $t = Get-GameHeldBack -Watch $w2 -Pids @(4) -ThreadReader { throw 'no access' } -NowMs 105000 -Gpu 50 -Limits @() -Spill $false
+        $w2.Candidate | Should -BeExactly ''
+        $w2.ThreadsMs | Should -Be 100000
+        $t | Should -BeExactly 'cpu' -Because 'one pass without the reason does not clear a shown badge'
+        $w3 = New-HeldBackWatch; $w3.Shown = 'cpu'; $w3.Threads = @{ 1 = 1000.0 }; $w3.ThreadsMs = 100000
+        $n = Get-GameHeldBack -Watch $w3 -Pids @(4) -ThreadReader { $null } -NowMs 105000 -Gpu 50 -Limits @() -Spill $false
+        $w3.ThreadsMs | Should -Be 100000
+        $n | Should -BeExactly 'cpu'
     }
 }

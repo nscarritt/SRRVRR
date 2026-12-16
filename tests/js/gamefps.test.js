@@ -1,6 +1,6 @@
-// T141-11 and T141-12: the FPS line of the Game card in web/app.js, run under Node (node --test tests/js). Task 7 fills these in.
+// T141-11 and T141-12: the FPS line of the Game card in web/app.js, run under Node (node --test tests/js).
 // Loaded as workstation.test.js does: app.js runs its page code on load in a sandbox of harmless stand-ins. Top-level
-// `function` declarations of app.js are properties of the sandbox. Replace `test.skip` with `test` on your own ids only.
+// `function` declarations of app.js are properties of the sandbox.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
@@ -50,4 +50,16 @@ test('T141-12 gameFpsText for off and waiting is dim', () => {
 
   const waiting = Object.assign({}, page.gameFpsText({ appId: 892970, fpsState: 'waiting', fps: null }));
   assert.deepStrictEqual(waiting, { text: 'FPS: waiting for RivaTuner', dim: true });
+});
+
+test('T141-12 gameFpsText for ok with no fps, text fields from a peer, an unknown state and one-sided resolution', () => {
+  const waiting = { text: 'FPS: waiting for RivaTuner', dim: true };
+  assert.deepStrictEqual(Object.assign({}, page.gameFpsText({ fpsState: 'ok', fps: null })), waiting);
+  assert.deepStrictEqual(Object.assign({}, page.gameFpsText({ fpsState: 'ok' })), waiting);
+  assert.deepStrictEqual(Object.assign({}, page.gameFpsText({ fpsState: 'ok', fps: 'fast' })), waiting);
+  let text;
+  assert.doesNotThrow(() => { text = page.gameFpsText({ fpsState: 'ok', fps: 60, frameMs: '12', low1: 'x', resX: 1920 }).text; });
+  assert.strictEqual(text, ['60 FPS', '12.0 ms a frame'].join(DOT));
+  assert.deepStrictEqual(Object.assign({}, page.gameFpsText({ fpsState: 'bogus', fps: 60 })), { text: '', dim: false });
+  assert.deepStrictEqual(Object.assign({}, page.gameFpsText({ fps: 60 })), { text: '', dim: false });
 });

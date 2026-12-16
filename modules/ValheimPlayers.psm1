@@ -134,13 +134,16 @@ function Get-DiscordTaskProblem($Task) {
     "Discord refused the message (HTTP $code)."
 }
 
-# Where a logged event's Discord notice goes: 'valheim' (anything about Valheim, info included), 'general' (other warnings
-# and flags, problems that ended, and SRRVRR starting or stopping) or $null (nothing: other info, or Maintenance is on, as it silences banners).
+# Where a logged event's Discord notice goes, first match wins: $null when Maintenance is on (it silences banners);
+# 'valheim' for valheim-* events or anything about Valheim (info included); $null for game-* events (game-start, game-stop,
+# game-ai-vram): they stay on the page and in the log, never Discord (spec section 7); 'general' for warn, flag and ok
+# severities and for SRRVRR starting or stopping; $null for everything else (other info).
 function Get-NoticeRoute($Event) {
     if ($Event.maintenance) { return $null }
     $data = $Event.data
     $name = if ($data -is [Collections.IDictionary] -and $data.Contains('name')) { [string]$data['name'] } else { '' }
     if ($Event.type -like 'valheim-*' -or $name -eq 'Valheim') { return 'valheim' }
+    if ($Event.type -like 'game-*') { return $null }   # game notices stay on the page and in the log (spec section 7)
     if ($Event.severity -in 'warn', 'flag', 'ok' -or $Event.type -in 'started', 'stopped') { return 'general' }
     $null
 }
