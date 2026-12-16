@@ -734,31 +734,69 @@ function Get-AiWatchEvents {
 # The library folders in Steam's libraryfolders.vdf ("path" values, \\ unescaped to \), as a list of strings.
 function ConvertFrom-SteamLibraryFolders {
     param([string]$Text)
-    return
+    if ([string]::IsNullOrEmpty($Text)) { return }
+    # Not a parser: every "path" "value" pair (a regex: a quoted key, white space, a quoted value). \\ in the file is one \.
+    foreach ($m in [regex]::Matches($Text, '"path"\s+"([^"]*)"', 'IgnoreCase')) {
+        $p = $m.Groups[1].Value.Replace('\\', '\')
+        if ($p) { $p }
+    }
 }
 
 # One appmanifest_<id>.acf: @{ AppId = [int]; Name = [string]; InstallDir = [string] }, or $null for anything else.
 function ConvertFrom-SteamAppManifest {
     param([string]$Text)
-    $null
+    if ([string]::IsNullOrEmpty($Text)) { return $null }
+    $pairs = @{}
+    foreach ($m in [regex]::Matches($Text, '"([^"]+)"\s+"([^"]*)"')) {
+        $k = $m.Groups[1].Value.ToLowerInvariant()
+        if (-not $pairs.ContainsKey($k)) { $pairs[$k] = $m.Groups[2].Value }
+    }
+    if ($pairs['appid'] -notmatch '^[0-9]{1,9}$' -or -not $pairs['installdir']) { return $null }
+    $name = $null
+    if ($pairs['name']) { $name = [string]$pairs['name'] }
+    @{ AppId = [int]$pairs['appid']; Name = $name; InstallDir = [string]$pairs['installdir'] }
 }
 
 # The apps Steam marks running, from rows of @{ AppId; Name; Running }: @{ AppId = [int]; Name = [string] }, unrolled.
 function Select-RunningSteamApps {
     param([object[]]$Apps)
-    return
+    foreach ($a in @($Apps)) {
+        if ($null -eq $a -or [int]$a.Running -ne 1) { continue }
+        @{ AppId = [int]$a.AppId; Name = $(if ($a.Name) { [string]$a.Name } else { $null }) }
+    }
 }
 
 # The folder of a game, <library>\steamapps\common\<installdir>\ (ends with a backslash), or $null.
 function Resolve-SteamGameFolder {
     param([int]$AppId, [string]$SteamPath, [scriptblock]$ReadText)
+    if (-not $SteamPath) { return $null }
+    try {
+        $steam = $SteamPath.Replace('/', '\').TrimEnd('\')
+        $libs = New-Object System.Collections.Generic.List[string]
+        $libs.Add($steam)
+        foreach ($l in @(ConvertFrom-SteamLibraryFolders -Text ([string](& $ReadText "$steam\steamapps\libraryfolders.vdf")))) {
+            $l = $l.Replace('/', '\').TrimEnd('\')
+            if (-not $libs.Contains($l) -and @($libs | Where-Object { $_ -ieq $l }).Count -eq 0) { $libs.Add($l) }
+        }
+        foreach ($lib in $libs) {
+            $m = ConvertFrom-SteamAppManifest -Text ([string](& $ReadText "$lib\steamapps\appmanifest_$AppId.acf"))
+            if ($m -and $m.AppId -eq $AppId) { return "$lib\steamapps\common\$($m.InstallDir)\" }
+        }
+    } catch { return $null }
     $null
 }
 
 # The processes (rows of @{ Id; Name; Path; StartMs }) whose program is inside the folder: @{ Id; Name; StartMs }, unrolled.
 function Select-GameProcesses {
     param([string]$Folder, [object[]]$Processes)
-    return
+    if (-not $Folder) { return }
+    if (-not $Folder.EndsWith('\')) { $Folder += '\' }   # so "Valheim" doesn't match "Valheim dedicated server"
+    foreach ($p in @($Processes)) {
+        if ($null -eq $p -or -not $p.Path) { continue }
+        if (([string]$p.Path).StartsWith($Folder, [System.StringComparison]::OrdinalIgnoreCase)) {
+            @{ Id = [int]$p.Id; Name = [string]$p.Name; StartMs = [long]$p.StartMs }
+        }
+    }
 }
 
 # What the slow sampler keeps between passes: each app's folder, and the sessions in progress.
@@ -804,7 +842,8 @@ function Get-GameEvents {
 # The startup line for Steam: found, or not.
 function Get-SteamStartupLine {
     param([string]$SteamPath)
-    ''
+    if ($SteamPath) { return 'Games: Steam found, watching for a running game' }
+    'Games: Steam not found, no Game card'
 }
 #endregion 140
 

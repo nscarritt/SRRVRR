@@ -38,17 +38,82 @@ Describe 'T140-01 and T140-02 the groundwork' {
 }
 
 Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 and 3)' {
-    It 'T140-03 ConvertFrom-SteamLibraryFolders on the fixture; on an empty string; on junk' -Skip {}
-    It 'T140-04 ConvertFrom-SteamAppManifest on the three manifests; on junk' -Skip {}
-    It 'T140-05 Resolve-SteamGameFolder for 892970 with the manifest only in the second library; for an app with no manifest' -Skip {}
-    It 'T140-06 Select-GameProcesses with Valheim''s folder, other-case and look-alike folders and a null path' -Skip {}
+    It 'T140-03 ConvertFrom-SteamLibraryFolders on the fixture; on an empty string; on junk' {
+        $text = Get-Content -LiteralPath (Join-Path $script:Fixtures 'libraryfolders.vdf') -Raw
+        $r = @(ConvertFrom-SteamLibraryFolders -Text $text)
+        $r.Count | Should -Be 2
+        $r[0] | Should -BeExactly 'C:\Program Files (x86)\Steam'
+        $r[1] | Should -BeExactly 'D:\Steam Library'
+        @(ConvertFrom-SteamLibraryFolders -Text '').Count | Should -Be 0
+        @(ConvertFrom-SteamLibraryFolders -Text $null).Count | Should -Be 0
+        @(ConvertFrom-SteamLibraryFolders -Text 'not a vdf { "x" ').Count | Should -Be 0
+    }
+    It 'T140-04 ConvertFrom-SteamAppManifest on the three manifests; on junk' {
+        $want = @{ '892970' = @('Valheim', 'Valheim'); '896660' = @('Valheim Dedicated Server', 'Valheim dedicated server'); '1174180' = @('Red Dead Redemption 2', 'Red Dead Redemption 2') }
+        foreach ($id in $want.Keys) {
+            $text = Get-Content -LiteralPath (Join-Path $script:Fixtures "appmanifest_$id.acf") -Raw
+            $m = ConvertFrom-SteamAppManifest -Text $text
+            $m.AppId | Should -BeOfType [int]
+            $m.AppId | Should -Be ([int]$id)
+            $m.Name | Should -BeExactly $want[$id][0]
+            $m.InstallDir | Should -Not -BeNullOrEmpty
+        }
+        (ConvertFrom-SteamAppManifest -Text (Get-Content -LiteralPath (Join-Path $script:Fixtures 'appmanifest_892970.acf') -Raw)).InstallDir | Should -BeExactly 'Valheim'
+        ConvertFrom-SteamAppManifest -Text 'junk' | Should -BeNullOrEmpty
+        ConvertFrom-SteamAppManifest -Text '' | Should -BeNullOrEmpty
+        ConvertFrom-SteamAppManifest -Text $null | Should -BeNullOrEmpty
+        ConvertFrom-SteamAppManifest -Text '"AppState" { "appid" "abc" "installdir" "X" }' | Should -BeNullOrEmpty
+    }
+    It 'T140-05 Resolve-SteamGameFolder for 892970 with the manifest only in the second library; for an app with no manifest' {
+        $files = @{
+            'C:\Steam\steamapps\libraryfolders.vdf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'libraryfolders.vdf') -Raw)
+            'D:\Steam Library\steamapps\appmanifest_892970.acf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'appmanifest_892970.acf') -Raw)
+        }
+        $read = { param($p) if ($files.ContainsKey($p)) { $files[$p] } else { $null } }.GetNewClosure()
+        Resolve-SteamGameFolder -AppId 892970 -SteamPath 'C:/Steam' -ReadText $read | Should -BeExactly 'D:\Steam Library\steamapps\common\Valheim\'
+        Resolve-SteamGameFolder -AppId 12345 -SteamPath 'C:\Steam' -ReadText $read | Should -BeNullOrEmpty
+        Resolve-SteamGameFolder -AppId 892970 -SteamPath '' -ReadText $read | Should -BeNullOrEmpty
+        $throws = { param($p) throw 'unreadable' }
+        Resolve-SteamGameFolder -AppId 892970 -SteamPath 'C:\Steam' -ReadText $throws | Should -BeNullOrEmpty
+    }
+    It 'T140-06 Select-GameProcesses with Valheim''s folder, other-case and look-alike folders and a null path; Select-RunningSteamApps keeps the marked ones' {
+        $folder = 'D:\Steam Library\steamapps\common\Valheim\'
+        $procs = @(
+            @{ Id = 1; Name = 'valheim'; Path = 'D:\Steam Library\steamapps\common\Valheim\valheim.exe'; StartMs = 100 },
+            @{ Id = 2; Name = 'helper'; Path = 'D:\STEAM LIBRARY\steamapps\common\VALHEIM\x\helper.exe'; StartMs = 200 },
+            @{ Id = 3; Name = 'ds'; Path = 'D:\Steam Library\steamapps\common\Valheim dedicated server\ds.exe'; StartMs = 300 },
+            @{ Id = 4; Name = 'none'; Path = $null; StartMs = 400 }
+        )
+        $r = @(Select-GameProcesses -Folder $folder -Processes $procs)
+        $r.Count | Should -Be 2
+        $r[0].Id | Should -Be 1
+        $r[0].Name | Should -BeExactly 'valheim'
+        $r[0].StartMs | Should -Be 100
+        $r[1].Id | Should -Be 2
+        @(Select-GameProcesses -Folder '' -Processes $procs).Count | Should -Be 0
+        @(Select-GameProcesses -Folder $folder -Processes $null).Count | Should -Be 0
+        $r = @(Select-RunningSteamApps -Apps @(
+            @{ AppId = 892970; Name = 'Valheim'; Running = 1 },
+            @{ AppId = 228980; Name = $null; Running = 0 },
+            @{ AppId = 1174180; Name = $null; Running = 1 }))
+        $r.Count | Should -Be 2
+        $r[0].AppId | Should -Be 892970
+        $r[0].Name | Should -BeExactly 'Valheim'
+        $r[1].AppId | Should -Be 1174180
+        $r[1].Name | Should -BeNullOrEmpty
+        @(Select-RunningSteamApps -Apps $null).Count | Should -Be 0
+    }
     It 'T140-07 Update-GameSessions: launcher and game start, launcher exits, game exits' -Skip {}
     It 'T140-08 Update-GameSessions: marked running with no process; a process but no mark; two apps at once' -Skip {}
     It 'T140-09 Get-GameSlowNumbers on two recorded snapshots sums only the game''s pids' -Skip {}
     It 'T140-10 Get-GameGpuPercent with two pids on two engines' -Skip {}
     It 'T140-11 Invoke-GameFastTick publishes the link''s rows with gpu and the FPS fields, without pids' -Skip {}
     It 'T140-12 Get-GameEvents for a start, no change and a stop after 72 minutes' -Skip {}
-    It 'T140-13 Get-SteamStartupLine with a path and with null' -Skip {}
+    It 'T140-13 Get-SteamStartupLine with a path and with null' {
+        Get-SteamStartupLine -SteamPath 'C:\Steam' | Should -BeExactly 'Games: Steam found, watching for a running game'
+        Get-SteamStartupLine -SteamPath $null | Should -BeExactly 'Games: Steam not found, no Game card'
+        Get-SteamStartupLine -SteamPath '' | Should -BeExactly 'Games: Steam not found, no Game card'
+    }
 }
 
 Describe 'T140-23 no placeholder left' {
