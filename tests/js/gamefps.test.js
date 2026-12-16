@@ -28,5 +28,26 @@ const sandbox = {
 vm.runInNewContext(source, sandbox);
 const page = sandbox;
 
-test.skip('T141-11 gameFpsText for ok, with and without the 1% low and the resolution', () => {});
-test.skip('T141-12 gameFpsText for off and waiting is dim', () => {});
+// The middle dot, built at run time as in app.js (the separator in the brief is U+00B7).
+const DOT = ' ' + String.fromCharCode(183) + ' ';
+const okRow = { appId: 892970, fpsState: 'ok', fps: 82.0, frameMs: 12.07, low1: 68.0, resX: 3440, resY: 1440, api: 'D3D11' };
+
+test('T141-11 gameFpsText for ok, with and without the 1% low and the resolution', () => {
+  // Plain objects from the sandbox are compared through Object.assign, as the other JS tests do.
+  const full = Object.assign({}, page.gameFpsText(okRow));
+  assert.deepStrictEqual(full, { text: ['82 FPS', '1% low 68', '12.1 ms a frame', '3440 x 1440'].join(DOT), dim: false });
+
+  const noLow = Object.assign({}, page.gameFpsText(Object.assign({}, okRow, { low1: null })));
+  assert.deepStrictEqual(noLow, { text: ['82 FPS', '12.1 ms a frame', '3440 x 1440'].join(DOT), dim: false });
+
+  const noRes = Object.assign({}, page.gameFpsText(Object.assign({}, okRow, { resX: null, resY: null })));
+  assert.deepStrictEqual(noRes, { text: ['82 FPS', '1% low 68', '12.1 ms a frame'].join(DOT), dim: false });
+});
+
+test('T141-12 gameFpsText for off and waiting is dim', () => {
+  const off = Object.assign({}, page.gameFpsText({ appId: 892970, fpsState: 'off', fps: null }));
+  assert.deepStrictEqual(off, { text: "FPS: RivaTuner isn't running", dim: true });
+
+  const waiting = Object.assign({}, page.gameFpsText({ appId: 892970, fpsState: 'waiting', fps: null }));
+  assert.deepStrictEqual(waiting, { text: 'FPS: waiting for RivaTuner', dim: true });
+});
