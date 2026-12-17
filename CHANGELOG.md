@@ -18,6 +18,7 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ### Fixed
 - **Bookmarks keep the SRRVRR mark.** The page's icons (`/img/*`, `/favicon.ico`) and the app manifest may now be kept by the browser for a day (`max-age=86400`), so bookmarks and tabs show the SRRVRR mark instead of a globe; everything else is still never cached. Open the page once in a normal (not private) window to pick it up. (#159)
+- **Alert banners close by themselves again.** A banner closes 15 minutes after it was first on screen, by the clock, also when the window is minimized or behind a full-screen game (before, a hidden page never counted the time, so banners stayed). None stays more than 60 minutes. A **Clear all** button shows with 2 or more banners. (#162)
 
 ## [1.5.1] - 2026-12-16
 
