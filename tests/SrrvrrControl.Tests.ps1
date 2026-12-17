@@ -225,6 +225,12 @@ Describe 'T160-05 status' {
         $s.Problem | Should -BeTrue
         $s.Text | Should -Match "settings file can't be used"
     }
+    It 'T160-05 the status asks http://localhost:<port>/stats, which SRRVRR answers with and without administrator' {
+        # Without administrator SRRVRR listens on http://localhost:<port>/ only, and Windows refuses a request for 127.0.0.1.
+        $text = [regex]::Match([IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'modules\ControlApp.psm1')), '(?s)function Read-SrrStats \{.*?\r?\n\}').Value
+        $text | Should -Match ([regex]::Escape('Create(''http://localhost:'' + $Port + ''/stats'')'))
+        $text | Should -Not -Match '127\.0\.0\.1'
+    }
 }
 
 Describe 'T160-06 Start' {

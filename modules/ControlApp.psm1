@@ -10,12 +10,13 @@ Import-Module -Name (Join-Path $PSScriptRoot 'Release.psm1')
 
 $script:PollMs = 250
 
-# GET http://127.0.0.1:<port>/stats as an object, or $null when nothing (or nothing SRRVRR) answers.
+# GET http://localhost:<port>/stats as an object, or $null when nothing (or nothing SRRVRR) answers. localhost, not
+# 127.0.0.1: SRRVRR without administrator listens on http://localhost:<port>/ only, and Windows refuses any other host name.
 function Read-SrrStats {
     param([int]$Port)
     $response = $null
     try {
-        $request = [Net.HttpWebRequest]::Create('http://127.0.0.1:' + $Port + '/stats')
+        $request = [Net.HttpWebRequest]::Create('http://localhost:' + $Port + '/stats')
         $request.Method = 'GET'
         $request.Timeout = 2000
         $request.ReadWriteTimeout = 2000
