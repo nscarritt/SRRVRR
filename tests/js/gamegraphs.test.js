@@ -342,3 +342,23 @@ test('T157-03 a row is redrawn once at its measured width, not for a change unde
   assert.strictEqual(b.sets.n, 2);
   assert.deepStrictEqual(widthsIn(b.el.innerHTML), ['250', '250', '250', '250']);
 });
+
+test('T157-03 the resize watcher redraws a card on show at its new width, and leaves a card hidden from outside hidden', () => {
+  const watchers = [];
+  const sb = Object.assign({}, sandbox, {module: {exports: {}}, ResizeObserver: class { constructor(cb) { watchers.push(cb); } observe() {} }});
+  vm.runInNewContext(source, sb);
+  const stats = Object.assign({}, fixture, {games: [withTrend(trendOf(5))]});
+  let w = 250;
+  const c = measuredCard(() => w);
+  c.el.getBoundingClientRect = () => ({width: 1000});
+  sb.renderGameCard(c.el, stats, '');
+  assert.strictEqual(c.el.hidden, false);
+  assert.strictEqual(watchers.length, 1, 'one watcher per card');
+  // The window is resized: the card on show is redrawn at its new width.
+  w = 300; watchers[0]();
+  assert.deepStrictEqual(widthsIn(c.el.innerHTML), ['300', '300', '300', '300']);
+  // The page hides the card (the copy now reports another role): the watcher fires as the card shrinks, and it stays hidden.
+  c.el.hidden = true; const before = c.sets.n; watchers[0]();
+  assert.strictEqual(c.el.hidden, true);
+  assert.strictEqual(c.sets.n, before, 'nothing redrawn');
+});
