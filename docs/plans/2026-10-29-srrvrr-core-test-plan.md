@@ -739,7 +739,7 @@ Spec section 2. Files: `tests\js\events.test.js`, `tests\Static.Tests.ps1`.
 | T63-02 | AT2 | J | `fmtTime` with a date | `Nov 6, 7:42 PM` | - |
 | T63-03 | AT2 | J | `maintenanceText` for an end time in `UTC` and in `Asia/Tokyo` | `Maintenance until 3:30 PM`, `Maintenance until 12:30 AM` | - |
 | T63-04 | AT1 | J | An event with `time`; a page-made banner | The banner's last line is the event's time; a page-made banner's is the time it appeared | - |
-| T63-05 | AT3 | J | A banner with fake timers: visible for 59 s, hidden for 120 s, visible for 1 s | Still shown after 59 s and through the hidden time; closed after the 60th visible second | - |
+| T63-05 | AT3 | J | `bannerTicker` with a fake clock: shown at once, checked at 59 s, then hidden and checked at 60 s; and with the default seconds | Not closed at 59 s; closed at 60 s by the clock though the page is hidden (changed by #162: the clock, not visible seconds); the default is 60, not 1 | - |
 | T63-06 | AT2 | J | The Flagged list with three events | Each row's time in the 12-hour format with its date, newest first | - |
 | T63-07 | AT2 | S | `web\app.js` | No `en-GB` and no `h23`; one `Intl.DateTimeFormat` call site, in `fmtTime` | - |
 | T63-08 | AT1, AT3, B8 | A | `docs\uat\v0.8.0-combined.md` | The owner reads banner times, watches a banner last a minute, and sees one wait in a background tab | UC |
@@ -1085,7 +1085,7 @@ Design: `docs\specs\2026-12-13-srrvrr-side-by-side-design.md`. T128-01 to T128-0
 | T133-02 | AL1 | U | `Get-NoticeRoute` for ok events from Plex, Valheim, a drive and video memory, and for stopped | Each goes where its problem went: Valheim ones to the Valheim channel, the rest to the general one | - |
 | T133-03 | AL2 | U | `New-NoticePayload` for ok, flag and warn, and `New-DiscordPayload` | ok is green, flag and warn keep their colours; every payload carries the logo's public address as `avatar_url` | - |
 | T133-04 | AL2 | U | `New-NoticePayload` for a sampler-error of each reading and an odd one, and for worker-stopped | The notice names the reading and its cause in words | - |
-| T133-05 | AL3 | U | `BANNER_SECONDS` and `bannerTicker` | 900 visible seconds | - |
+| T133-05 | AL3 | U | `BANNER_SECONDS` and `bannerTicker` with a fake clock | 900 seconds by the clock (changed by #162): not closed at 899.999 s, closed at 900 s | - |
 | T133-06 | AL1 | U | `flaggedHtml` with an ok and a warn event | A green OK row and a Warning row | - |
 | T133-07 | AL3 | M | Leave a banner on screen | It closes by itself after 15 minutes, and its close button still works | - |
 | T133-08 | AL2 | M | Cause a reading to fail (on a PC without the temperature driver) and a problem to end | The Discord notice names the reading and the cause; the end of a problem is a green OK in the right channel, with the SRRVRR logo as the avatar | - |
