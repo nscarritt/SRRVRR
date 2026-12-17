@@ -201,15 +201,20 @@ test('T63-04 a banner ends with the time of its event; a page-made banner with t
   assert.deepStrictEqual(plain(app.bannerFor(e).lines), ['It is no longer running.']);
 });
 
-test('T63-05 a banner closes on the 60th visible second, not before, and hidden seconds do not count', () => {
-  let hidden = false;
-  const tick = app.bannerTicker(() => hidden, 60);
-  for (let i = 0; i < 59; i++) assert.strictEqual(tick(), false, 'visible second ' + (i + 1));
-  hidden = true;
-  for (let i = 0; i < 120; i++) assert.strictEqual(tick(), false, 'hidden second ' + (i + 1));
-  hidden = false;
-  assert.strictEqual(tick(), true);
-  assert.strictEqual(app.bannerTicker(() => false)(), false);   // the default is 60, not 1
+test('T63-05 a banner closes 60 seconds by the clock after it was shown, not before, hidden or not', () => {
+  let t = 0, hidden = false;
+  const now = () => t;
+  const tick = app.bannerTicker(() => hidden, 60, now);
+  assert.strictEqual(tick(), false);          // shown at 0
+  t = 59000; assert.strictEqual(tick(), false, '59 s');
+  hidden = true;                              // hiding the page does not pause the clock
+  t = 60000; assert.strictEqual(tick(), true, '60 s');
+  // the default is 60 seconds, not 1
+  t = 0; hidden = false;
+  const dflt = app.bannerTicker(() => hidden, undefined, now);
+  assert.strictEqual(dflt(), false);
+  t = 59999; assert.strictEqual(dflt(), false);
+  t = 60000; assert.strictEqual(dflt(), true);
 });
 
 test('T50-50 T63-06 the Flagged list: 20 events newest first, with severity and time', () => {
@@ -278,11 +283,13 @@ test('T111-01 the Valheim button messages: started, wrong token, busy, rate limi
   assert.match(app.valheimMessage(0, 'start'), /could not reach/i);
 });
 
-test('T133-05 a banner stays 15 minutes (900 visible seconds), and the close is that long', () => {
+test('T133-05 a banner stays 15 minutes (900 seconds by the clock), and the close is that long', () => {
   assert.strictEqual(app.BANNER_SECONDS, 900);
-  const tick = app.bannerTicker(() => false, app.BANNER_SECONDS);
-  for (let i = 0; i < 899; i++) assert.strictEqual(tick(), false, 'visible second ' + (i + 1));
-  assert.strictEqual(tick(), true);
+  let t = 0;
+  const tick = app.bannerTicker(() => false, app.BANNER_SECONDS, () => t);
+  assert.strictEqual(tick(), false);
+  t = 899999; assert.strictEqual(tick(), false);
+  t = 900000; assert.strictEqual(tick(), true);
 });
 
 test('T133-06 the Flagged list shows an ok event as a green OK, and the other severities as before', () => {
@@ -300,4 +307,103 @@ test('T133-13 the banners for an unexpected stop name what happened', () => {
   assert.deepStrictEqual(t('crashed', { reason: 'crash: boom', exitCode: 1 }).lines, ['crash: boom', 'exit code 1']);
   assert.strictEqual(t('unclean-shutdown', { reason: 'killed' }).title, 'SRRVRR was not closed cleanly');
   assert.strictEqual(t('valheim-offline-unexpected', { name: 'Valheim' }).title, 'Valheim went offline and nobody stopped it');
+});
+
+test('T162-01 a banner closes 15 minutes after first shown even if hidden since; one that arrived hidden waits; 60 minutes at most', () => {
+  const MIN = 60000;
+  let t = 0, hidden = false;
+  const now = () => t;
+  // shown at once, then hidden: the 15 minutes run on
+  let tick = app.bannerTicker(() => hidden, 900, now, 3600);
+  assert.strictEqual(tick(), false);
+  hidden = true;
+  t = 14 * MIN + 59000; assert.strictEqual(tick(), false, '14:59');
+  t = 15 * MIN; assert.strictEqual(tick(), true, '15:00');
+  // arrived hidden, hidden for 10 minutes, then shown: 15 minutes count from when it was shown
+  t = 0; hidden = true;
+  tick = app.bannerTicker(() => hidden, 900, now, 3600);
+  assert.strictEqual(tick(), false);
+  t = 10 * MIN; assert.strictEqual(tick(), false, 'still hidden');
+  hidden = false; assert.strictEqual(tick(), false, 'shown at 10:00');
+  t = 10 * MIN + 14 * MIN + 59000; assert.strictEqual(tick(), false, '14:59 after shown');
+  t = 25 * MIN; assert.strictEqual(tick(), true, '15:00 after shown');
+  // hidden for good: closes 60 minutes after it arrived
+  t = 0; hidden = true;
+  tick = app.bannerTicker(() => hidden, 900, now, 3600);
+  assert.strictEqual(tick(), false);
+  t = 30 * MIN; assert.strictEqual(tick(), false, '30:00');
+  t = 59 * MIN + 59000; assert.strictEqual(tick(), false, '59:59');
+  t = 60 * MIN; assert.strictEqual(tick(), true, '60:00');
+});
+
+test('T162-02 the close follows the clock, not the number of timer calls; the two limits', () => {
+  assert.strictEqual(app.BANNER_SECONDS, 900);
+  assert.strictEqual(app.BANNER_MAX_SECONDS, 3600);
+  let t = 0;
+  const tick = app.bannerTicker(() => false, 900, () => t);   // the default maximum is BANNER_MAX_SECONDS
+  assert.strictEqual(tick(), false);
+  t += 1000; assert.strictEqual(tick(), false);
+  t += 70000; assert.strictEqual(tick(), false);   // 71 s in
+  assert.strictEqual(tick(), false);               // a repeat call at the same time
+  t = 899999; assert.strictEqual(tick(), false);
+  t = 900000; assert.strictEqual(tick(), true);    // 5 calls in all, yet 15 minutes
+  // the default maximum applies when none is given
+  t = 0;
+  const hiddenTick = app.bannerTicker(() => true, undefined, () => t);
+  assert.strictEqual(hiddenTick(), false);
+  t = 3599999; assert.strictEqual(hiddenTick(), false);
+  t = 3600000; assert.strictEqual(hiddenTick(), true);
+  assert.strictEqual(app.bannerTicker(() => false)(), false);   // the default clock is Date.now: nothing has passed yet
+});
+
+test('T162-03 Clear all shows for 2 or more banners, and closes each banner once', () => {
+  assert.strictEqual(app.clearAllVisible(0), false);
+  assert.strictEqual(app.clearAllVisible(1), false);
+  assert.strictEqual(app.clearAllVisible(2), true);
+  assert.strictEqual(app.clearAllVisible(4), true);
+  const calls = [0, 0, 0];
+  app.clearBanners(calls.map((c, i) => () => { calls[i]++; }));
+  assert.deepStrictEqual(calls, [1, 1, 1]);
+  assert.doesNotThrow(() => app.clearBanners([]));
+});
+
+// A page with a hand-made banner area: the elements are plain objects and the timers are counted.
+function bannerPage() {
+  const toasts = { kids: [], prepend(e) { this.kids.unshift(e); }, appendChild(e) { this.kids.push(e); } };
+  const made = [];
+  const doc = new Proxy(anything(), { get: (t, k) => (k === 'getElementById' ? id => (id === 'toasts' ? toasts : anything())
+    : k === 'createElement' ? tag => {
+      const el = { tag, className: '', hidden: false, removed: false, lastChild: {}, classList: { add() {}, remove() {} },
+        remove() { this.removed = true; } };
+      made.push(el); return el;
+    } : t[k]) });
+  const timers = new Map();
+  let next = 1000;
+  const sb = {
+    module: { exports: {} }, document: doc, window: anything(), navigator: anything(), localStorage: anything(),
+    Audio: anything(), AudioContext: anything(), fetch: () => new Promise(() => {}),
+    setInterval: () => { timers.set(next, true); return next++; }, clearInterval: id => { timers.delete(id); },
+    setTimeout: () => 0, requestAnimationFrame: () => 0, console,
+  };
+  vm.runInNewContext(source, sb);
+  return { app: sb.module.exports, timers, made, toasts };
+}
+
+test('T162-04 a banner pushed out by the 4-banner limit stops its timer, and Clear all follows the count', () => {
+  const { app: page, timers, made, toasts } = bannerPage();
+  const before = timers.size;
+  const banners = made.filter(e => e.tag === 'div');
+  for (let i = 0; i < 5; i++) page.notify('', 'Banner ' + i, [], true);
+  const divs = made.filter(e => e.tag === 'div');
+  assert.strictEqual(divs.length - banners.length, 5);
+  assert.strictEqual(timers.size - before, 4, 'one timer per banner left, none for the pushed-out one');
+  assert.strictEqual(divs[divs.length - 5].removed, true, 'the oldest is removed from the page');
+  assert.strictEqual(divs[divs.length - 1].removed, false);
+  const button = made.find(e => e.tag === 'button' && e.className === 'clearall');
+  assert.ok(button, 'the Clear all button exists');
+  assert.strictEqual(button.hidden, false);
+  assert.strictEqual(toasts.kids[toasts.kids.length - 1], button, 'the button sits under the banners');
+  button.onclick();
+  assert.strictEqual(timers.size - before, 0, 'Clear all stops every timer');
+  assert.strictEqual(button.hidden, true);
 });

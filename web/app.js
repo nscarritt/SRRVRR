@@ -1054,29 +1054,66 @@ function fmtTime(ms, timeZone, withDate) {
 }
 // A banner's lines with the time it happened as the last one.
 const bannerLines = (lines, time, timeZone) => (lines || []).filter(Boolean).concat(fmtTime(time, timeZone)).filter(Boolean);
-// The banner's countdown: call it once a second; it says true on the 60th second the page was on screen.
-// Seconds while the page is hidden don't count.
-function bannerTicker(hidden, seconds) {
-  let left = seconds || 60;
-  return () => !hidden() && --left <= 0;
+// The banner's clock: call it from a timer; it says true once the banner has been shown for `seconds` by the clock
+// (Date.now), counted from the first call on which the page was not hidden. Hiding the page afterwards does not pause
+// it, and counting calls would not do either, because browsers slow a background tab's timers. A banner that arrived
+// while the page was hidden waits until the page is shown, but closes at most `maxSeconds` after it arrived whatever
+// the browser reports: Firefox reports a minimized or fully covered window as hidden.
+function bannerTicker(hidden, seconds, now, maxSeconds) {
+  now = now || Date.now;
+  const showMs = (seconds || 60) * 1000, maxMs = (maxSeconds || BANNER_MAX_SECONDS) * 1000;
+  const created = now();
+  let shown = null;
+  return () => {
+    const t = now();
+    if (shown === null && !hidden()) shown = t;
+    return (shown !== null && t - shown >= showMs) || t - created >= maxMs;
+  };
 }
-// How long a banner stays: 15 minutes of the page being on screen.
+// How long a banner stays: 15 minutes after the page first shows it, and at most 60 minutes after it arrived.
 const BANNER_SECONDS = 900;
+const BANNER_MAX_SECONDS = 3600;
+// The "Clear all" button shows while 2 or more banners do; clearBanners calls each banner's close function once.
+const clearAllVisible = n => n >= 2;
+function clearBanners(list) { for (const close of list.slice()) close(); }
+const openBanners = [];     // the close functions of the banners on screen, newest first
+let clearAllButton = null;
+function showClearAll() {
+  if (!clearAllButton) {
+    clearAllButton = document.createElement('button');
+    clearAllButton.type = 'button';
+    clearAllButton.className = 'clearall';
+    clearAllButton.textContent = 'Clear all';
+    clearAllButton.onclick = () => clearBanners(openBanners);
+    $('toasts').appendChild(clearAllButton);
+  }
+  clearAllButton.hidden = !clearAllVisible(openBanners.length);
+}
 // A banner: title, a line or two of detail, the time it happened, and a close button. It closes by itself
-// after BANNER_SECONDS of the page being on screen, so alerts that arrive in a background
-// tab are still there when you come back. quiet: no ding (for small notes).
+// (see bannerTicker), so alerts that arrive in a background tab are still there when you come back.
+// quiet: no ding (for small notes).
 function notify(icon, title, lines, quiet, time) {
   const el = document.createElement('div');
   el.className = 'toast';
   el.innerHTML = (icon ? '<i class="plogo plogo-' + icon + '"></i>' : '') + '<div><b>' + esc(title) + '</b>' +
     bannerLines(lines, time).map(l => '<small>' + esc(l) + '</small>').join('') +
     '</div><button type="button" title="Dismiss" aria-label="Dismiss">&times;</button>';
-  const ticker = bannerTicker(() => document.hidden, BANNER_SECONDS);
+  const ticker = bannerTicker(() => document.hidden, BANNER_SECONDS, Date.now, BANNER_MAX_SECONDS);
   const timer = setInterval(() => { if (ticker()) close(); }, 1000);
-  function close() { clearInterval(timer); el.classList.remove('show'); setTimeout(() => el.remove(), 400); }
-  el.lastChild.onclick = close;
+  // immediate: take it off the page at once (the 4-banner limit) instead of fading it out.
+  function close(immediate) {
+    clearInterval(timer);
+    const i = openBanners.indexOf(close);
+    if (i >= 0) openBanners.splice(i, 1);
+    showClearAll();
+    if (immediate === true) { el.remove(); return; }
+    el.classList.remove('show'); setTimeout(() => el.remove(), 400);
+  }
+  el.lastChild.onclick = () => close();
+  openBanners.unshift(close);
   $('toasts').prepend(el);
-  while ($('toasts').children.length > 4) $('toasts').lastChild.remove();
+  while (openBanners.length > 4) openBanners[openBanners.length - 1](true);
+  showClearAll();
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('show')));
   if (!quiet) ding();
 }
@@ -1937,7 +1974,7 @@ for (const v of views) v.start();
 // For tests under Node: the page's pure functions (tests/js). Browsers have no 'module', so this does nothing there.
 if (typeof module !== 'undefined') {
   module.exports = { groupMarkers, markerTipAt, tipPosition, activityNames, activityKeyHtml, gpuKeyText, markerX, markersFor, alertCount, summaryText, eventsDue, stepPath, serverLinesOf, powerPercent, activityShown, bits, niceMax, zoomWindow, pointAt, readoutText, since, size, speed, rangeFromStorage, saveRange, historyUrl, mergeLive, needsRangeRefetch, rangeFetchDue, rangeTick, liveValues, visibleSlice, toSegments, fillFromHistory, shouldRefetchHistory, needsHistory,
-    statsUrl, nextSince, shouldBanner, viewUrl, renderProcs, newViewState, viewRangeState, pushReading, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, valheimMessage, fmtTime, bannerLines, bannerTicker, BANNER_SECONDS, SEVERITY,
+    statsUrl, nextSince, shouldBanner, viewUrl, renderProcs, newViewState, viewRangeState, pushReading, takeEvents, bannerFor, renderDrives, plexDevice, maintenanceText, maintenanceError, valheimMessage, fmtTime, bannerLines, bannerTicker, BANNER_SECONDS, BANNER_MAX_SECONDS, clearAllVisible, clearBanners, notify, SEVERITY,
     flaggedDays, flaggedHtml, flaggedError, soundFromStorage, saveSound, showVersion };
 }
 if (typeof module !== 'undefined') {
