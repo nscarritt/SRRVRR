@@ -1256,6 +1256,18 @@ Files: `tests\SrrvrrControl.Tests.ps1`, `tests\Icons.Tests.ps1` (T114-08).
 | T160-08 | SC1 to SC5 | M | A test copy on port 8091 with a Workstation settings file, SRRVRR Control opened against it: Start (with an update from a local release zip), Restart, Stop, and Start while another copy answers on 8091 | Each button's log and status as specified; the update installed and hash-checked; settings, history and logs untouched; no second copy started | NTB |
 | T160-09 | SC6 | S | `SRRVRR Control.ps1`, `README.md`, `Create-Shortcuts.ps1 -Desktop -WhatIf` | The script parses and imports only `modules\`; the README has "SRRVRR Control" and "Recovery" sections naming `Create-Shortcuts.ps1` and the settings-file backup; 3 shortcuts listed, "SRRVRR Control" among them | - |
 
+### 6.38 #162 Banners close by the clock, and Clear all (v1.6.0)
+
+Files: `tests\js\events.test.js` (T63-05 and T133-05 change with it).
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T162-01 | BN1 | U | `bannerTicker` with a fake clock and visibility: shown at once, then hidden for 20 minutes; arrived hidden, hidden 10 minutes, then shown; hidden for good | Closes at 15:00 after first shown even though hidden after (not at 14:59); waits while hidden, then closes 15:00 after it was shown; closes at 60:00 after arrival (not at 59:59) | - |
+| T162-02 | BN1 | U | `bannerTicker` called irregularly (gaps of 1 s, 70 s, 0 s) as a throttled timer would | The close follows the clock, not the number of calls; `BANNER_SECONDS` 900 and `BANNER_MAX_SECONDS` 3600 | - |
+| T162-03 | BN2 | U | `clearAllVisible(n)` for 0, 1, 2, 4; `clearBanners` over a fake list of 3 banners with close functions, then over 0 | false, false, true, true; every close called once; no error on an empty list | - |
+| T162-04 | BN1 | U | 5 banners in a row on the DOM double (the limit is 4) | The pushed-out banner's timer is cleared (no timer left running for a removed banner) | - |
+| T162-05 | BN1, BN2 | M | The test build in the browser: 3 banners raised, Clear all pressed; one banner with the tab in the background then back; the clock checked against the page | Clear all removes all 3 and itself; the button only with 2 or more; a banner closes 15 minutes after first shown | NTB |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1535,8 +1547,10 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | SC4 | SRRVRR Control (v1.6.0), D4 | An install keeps the settings, history, logs and sensor files, backs up what it replaces, keeps 3 backups and checks every file's SHA-256 | T160-03, T160-04, T160-08 |
 | SC5 | SRRVRR Control (v1.6.0), D4 | Stop uses SRRVRR's own clean stop and waits for the copy to end | T160-07, T160-08 |
 | SC6 | SRRVRR Control (v1.6.0), D4 | It ships with a shortcut and the README's SRRVRR Control and Recovery sections | T160-09 |
+| BN1 | Banners (v1.6.0), D5 | A banner closes 15 minutes by the clock after it was first shown, or 60 minutes after it arrived; a pushed-out banner stops its timer | T162-01, T162-02, T162-04, T162-05 |
+| BN2 | Banners (v1.6.0), D5 | A Clear all button while 2 or more banners show | T162-03, T162-05 |
 
-**Coverage of this table:** 250 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 12 for v1.6.0); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 252 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 14 for v1.6.0); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
