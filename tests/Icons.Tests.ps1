@@ -32,6 +32,7 @@ Describe 'T159 bookmarks keep the SRRVRR mark' {
             $r = Invoke-Route $p
             $r.Headers['Cache-Control'] | Should -Be 'no-store' -Because $p
         }
+        (Invoke-Route '/img/nope.png').Status | Should -Be 404 -Because 'a missing image is not found, not a server error'
         $ctx = @{ State = @{ ready = $true; hostName = 'ALEXANDRIA' }; WebRoot = (Join-Path $script:Root 'web'); Identity = $script:Identity; Port = 8091
             BootTime = [DateTimeOffset]::UtcNow; Clock = { [DateTimeOffset]::UtcNow }; LogError = { param($m) } }
         $post = Invoke-SrrRoute -Method POST -Path '/stats' -Query @{} -Headers @{ Host = 'localhost:8091' } -Body '' -RemoteAddress '127.0.0.1' -LocalPort 8091 -Context $ctx
