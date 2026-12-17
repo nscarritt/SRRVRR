@@ -1062,10 +1062,12 @@ const bannerLines = (lines, time, timeZone) => (lines || []).filter(Boolean).con
 function bannerTicker(hidden, seconds, now, maxSeconds) {
   now = now || Date.now;
   const showMs = (seconds || 60) * 1000, maxMs = (maxSeconds || BANNER_MAX_SECONDS) * 1000;
-  const created = now();
-  let shown = null;
+  let created = now(), shown = null, last = created;
   return () => {
     const t = now();
+    // The clock stepped back (a time sync): keep the time already counted instead of adding the step to the wait.
+    if (t < last) { created -= last - t; if (shown !== null) shown -= last - t; }
+    last = t;
     if (shown === null && !hidden()) shown = t;
     return (shown !== null && t - shown >= showMs) || t - created >= maxMs;
   };
@@ -1100,6 +1102,7 @@ function notify(icon, title, lines, quiet, time) {
     '</div><button type="button" title="Dismiss" aria-label="Dismiss">&times;</button>';
   const ticker = bannerTicker(() => document.hidden, BANNER_SECONDS, Date.now, BANNER_MAX_SECONDS);
   const timer = setInterval(() => { if (ticker()) close(); }, 1000);
+  ticker();   // a banner that arrives on screen starts its 15 minutes now, not at the first tick
   // immediate: take it off the page at once (the 4-banner limit) instead of fading it out.
   function close(immediate) {
     clearInterval(timer);

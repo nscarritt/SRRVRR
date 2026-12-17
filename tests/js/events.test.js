@@ -354,6 +354,14 @@ test('T162-02 the close follows the clock, not the number of timer calls; the tw
   t = 3599999; assert.strictEqual(hiddenTick(), false);
   t = 3600000; assert.strictEqual(hiddenTick(), true);
   assert.strictEqual(app.bannerTicker(() => false)(), false);   // the default clock is Date.now: nothing has passed yet
+  // the clock steps back 10 minutes after 5 minutes shown: the 5 minutes stay counted, 10 more close it
+  t = 1000000;
+  const back = app.bannerTicker(() => false, 900, () => t);
+  assert.strictEqual(back(), false);
+  t += 300000; assert.strictEqual(back(), false);
+  t -= 600000; assert.strictEqual(back(), false);
+  t += 599999; assert.strictEqual(back(), false);
+  t += 1; assert.strictEqual(back(), true);
 });
 
 test('T162-03 Clear all shows for 2 or more banners, and closes each banner once', () => {
@@ -405,5 +413,16 @@ test('T162-04 a banner pushed out by the 4-banner limit stops its timer, and Cle
   assert.strictEqual(toasts.kids[toasts.kids.length - 1], button, 'the button sits under the banners');
   button.onclick();
   assert.strictEqual(timers.size - before, 0, 'Clear all stops every timer');
+  assert.strictEqual(button.hidden, true);
+  // Two banners, then one closed by its own x: the button hides again; a second click on that x changes nothing.
+  page.notify('', 'A', [], true);
+  page.notify('', 'B', [], true);
+  assert.strictEqual(button.hidden, false);
+  const newest = made.filter(e => e.tag === 'div').pop();
+  newest.lastChild.onclick();
+  assert.strictEqual(button.hidden, true, 'one banner left: no Clear all');
+  assert.strictEqual(timers.size - before, 1);
+  newest.lastChild.onclick();
+  assert.strictEqual(timers.size - before, 1, 'closing a closed banner again does nothing');
   assert.strictEqual(button.hidden, true);
 });
