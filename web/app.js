@@ -772,8 +772,6 @@ function renderGameCard(el, s, base) {
   if (!el) return;
   gameResizeWire(el);
   gameLast.set(el, {s, base});
-  // A card under 520 px (a phone) lays its tiles out 2 by 2.
-  if (el.classList && el.clientWidth > 0) el.classList.toggle('gnarrow', el.clientWidth < 520);
   const games = (s && Array.isArray(s.games) ? s.games : []).filter(g => g && typeof g === 'object');
   const nowMs = s && typeof s.ts === 'number' && isFinite(s.ts) ? s.ts : Date.now();
   const old = gameRowsOf.get(el) || [];
@@ -807,6 +805,9 @@ function renderGameCard(el, s, base) {
   next.forEach((r, i) => { if (el.children[i] !== r.row) el.insertBefore(r.row, el.children[i] || null); });
   gameRowsOf.set(el, next);
   el.hidden = !games.length;
+  // A card under 520 px (a phone) lays its tiles out 2 by 2. Checked once the card is shown (a hidden card is 0 wide),
+  // so the first graphs are measured in the right layout.
+  if (el.classList && el.clientWidth > 0) el.classList.toggle('gnarrow', el.clientWidth < 520);
   // The tiles are on the page now: measure each row's graphs and draw the row once more where one is 2 px or more off.
   next.forEach(r => {
     const now = gameMeasure(r.body, r.widths);
