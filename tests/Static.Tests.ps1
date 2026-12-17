@@ -225,8 +225,8 @@ Describe 'T93-05 the AI server boundary in the code' {
         foreach ($f in Get-ChildItem (Join-Path (Get-RepoRoot) 'modules') -Filter '*.psm1') {
             Find-WslUse (Get-CodeView $f.FullName) | Should -BeNullOrEmpty -Because "$($f.Name) starts no wsl, bash or distro"
         }
-        # ValheimPlayers.psm1 is the one other module that talks out: it posts joins and leaves to a Discord webhook (never the AI server).
-        foreach ($f in Get-ChildItem (Join-Path (Get-RepoRoot) 'modules') -Filter '*.psm1' | Where-Object { $_.Name -notin 'Workstation.psm1', 'ValheimPlayers.psm1' }) {
+        # ValheimPlayers.psm1 posts joins and leaves to a Discord webhook; Release.psm1 and ControlApp.psm1 (SRRVRR Control) ask GitHub for releases and read this copy's own /stats on 127.0.0.1 (never the AI server).
+        foreach ($f in Get-ChildItem (Join-Path (Get-RepoRoot) 'modules') -Filter '*.psm1' | Where-Object { $_.Name -notin 'Workstation.psm1', 'ValheimPlayers.psm1', 'Release.psm1', 'ControlApp.psm1' }) {
             (Get-CodeView $f.FullName).Code | Should -Not -Match "(?i)Read-LocalHttp|Invoke-WorkstationTick|$($NetworkApis.Substring(4))" -Because "$($f.Name) never reaches the AI server"
         }
     }
