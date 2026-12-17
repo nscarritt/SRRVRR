@@ -308,8 +308,9 @@ function Invoke-SrrRoute {
         $route = Get-StaticRoute $Path
         if (-not $route) { return New-Result 404 'text/plain; charset=utf-8' 'Not found' }
         $file = Join-Path $Context.WebRoot $route.File
-        # A name the route allows but no file has (an old link, a probe) is a plain 404, not a read error in the log.
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return New-Result 404 'text/plain; charset=utf-8' 'Not found' }
+        # An /img/ name no file has (an old link, a probe: the name comes from the URL) is a plain 404. A fixed page file
+        # that is missing (app.js, style.css) stays a 500 with an error-log line below: that is a broken install.
+        if ($route.File.StartsWith('img\') -and -not (Test-Path -LiteralPath $file -PathType Leaf)) { return New-Result 404 'text/plain; charset=utf-8' 'Not found' }
         try { $bytes = Read-StaticFile $file }
         catch {
             Write-RouteError $Context "Couldn't read the page file web\$($route.File): $($_.Exception.Message)"

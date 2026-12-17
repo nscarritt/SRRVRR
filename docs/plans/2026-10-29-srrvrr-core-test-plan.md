@@ -1236,7 +1236,7 @@ Files: `tests\Icons.Tests.ps1`.
 | Id | Req | Lvl | Inputs | Expected | Asset |
 |---|---|---|---|---|---|
 | T159-01 | BI1 | U | `Invoke-SrrRoute` GET `/img/srrvrr-32.png`, `/img/plex.svg`, `/favicon.ico`, `/manifest.webmanifest` | 200 with `Cache-Control: max-age=86400` and `X-Content-Type-Options: nosniff` | - |
-| T159-02 | BI1 | U | GET `/`, `/app.js`, `/style.css`, `/stats`, `/history`, `/events`, `/img/nope.png`, a POST to `/stats` | `Cache-Control: no-store` on every one (as v1.5.1); `/img/nope.png` is 404 (v1.5.1 gave 500) | - |
+| T159-02 | BI1 | U | GET `/`, `/app.js`, `/style.css`, `/stats`, `/history`, `/events`, `/img/nope.png`, a POST to `/stats` | `Cache-Control: no-store` on every one (as v1.5.1); `/img/nope.png` is 404 (v1.5.1 gave 500); a missing fixed page file stays 500 (T47-37) | - |
 | T159-03 | BI2 | S | `web\index.html` | The PNG icon link first, then `<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">`; `web\favicon.ico` holds those three sizes | - |
 | T159-04 | BI1 | M | The test build opened in a throwaway Firefox profile, then the profile's `favicons.sqlite` | The page's icon is stored for the page's address (it was not with v1.5.1) | NTB |
 
