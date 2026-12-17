@@ -764,7 +764,8 @@ const gameLast = new WeakMap();
 function gameResizeWire(el) {
   if (gameLast.has(el) || typeof el.getBoundingClientRect !== 'function') return;
   gameLast.set(el, null);
-  const again = () => { const l = gameLast.get(el); if (l) renderGameCard(el, l.s, l.base); };
+  // Only a card on show is redrawn: one hidden from outside (another role's view) must stay hidden, not come back with old rows.
+  const again = () => { const l = gameLast.get(el); if (l && !el.hidden) renderGameCard(el, l.s, l.base); };
   if (typeof ResizeObserver === 'function') new ResizeObserver(again).observe(el);
   else if (typeof window.addEventListener === 'function') window.addEventListener('resize', again);
 }

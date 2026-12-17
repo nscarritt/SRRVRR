@@ -1213,7 +1213,7 @@ Files: `tests\js\gamegraphs.test.js`.
 |---|---|---|---|---|---|
 | T157-01 | WG2 | U | `gameW` of 240, 47.4, 2000.4, 0, -5, NaN, Infinity, `'300'`, `undefined`; `gameSpark` of 60 values on `cpu` at width 240 and at width 0 | 240, 96, 2000, 96 for the rest; `width="240"`, `viewBox="0 0 240 32"`, the last point and the dot at x 240, y between 2 and 30; width 0 draws `width="96"` | - |
 | T157-02 | WG2 | U | `gameTipAt` for the newest and the oldest reading at width 240 and with no width; `gameTilesHtml` with widths `{cpu: 300, mem: 0}` | x 240 and 0; x 96 without a width; the cpu graph `width="300"`, the mem graph `width="96"`, gpu and vram 96 | - |
-| T157-03 | WG2 | U | `renderGameCard` on the DOM double whose tiles report an inner width of 250, then the same row again; a double reporting 0; one reporting 251 after a draw at 250 | The graphs redrawn once at 250 and not again; 0 leaves 96; 251 does not redraw (under 2 px) | FX |
+| T157-03 | WG2 | U | `renderGameCard` on the DOM double whose tiles report an inner width of 250, then the same row again; a double reporting 0; one reporting 251 after a draw at 250; the resize watcher with the card on show, then hidden from outside | The graphs redrawn once at 250 and not again; 0 leaves 96; 251 does not redraw (under 2 px); the watcher redraws a shown card at its new width and leaves a hidden one hidden | FX |
 | T157-04 | WG1 | M | The test build in the browser at 1440, 1000 and 375 pixels wide, a running game, Size wide and narrow, a window resize | The 4 tiles fill the row edge to edge (2 x 2 at 375), each graph as wide as its tile's inside within 2 px, redrawn after a resize, the hover marker under the pointer | NTB |
 
 ### 6.35 #158 The SRRVRR mark on SRRVRR's window (v1.6.0)
