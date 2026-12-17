@@ -15,6 +15,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 ### Changed
 - **Game graphs fill their tiles.** The Game card's four tiles share the card's width equally (2 by 2 on a phone), and each 60-second graph is as wide as its tile and taller, redrawn when the window is resized. (#157)
 
+### Fixed
+- **Bookmarks keep the SRRVRR mark.** The page's icons (`/img/*`, `/favicon.ico`) and the app manifest may now be kept by the browser for a day (`max-age=86400`), so bookmarks and tabs show the SRRVRR mark instead of a globe; everything else is still never cached. Open the page once in a normal (not private) window to pick it up. (#159)
+
 ## [1.5.1] - 2026-12-16
 
 ### Fixed
