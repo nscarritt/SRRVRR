@@ -118,6 +118,7 @@ namespace SrrTest158
             $null = $p.Handle
             if (-not $p.WaitForExit(60000)) { throw 'the console child did not finish in 60 s' }
         } finally { if (-not $p.HasExited) { $p.Kill() } }
+        try {
         Test-Path -LiteralPath $result | Should -BeTrue
         $text = [IO.File]::ReadAllText($result).Trim()
         $text | Should -Not -Match '^error\|' -Because $text
@@ -125,7 +126,7 @@ namespace SrrTest158
         if ($parts[0] -in 'no window', 'hosted') { Set-ItResult -Skipped -Because "this machine gave the child no visible console window ($($parts[0]))"; return }
         $parts[0] | Should -Be 'set'
         [int64]$parts[1] | Should -Not -Be 0
-        Remove-TestDataPath $dir
+        } finally { Remove-TestDataPath $dir }
     }
 }
 
@@ -146,8 +147,8 @@ Describe 'T158-05 SRRVRR.ps1 makes the call' {
         $calls[0].Extent.StartOffset | Should -BeGreaterThan $logImport[0].Extent.EndOffset
         $calls[0].Extent.EndOffset | Should -BeLessThan $reading[0].Extent.StartOffset
         # The result is logged.
-        $callText = $calls[0].Parent.Parent.Extent.Text
-        $callText + [IO.File]::ReadAllText($path).Substring($calls[0].Extent.StartOffset - 200, 200) | Should -Match 'Window icon: '
+        $try = $calls[0].Parent; while ($try -and $try -isnot [Management.Automation.Language.TryStatementAst]) { $try = $try.Parent }
+        $try.Body.Extent.Text | Should -Match ([regex]::Escape("Write-SrrLog 'INFO' 'srrvrr' ('Window icon: ' + (Set-SrrWindowIcon"))
         # No new startup step: the Steps count is still 8.
         [regex]::Match([IO.File]::ReadAllText($path), 'Steps\s*=\s*(\d+)').Groups[1].Value | Should -Be '8'
     }
