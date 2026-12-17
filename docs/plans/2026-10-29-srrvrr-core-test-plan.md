@@ -1025,7 +1025,7 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 | T114-05 | IC2 | U | `GET /favicon.ico` with a good and a foreign Host; `/anything.ico` | 200 `image/x-icon`; 421; 404 | - |
 | T114-06 | IC3 | U | `New-WebManifest` with a plain, long, multi-word, odd and empty name | The name, a short name of at most 12 characters cut at a word, valid JSON, three icons, the default name | - |
 | T114-07 | IC3 | U | `GET /manifest.webmanifest` | 200 `application/manifest+json`, `max-age=86400` (v1.6.0 D3), the page's name; 421 for a foreign Host | - |
-| T114-08 | IC4 | U | `Create-Shortcuts.ps1 -Desktop -WhatIf` | Lists the shortcuts; writes none | - |
+| T114-08 | IC4 | U | `Create-Shortcuts.ps1 -Desktop -WhatIf` | Lists the 3 shortcuts (SRRVRR, Stop SRRVRR, SRRVRR Control); writes none | - |
 | T114-09 | IC5 | M | iPhone Add to Home Screen; Android Install over the Tailscale HTTPS address; the Desktop shortcut | The mark and the page's name show; the installed app opens without browser chrome | - |
 | T114-10 | IC5 | M | `tools\New-Icons.ps1` run twice | The same files each time (compare hashes) | - |
 
