@@ -129,11 +129,13 @@ function New-ControlWindow([string]$Folder) {
         & $addLog ('{0}  {1}' -f (Get-Date -Format 'HH:mm:ss'), "--- $action ---")
         $ui.Job = & $startJob $action $Folder $queue
     }.GetNewClosure()
-    foreach ($b in $btn.Values) { $b.Add_Click({ param($sender, $e) & $runAction $sender.Tag }.GetNewClosure()) }
+    foreach ($b in $btn.Values) { $b.Add_Click({ param($sender, $e) try { & $runAction $sender.Tag } catch { & $addLog ('Failed: ' + $_.Exception.Message); & $setBusy $false } }.GetNewClosure()) }
 
     $timer = New-Object Windows.Forms.Timer
     $timer.Interval = 100
     $timer.Add_Tick({
+      # An error here must never reach Windows Forms (it would show a crash dialog): it goes to the log instead.
+      try {
         $item = $null
         while ($queue.TryDequeue([ref]$item)) {
             switch ($item.Kind) {
@@ -161,6 +163,7 @@ function New-ControlWindow([string]$Folder) {
             $ui.UpdateWatch = [Diagnostics.Stopwatch]::StartNew()
             $ui.UpdateJob = & $startJob 'update' $Folder $queue
         }
+      } catch { try { & $addLog ('Failed: ' + $_.Exception.Message) } catch { $null = $_ } }
     }.GetNewClosure())
 
     $form.Add_FormClosing({
@@ -170,7 +173,15 @@ function New-ControlWindow([string]$Folder) {
             [void][Windows.Forms.MessageBox]::Show('An action is still running. Wait for it to finish (it may be installing an update).', 'SRRVRR Control')
         }
     }.GetNewClosure())
-    $form.Add_FormClosed({ $timer.Stop(); $timer.Dispose(); & $stopJob $ui.StatusJob; & $stopJob $ui.UpdateJob; & $stopJob $ui.Job }.GetNewClosure())
+    # A job still running (a status read, or a GitHub check of up to 15 s) is asked to stop without waiting for it,
+    # so the window closes at once; the process ends right after.
+    $form.Add_FormClosed({
+        $timer.Stop(); $timer.Dispose()
+        foreach ($j in @($ui.StatusJob, $ui.UpdateJob, $ui.Job)) {
+            if (-not $j) { continue }
+            if ($j.Handle.IsCompleted) { & $stopJob $j } else { try { [void]$j.PS.BeginStop($null, $null) } catch { $null = $_ } }
+        }
+    }.GetNewClosure())
     $form.Add_Shown({ & $addLog ('{0}  SRRVRR Control for {1}' -f (Get-Date -Format 'HH:mm:ss'), $Folder); $timer.Start() }.GetNewClosure())
     $form
 }
@@ -185,7 +196,7 @@ if (-not $NoElevate -and -not (Test-Administrator)) {
     $drive = Get-PSDrive -Name $self.Substring(0, 1) -ErrorAction SilentlyContinue
     if ($drive -and $drive.DisplayRoot) { $self = $drive.DisplayRoot + $self.Substring(2) }
     try {
-        Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Verb RunAs -ErrorAction Stop `
+        Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Verb RunAs -WindowStyle Hidden -ErrorAction Stop `
             -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $self)
     } catch {
         Add-Type -AssemblyName System.Windows.Forms
