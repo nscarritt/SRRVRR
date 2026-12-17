@@ -1205,6 +1205,57 @@ Files: `tests\js\layout.test.js`.
 |---|---|---|---|---|---|
 | T154-01 | MT1 | U | A layout saved before v1.4.0 (no `game`), with a changed size and a hidden tile; the same with Network moved to the end; a layout of only `flagged`; a layout of `top` then `cpu` | `game` straight after `net` and the owner's sizes, order and hidden flags kept; `game` after `net` at the end; every missing tile before `flagged` in default order; `procs`, `storage`, `flagged` after `top` and the rest after `cpu` | - |
 
+### 6.34 #157 Game graphs fill their tiles (v1.6.0)
+
+Files: `tests\js\gamegraphs.test.js`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T157-01 | WG2 | U | `gameW` of 240, 47.4, 2000.4, 0, -5, NaN, Infinity, `'300'`, `undefined`; `gameSpark` of 60 values on `cpu` at width 240 and at width 0 | 240, 96, 2000, 96 for the rest; `width="240"`, `viewBox="0 0 240 32"`, the last point and the dot at x 240, y between 2 and 30; width 0 draws `width="96"` | - |
+| T157-02 | WG2 | U | `gameTipAt` for the newest and the oldest reading at width 240 and with no width; `gameTilesHtml` with widths `{cpu: 300, mem: 0}` | x 240 and 0; x 96 without a width; the cpu graph `width="300"`, the mem graph `width="96"`, gpu and vram 96 | - |
+| T157-03 | WG2 | U | `renderGameCard` on the DOM double whose tiles report an inner width of 250, then the same row again; a double reporting 0; one reporting 251 after a draw at 250 | The graphs redrawn once at 250 and not again; 0 leaves 96; 251 does not redraw (under 2 px) | FX |
+| T157-04 | WG1 | M | The test build in the browser at 1440, 1000 and 375 pixels wide, a running game, Size wide and narrow, a window resize | The 4 tiles fill the row edge to edge (2 x 2 at 375), each graph as wide as its tile's inside within 2 px, redrawn after a resize, the hover marker under the pointer | NTB |
+
+### 6.35 #158 The SRRVRR mark on SRRVRR's window (v1.6.0)
+
+Files: `tests\WindowIcon.Tests.ps1`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T158-01 | WI1 | U | `Set-SrrWindowIcon` with a missing icon path; with a file that is not an icon | `no icon file`; `failed: ...`; neither throws and no `SendMessage` call | - |
+| T158-02 | WI1 | U | Fake natives: `GetConsoleWindow` 0; a window that is not visible; a visible window; `SendMessage` throwing | `no window`; `hosted` with no `SendMessage`; `set` with two `SendMessage` calls, `0x80` with `1` then `0x80` with `0`, non-zero icon handles; `failed: ...` | - |
+| T158-03 | WI1 | U | `Set-SrrWindowIcon` twice on the fake visible window | `set` both times; the icons from the first call are kept in module scope (no leak of new handles each call beyond the latest pair) | - |
+| T158-04 | WI1 | I | A real minimized console window running a child script that imports the module and calls it on `SRRVRR.ico` | `set` and a non-zero `WM_GETICON` big icon; skipped when the result is `no window` or `hosted` | - |
+| T158-05 | WI2 | S | `SRRVRR.ps1` | One call to `Set-SrrWindowIcon`, inside a `try`, after the log module import and before `Set-Step 'Reading settings'`; its result logged; the `Steps` count still 8 | - |
+| T158-06 | WI1 | M | The test build started with `Start SRRVRR.bat` on the dev PC (classic console) and, at UAT, on the server | The taskbar shows the SRRVRR mark for SRRVRR's window; `Window icon: set` in the log | NTB |
+
+### 6.36 #159 Bookmarks keep the SRRVRR mark (v1.6.0)
+
+Files: `tests\Icons.Tests.ps1`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T159-01 | BI1 | U | `Invoke-SrrRoute` GET `/img/srrvrr-32.png`, `/img/plex.svg`, `/favicon.ico`, `/manifest.webmanifest` | 200 with `Cache-Control: max-age=86400` and `X-Content-Type-Options: nosniff` | - |
+| T159-02 | BI1 | U | GET `/`, `/app.js`, `/style.css`, `/stats`, `/history`, `/events`, `/img/nope.png`, a POST to `/stats` | `Cache-Control: no-store` on every one (as v1.5.1) | - |
+| T159-03 | BI2 | S | `web\index.html` | The PNG icon link first, then `<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">`; `web\favicon.ico` holds those three sizes | - |
+| T159-04 | BI1 | M | The test build opened in a throwaway Firefox profile, then the profile's `favicons.sqlite` | The page's icon is stored for the page's address (it was not with v1.5.1) | NTB |
+
+### 6.37 #160 SRRVRR Control (v1.6.0)
+
+Files: `tests\SrrvrrControl.Tests.ps1`, `tests\Icons.Tests.ps1` (T114-08).
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T160-01 | SC3 | U | `Compare-SrrVersion` on v1.5.1/v1.6.0, v1.10.0/v1.9.9, v2.0.0/v2.0.0, `x`/v1.0.0; `Get-SrrInstalledVersion` on `v1.5.1`, the `$Format:...$` placeholder, an empty file, no file | -1, 1, 0, `$null`; `v1.5.1`, `$null`, `$null`, `$null` | - |
+| T160-02 | SC3 | U | `Get-SrrLatestRelease` with a fake invoke returning `tag_name` v1.6.0; `v1.6`; no `tag_name`; throwing | `@{ Tag = 'v1.6.0'; ZipUrl = '.../archive/refs/tags/v1.6.0.zip' }`; a plain error for the other three | - |
+| T160-03 | SC4 | U | `Expand-SrrRelease` on a fixture zip (`SRRVRR-1.9.0\` top folder); a zip without `SRRVRR.ps1`; a zip whose `VERSION` is v1.8.0 for tag v1.9.0; a zip with a `..\evil.txt` entry | The top folder's path; three refusals; nothing written outside the destination | - |
+| T160-04 | SC4 | U | `Install-SrrRelease` over a folder with `SRRVRR.config.psd1`, `state\`, `logs\`, `lib\`, `backup\` (4 old backups), an extra file and an old `SRRVRR.ps1`; then a source whose copy is corrupted after copying (fake hash) | Kept items byte-identical (SHA-256); the old `SRRVRR.ps1` in the new backup; new files present and hash-equal; the extra file kept; 3 backups left; the corrupted case throws naming the file and the backup | - |
+| T160-05 | SC2 | U | `Get-SrrControlStatus` with: no answer and no process; an answer and a process from the folder; an answer but no process from the folder; a Server role settings file | `stopped`; `running` with the version, role and port in the text; `other` naming the port; role `Server` | - |
+| T160-06 | SC1, SC3 | U | `Invoke-SrrControlStart` on Workstation with a newer release, the same release, a failing check; on Server with a newer release; already running; another copy on the port; a launch that never answers (timeout 1 s) | Install then launch; launch only; a logged failure then launch; the release check never called on Server; `already running` with no launch; `other copy` with no launch; `timed out` | - |
+| T160-07 | SC1, SC5 | U | `Invoke-SrrControlStop` with a running copy that goes away, one that never does (timeout 1 s), none; `Invoke-SrrControlRestart` | `stopped`, `timed out`, `not running`; restart calls stop then start with `-NoUpdate` | - |
+| T160-08 | SC1 to SC5 | M | A test copy on port 8091 with a Workstation settings file, SRRVRR Control opened against it: Start (with an update from a local release zip), Restart, Stop, and Start while another copy answers on 8091 | Each button's log and status as specified; the update installed and hash-checked; settings, history and logs untouched; no second copy started | NTB |
+| T160-09 | SC6 | S | `SRRVRR Control.ps1`, `README.md`, `Create-Shortcuts.ps1 -Desktop -WhatIf` | The script parses and imports only `modules\`; the README has "SRRVRR Control" and "Recovery" sections naming `Create-Shortcuts.ps1` and the settings-file backup; 3 shortcuts listed, "SRRVRR Control" among them | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1472,8 +1523,20 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | GS2 | Game graphs (v1.5.0), D2 | Each game in `/stats` carries `trend` (five equal-length arrays of numbers or null) and it survives the JSON depth | T150-05, T150-07 |
 | GS3 | Game graphs (v1.5.0), D3 | The page draws a tile and graph for each number and the FPS high and low as text (scales, gaps, hover box, hostile peer data) | T150-08 to T150-14 |
 | GS4 | Game graphs (v1.5.0), D4 | The budgets hold with the graphs and a game running | T150-15 |
+| WG1 | Game graphs width (v1.6.0), D1 | The tiles share the card's width, 2 x 2 under 520 px, and redraw on a width change | T157-04 |
+| WG2 | Game graphs width (v1.6.0), D1 | Each graph is drawn at its tile's measured width (48 to 2000, else 96) and 32 px tall, redrawn only on a 2 px change | T157-01 to T157-03 |
+| WI1 | Window icon (v1.6.0), D2 | SRRVRR sets its visible console window's icon to the mark, leaves a hosted or missing window alone, and never throws | T158-01 to T158-04, T158-06 |
+| WI2 | Window icon (v1.6.0), D2 | One call at startup before the first step, logged, with no new step | T158-05 |
+| BI1 | Bookmark icons (v1.6.0), D3 | Icons and the manifest are cacheable for a day; the page, its code and the live data stay no-store | T159-01, T159-02, T159-04 |
+| BI2 | Bookmark icons (v1.6.0), D3 | The page lists the 16, 32 and 48 pixel favicon.ico | T159-03 |
+| SC1 | SRRVRR Control (v1.6.0), D4 | Start, Restart and Stop act on the copy in their own folder and report each step | T160-06 to T160-08 |
+| SC2 | SRRVRR Control (v1.6.0), D4 | The status names this folder's copy, a stopped copy, or another copy on the port | T160-05, T160-08 |
+| SC3 | SRRVRR Control (v1.6.0), D4 | On the Workstation role Start installs a newer GitHub release first; never on the Server role | T160-01, T160-02, T160-06, T160-08 |
+| SC4 | SRRVRR Control (v1.6.0), D4 | An install keeps the settings, history, logs and sensor files, backs up what it replaces, keeps 3 backups and checks every file's SHA-256 | T160-03, T160-04, T160-08 |
+| SC5 | SRRVRR Control (v1.6.0), D4 | Stop uses SRRVRR's own clean stop and waits for the copy to end | T160-07, T160-08 |
+| SC6 | SRRVRR Control (v1.6.0), D4 | It ships with a shortcut and the README's SRRVRR Control and Recovery sections | T160-09 |
 
-**Coverage of this table:** 238 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 250 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 12 for v1.6.0); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
