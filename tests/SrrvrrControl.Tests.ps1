@@ -427,6 +427,11 @@ Describe 'T160-09 the window script, the README and the shortcuts' {
         $text | Should -Match 'RunspaceFactory'
         $text | Should -Match '\[switch\]\$NoElevate'
         $text | Should -Match 'Forms\.Timer'
+        # After Start or Restart the 'Update available' note is cleared and the release is checked again (it may just be installed).
+        $done = [regex]::Match($text, "(?s)'done'\s*\{.*?\r?\n\s{16}\}").Value
+        $done | Should -Match "Action -in 'start', 'restart'"
+        $done | Should -Match ([regex]::Escape("$note.Text = ''"))
+        $done | Should -Match ([regex]::Escape('$ui.UpdateWatch = $null'))
     }
     It 'T160-09 the README has SRRVRR Control and Recovery sections that name Create-Shortcuts.ps1 and the settings-file backup' {
         $readme = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'README.md'))

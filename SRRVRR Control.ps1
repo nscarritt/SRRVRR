@@ -143,7 +143,12 @@ function New-ControlWindow([string]$Folder) {
                 'progress' { $bar.Value = [Math]::Max(0, [Math]::Min(100, $item.Value)) }
                 'status'   { & $showStatus $item.Status }
                 'update'   { $note.Text = if ($item.Tag) { 'Update available: ' + $item.Tag + ' (Start installs it)' } else { '' } }
-                'done'     { & $addLog ('{0}  Result: {1}' -f (Get-Date -Format 'HH:mm:ss'), $item.Result); $bar.Value = 100 }
+                'done'     {
+                    & $addLog ('{0}  Result: {1}' -f (Get-Date -Format 'HH:mm:ss'), $item.Result); $bar.Value = 100
+                    # Start may have installed the release the note offered: clear it and check again as soon as the window is idle
+                    # (also replacing a check that was already running during the install and answered for the old version).
+                    if ($item.Action -in 'start', 'restart') { $note.Text = ''; $ui.UpdateWatch = $null }
+                }
             }
             $item = $null
         }
