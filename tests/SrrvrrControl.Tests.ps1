@@ -177,6 +177,9 @@ Describe 'T160-04 installing a release' {
         [IO.File]::ReadAllText((Join-Path $Dst 'backup\v1.5.1-20261217-093015\SRRVRR.ps1')) | Should -Be '# old script'
         foreach ($k in $Kept) { Get-Hash (Join-Path $Dst $k) | Should -Be $Before[$k] -Because $k }
         @(Get-ChildItem -LiteralPath (Join-Path $Dst 'backup') -Directory).Count | Should -Be 5
+        # VERSION goes last, so a stopped install still says the old version and the next Start installs again
+        [IO.File]::ReadAllText((Join-Path $Dst 'VERSION')) | Should -Be 'v1.5.1'
+        [IO.File]::ReadAllText((Join-Path $Dst 'SRRVRR.ps1')) | Should -Be '# old script'
     }
     It 'T160-04 a release with no SRRVRR.ps1 installs nothing' {
         Remove-Item -LiteralPath (Join-Path $Src 'SRRVRR.ps1')

@@ -129,6 +129,9 @@ function Install-SrrRelease {
     $dst = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($src.Length + 1) } | Where-Object { -not (Test-KeptItem $_) })
     if ($files -notcontains 'SRRVRR.ps1') { throw 'The release holds no SRRVRR.ps1, so nothing was installed.' }
+    # SRRVRR.ps1 and then VERSION go last: an install that stops part way leaves the old VERSION, so the next Start
+    # still sees the folder as older than the release and installs it again.
+    $files = @($files | Where-Object { $_ -notin 'SRRVRR.ps1', 'VERSION' }) + @('SRRVRR.ps1') + @($files | Where-Object { $_ -eq 'VERSION' })
     $old = Get-SrrInstalledVersion -Folder $dst
     if (-not $old) { $old = 'unknown' }
     $new = Get-SrrInstalledVersion -Folder $src
