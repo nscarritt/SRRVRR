@@ -2,13 +2,13 @@
 # startup. Nothing here may throw or stop startup; the result is a short string the caller logs.
 
 # The three Windows calls, compiled once in a namespace of this module's own (C# 5, as Windows PowerShell 5.1 compiles it).
-if (-not ('SrrWindowIconNative.Win' -as [type])) {
+if (-not ('SrrWindowIconNative.WinT' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 namespace SrrWindowIconNative
 {
-    public static class Win
+    public static class WinT
     {
         [DllImport("kernel32.dll")]
         public static extern IntPtr GetConsoleWindow();
@@ -16,7 +16,7 @@ namespace SrrWindowIconNative
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool IsWindowVisible(IntPtr hWnd);
         [DllImport("user32.dll")]
-        public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeoutMs, out UIntPtr result);
     }
 }
 '@
@@ -28,10 +28,12 @@ $script:keptIcons = @()
 
 function Get-SrrRealNative {
     @{
-        GetConsoleWindow = { [int64][SrrWindowIconNative.Win]::GetConsoleWindow() }
-        IsWindowVisible  = { param($Window) [SrrWindowIconNative.Win]::IsWindowVisible([IntPtr]$Window) }
+        GetConsoleWindow = { [int64][SrrWindowIconNative.WinT]::GetConsoleWindow() }
+        IsWindowVisible  = { param($Window) [SrrWindowIconNative.WinT]::IsWindowVisible([IntPtr]$Window) }
         SendMessage      = { param($Window, $Message, $WParam, $LParam)
-            [void][SrrWindowIconNative.Win]::SendMessage([IntPtr]$Window, [uint32]$Message, [IntPtr]$WParam, [IntPtr]$LParam) }
+            # SendMessageTimeout with SMTO_ABORTIFHUNG (2) and 1 second: a hung console window cannot hold up startup.
+            $r = [UIntPtr]::Zero
+            if ([SrrWindowIconNative.WinT]::SendMessageTimeout([IntPtr]$Window, [uint32]$Message, [IntPtr]$WParam, [IntPtr]$LParam, 2, 1000, [ref]$r) -eq [IntPtr]::Zero) { throw 'the window did not answer within 1 second' } }
     }
 }
 
