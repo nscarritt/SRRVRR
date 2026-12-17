@@ -368,7 +368,12 @@ Describe 'Stops that nobody asked for (#133)' {
         Read-RunMarker $p | Should -BeNullOrEmpty
         Set-Content -LiteralPath $p -Value '{"other":1}' -Encoding ASCII
         Read-RunMarker $p | Should -BeNullOrEmpty
-        Write-RunMarker 'Z:\no\such\drive\running.json' 1 1 | Should -BeFalse
+        # A folder that can't be made, on any machine: one under a file.
+        Write-RunMarker (Join-Path $p 'sub\running.json') 1 1 | Should -BeFalse
+        # A drive this machine doesn't have: found first, since a PC may have any letter (a fixed Z: made this fail).
+        $free = @([char[]](90..68) | Where-Object { -not (Test-Path -LiteralPath ("{0}:\" -f $_)) -and -not (Get-PSDrive -Name ([string]$_) -ErrorAction SilentlyContinue) } | Select-Object -First 1)
+        if ($free.Count -eq 0) { Set-ItResult -Inconclusive -Because 'every drive letter from D to Z is in use on this machine'; return }
+        Write-RunMarker ("{0}:\no\such\drive\running.json" -f $free[0]) 1 1 | Should -BeFalse
     }
     It 'T133-12 the three new types are errors with a banner, logged' {
         $t = Get-EventTypes
