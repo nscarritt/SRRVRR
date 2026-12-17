@@ -222,6 +222,9 @@ Describe 'Routing through a real listener' -Tag 'Integration' {
 
 Describe 'T47-39 DNS rebinding through a real listener' -Tag 'Elevated' {
     It 'T47-39 a listener on every address answers a foreign Host with 421' {
+        # A listener on every address needs administrator: checked first, so a run without it skips instead of failing.
+        $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $admin) { Set-ItResult -Skipped -Because 'it needs administrator (tools\Invoke-Checks.ps1 -Elevated, from an administrator window)'; return }
         $ctx = New-Context (New-WebRoot)
         $server = Start-TestServer -Context $ctx -AllAddresses
         try {
