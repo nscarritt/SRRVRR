@@ -530,7 +530,9 @@ function gameTrendOf(g) {
 const GAME_TILES = [{k: 'cpu', label: 'CPU'}, {k: 'mem', label: 'RAM'}, {k: 'gpu', label: 'GPU'}, {k: 'vram', label: 'Video memory'}];
 // The smallest range a graph spans, so a steady number is a steady line and not noise: 10 points, or 0.5 GB of memory.
 const GAME_SPAN = {cpu: 10, gpu: 10, fps: 10, mem: 536870912, vram: 536870912};
-const GAME_W = 96, GAME_H = 22;
+const GAME_W = 96, GAME_H = 32;
+// A graph's drawn width in pixels: the measured width rounded, from 48 to 2000; anything else (0 of a hidden tile, NaN, a string) draws at 96.
+function gameW(px) { const w = typeof px === 'number' && isFinite(px) ? Math.round(px) : 0; return w >= 48 && w <= 2000 ? w : GAME_W; }
 // A value as the tiles and the hover box show it: "13%", "9.0 GB", "135".
 function gameFmt(kind, v) { return kind === 'fps' ? String(Math.round(v)) : kind === 'cpu' || kind === 'gpu' ? Math.round(v) + '%' : gb(v) + ' GB'; }
 // The graph's scale: the data's own low and high, widened to GAME_SPAN around their middle; CPU and GPU kept inside 0 to 100.
@@ -546,17 +548,18 @@ function gameScale(nums, kind) {
   }
   return hi > lo && isFinite(hi - lo) ? {lo, hi} : null;
 }
-// The x of reading i of n in a graph (the newest at the right edge, a short history filling from the right).
-function gameX(i, n) { return (60 - n + i) * GAME_W / 59; }
-// A 96 by 22 inline SVG graph of `values` (oldest first): a soft fill, the line, a dot on the newest reading and the hover marker.
-// A null breaks the line. Fewer than 2 numbers draw only the (hidden) marker, keeping the size.
-function gameSpark(values, kind) {
+// The x of reading i of n in a graph w pixels wide (the newest at the right edge, a short history filling from the right).
+function gameX(i, n, w) { return (60 - n + i) * (w === undefined ? GAME_W : w) / 59; }
+// A w by 32 inline SVG graph of `values` (oldest first; w from gameW, 96 without one): a soft fill, the line, a dot on the newest
+// reading and the hover marker. A null breaks the line. Fewer than 2 numbers draw only the (hidden) marker, keeping the size.
+function gameSpark(values, kind, w) {
+  w = gameW(w);
   const r1 = x => String(Math.round(x * 10) / 10);
   const vals = Array.isArray(values) ? values.slice(-60).map(v => (typeof v === 'number' && isFinite(v) ? v : null)) : [];
   const pct = kind === 'cpu' || kind === 'gpu';
   const data = vals.map(v => (v !== null && pct ? Math.min(100, Math.max(0, v)) : v));
   const nums = data.filter(v => v !== null);
-  const head = '<svg class="spark spark-' + kind + '" viewBox="0 0 ' + GAME_W + ' ' + GAME_H + '" width="' + GAME_W + '" height="' + GAME_H + '" aria-hidden="true">';
+  const head = '<svg class="spark spark-' + kind + '" viewBox="0 0 ' + w + ' ' + GAME_H + '" width="' + w + '" height="' + GAME_H + '" aria-hidden="true">';
   const mk = '<line class="mk" x1="0" x2="0" y1="0" y2="' + GAME_H + '"/>';
   if (nums.length < 2) return head + mk + '</svg>';
   const sc = gameScale(nums, kind), n = data.length;
@@ -571,7 +574,7 @@ function gameSpark(values, kind) {
   };
   data.forEach((v, i) => {
     if (v === null) { flush(); return; }
-    last = r1(gameX(i, n)) + ',' + r1(yOf(v));
+    last = r1(gameX(i, n, w)) + ',' + r1(yOf(v));
     seg.push(last);
   });
   flush();
@@ -580,17 +583,18 @@ function gameSpark(values, kind) {
 }
 // The tiles as HTML: one per number the row has, with its label, its value and its graph. title="" keeps the row's own tooltip
 // (the game's programs) off the tiles, where the page's hover box is shown instead.
-function gameTilesHtml(g) {
+// `widths` is an optional {cpu, mem, gpu, vram} of measured pixel widths (see gameW for what is accepted).
+function gameTilesHtml(g, widths) {
   const tr = gameTrendOf(g);
   return '<div class="gtiles">' + GAME_TILES.filter(t => g[t.k] != null).map(t => {
     const v = Number(g[t.k]);
     const val = isFinite(v) ? gameFmt(t.k, v) + (t.k === 'cpu' && g.cores != null && isFinite(Number(g.cores)) ? ' <span class="sub">' + Number(g.cores).toFixed(1) + ' cores</span>' : '') : '';
-    return '<div class="gtile" data-k="' + t.k + '" title=""><div class="gl">' + t.label + '</div><div class="gv">' + val + '</div>' + gameSpark(tr[t.k], t.k) + '</div>';
+    return '<div class="gtile" data-k="' + t.k + '" title=""><div class="gl">' + t.label + '</div><div class="gv">' + val + '</div>' + gameSpark(tr[t.k], t.k, widths ? widths[t.k] : undefined) + '</div>';
   }).join('') + '</div>';
 }
 // The hover box for one graph: the reading at `frac` (0 to 1 across the graph; null for the newest), how long ago it was, and the
 // low and high of the last 60 s. {html, x} with x the marker's position in the graph, or null when the graph has no readings.
-function gameTipAt(g, kind, frac) {
+function gameTipAt(g, kind, frac, w) {
   const vals = gameTrendOf(g)[kind] || [];
   const pct = kind === 'cpu' || kind === 'gpu';
   const data = vals.map(v => (v !== null && pct ? Math.min(100, Math.max(0, v)) : v));
@@ -601,7 +605,7 @@ function gameTipAt(g, kind, frac) {
   if (typeof frac === 'number' && isFinite(frac)) at = Math.max(0, Math.min(n - 1, Math.round(Math.max(0, Math.min(1, frac)) * 59) - (60 - n)));
   const v = data[at], ago = n - 1 - at;
   const label = kind === 'fps' ? 'FPS' : (GAME_TILES.find(t => t.k === kind) || {label: kind}).label;
-  return {x: Math.round(gameX(at, n) * 10) / 10,
+  return {x: Math.round(gameX(at, n, gameW(w)) * 10) / 10,
     html: '<b>' + esc(label) + '</b> ' + (v === null ? 'no reading' : gameFmt(kind, v)) + ' <span class="sub">' + (ago ? ago + ' s ago' : 'now') + '</span><br>' +
       '<span class="sub">Last 60 s: low</span> ' + gameFmt(kind, Math.min.apply(null, nums)) + ' <span class="sub">high</span> ' + gameFmt(kind, Math.max.apply(null, nums))};
 }
@@ -638,7 +642,7 @@ function gameFpsTrendText(g, fps) {
   return fps.text + ' (' + hl + ')';
 }
 // The body: the name line, then with a trend the tiles and the FPS line under them; without one (an older host) the v1.4.0 lines.
-function gameBodyHtml(g, nowMs) {
+function gameBodyHtml(g, nowMs, widths) {
   const fps = gameFpsText(g) || {text: '', dim: false};
   const held = heldBackText(g);
   const use = gameUseText(g);
@@ -648,7 +652,7 @@ function gameBodyHtml(g, nowMs) {
   const fpsLine = text => (text ? '<div' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(text) + '</div>' : '');
   const head = '<div><strong>' + esc(g.name) + '</strong>' + (playing ? ' <span class="sub">' + esc(playing) + '</span>' : '') +
     (held ? ' <span class="badge">' + esc(held) + '</span>' : '') + '</div>';
-  if (trended) return head + (use ? gameTilesHtml(g) : '') + fpsLine(gameFpsTrendText(g, fps));
+  if (trended) return head + (use ? gameTilesHtml(g, widths) : '') + fpsLine(gameFpsTrendText(g, fps));
   return head + fpsLine(fps.text) + (use ? '<div class="sub">' + esc(use) + '</div>' : '');
 }
 function gameRowHtml(g, base, nowMs) {
@@ -683,6 +687,8 @@ const gameOfRow = new WeakMap();
 const gameHover = new WeakMap();
 // Shows the hover box for the tile under (cx, cy), or hides it. Over a graph the box gives the reading under the pointer and a
 // marker line shows where it is; elsewhere on the tile it gives the newest reading.
+// The width a graph was drawn at: its svg's width attribute (96 when it has none).
+function gameDrawnW(svg) { return gameW(Number(typeof svg.getAttribute === 'function' ? svg.getAttribute('width') : 0)); }
 function gameHoverAt(el, cx, cy) {
   const doc = el.ownerDocument || document;
   const st = gameHover.get(el);
@@ -699,7 +705,7 @@ function gameHoverAt(el, cx, cy) {
     const r = svg.getBoundingClientRect();
     if (r.width > 0 && cx >= r.left - 4 && cx <= r.right + 4) frac = (cx - r.left) / r.width;
   }
-  const t = g && kind ? gameTipAt(g, kind, frac) : null;
+  const t = g && kind ? gameTipAt(g, kind, frac, svg ? gameDrawnW(svg) : undefined) : null;
   if (!t) { st.tip.hidden = true; return; }
   const mk = frac !== null && svg ? svg.querySelector('line.mk') : null;
   if (mk) { mk.setAttribute('x1', t.x); mk.setAttribute('x2', t.x); mk.setAttribute('class', 'mk on'); }
@@ -738,8 +744,36 @@ function gameMorph(dst, src, doc) {
   }
   return true;
 }
+// The widths a row's graphs are drawn at, from each graph's measured width (CSS makes it the tile's inner width). Only a graph that
+// reports 2 px or more away from its drawn width is redrawn; a hidden tile (width 0) keeps what it had, 96 at first.
+function gameMeasure(body, drawn) {
+  const out = {};
+  let changed = false;
+  const list = body && typeof body.querySelectorAll === 'function' ? body.querySelectorAll('svg.spark') : [];
+  Array.prototype.forEach.call(list, svg => {
+    const m = /spark-([a-z]+)/.exec(svg.getAttribute('class') || '');
+    const px = typeof svg.getBoundingClientRect === 'function' ? svg.getBoundingClientRect().width : 0;
+    if (!m || !(px > 0)) return;
+    const w = gameW(px), had = gameW(drawn[m[1]]);
+    if (Math.abs(w - had) >= 2) { out[m[1]] = w; changed = true; }
+  });
+  return changed ? out : null;
+}
+// The last reading each card drew and the cards watched for a width change: a resize redraws the graphs at the new width.
+const gameLast = new WeakMap();
+function gameResizeWire(el) {
+  if (gameLast.has(el) || typeof el.getBoundingClientRect !== 'function') return;
+  gameLast.set(el, null);
+  const again = () => { const l = gameLast.get(el); if (l) renderGameCard(el, l.s, l.base); };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(again).observe(el);
+  else if (typeof window.addEventListener === 'function') window.addEventListener('resize', again);
+}
 function renderGameCard(el, s, base) {
   if (!el) return;
+  gameResizeWire(el);
+  gameLast.set(el, {s, base});
+  // A card under 520 px (a phone) lays its tiles out 2 by 2.
+  if (el.classList && el.clientWidth > 0) el.classList.toggle('gnarrow', el.clientWidth < 520);
   const games = (s && Array.isArray(s.games) ? s.games : []).filter(g => g && typeof g === 'object');
   const nowMs = s && typeof s.ts === 'number' && isFinite(s.ts) ? s.ts : Date.now();
   const old = gameRowsOf.get(el) || [];
@@ -751,24 +785,33 @@ function renderGameCard(el, s, base) {
     let rec;
     if (at >= 0) rec = old.splice(at, 1)[0];
     else { rec = gameRowMake(doc, url); rec.appId = String(g.appId); }
-    const title = gameTitle(g), bodyHtml = gameBodyHtml(g, nowMs);
-    if (rec.title !== title) { rec.row.setAttribute('title', title); rec.title = title; }
-    gameOfRow.set(rec.row, g);
+    const title = gameTitle(g);
+    if (!rec.widths) rec.widths = {};
     // In a browser the new body is parsed aside and copied onto the old one node by node (text, attributes, path d), so the
     // numbers and lines move while every element stays under the pointer. Elsewhere (no template element) it is rebuilt.
-    if (rec.html !== bodyHtml) {
+    const put = html => {
+      if (rec.html === html) return;
       const t = rec.html != null && typeof doc.createElement === 'function' ? doc.createElement('template') : null;
       let done = false;
-      if (t && t.content && t.content.childNodes && rec.body.childNodes) { t.innerHTML = bodyHtml; done = gameMorph(rec.body, t.content, doc); }
-      if (!done) rec.body.innerHTML = bodyHtml;
-      rec.html = bodyHtml;
-    }
+      if (t && t.content && t.content.childNodes && rec.body.childNodes) { t.innerHTML = html; done = gameMorph(rec.body, t.content, doc); }
+      if (!done) rec.body.innerHTML = html;
+      rec.html = html;
+    };
+    if (rec.title !== title) { rec.row.setAttribute('title', title); rec.title = title; }
+    gameOfRow.set(rec.row, g);
+    put(gameBodyHtml(g, nowMs, rec.widths));
+    rec.redraw = () => put(gameBodyHtml(g, nowMs, rec.widths));
     next.push(rec);
   });
   old.forEach(r => el.removeChild(r.row));
   next.forEach((r, i) => { if (el.children[i] !== r.row) el.insertBefore(r.row, el.children[i] || null); });
   gameRowsOf.set(el, next);
   el.hidden = !games.length;
+  // The tiles are on the page now: measure each row's graphs and draw the row once more where one is 2 px or more off.
+  next.forEach(r => {
+    const now = gameMeasure(r.body, r.widths);
+    if (now) { r.widths = Object.assign({}, r.widths, now); r.redraw(); }
+  });
   // The hover box follows the new reading while the pointer rests on a tile.
   gameHoverWire(el);
   const st = gameHover.get(el);
