@@ -100,8 +100,10 @@ The installer asks which one, and suggests one from `Role`:
   being replaced, settings file valid). Then it copies the release with `Install-SrrRelease`, sets permissions, writes the
   install record, registers the task, starts it, and waits up to 120 seconds for `/stats` to answer with the new version.
 - **Run again** on an installed folder: updates or repairs it. Settings, `state`, `logs` and `lib` are never written.
+  Code files the old version had and the new one doesn't are moved to the backup, so no stale code is left to load.
 - **`-MoveFrom <folder>`:** copies the settings file, `state`, `logs` and `lib` from another SRRVRR folder, after stopping
-  that copy cleanly. The old folder is left as it was.
+  that copy cleanly. The old folder is left as it was. If its settings name a `DataPath`, the data already lives there
+  and is used in place, not copied.
 - **`-ReplaceTask <path\name>`:** disables (never deletes) the task that started the old copy, and records its name.
 - **`-GoBack`:** stops this copy, disables its task, enables the recorded old task and starts it.
 - **`-Uninstall`:** removes the task, the shortcuts, the firewall rules and the code; keeps settings, `state` and `logs`
@@ -130,7 +132,7 @@ rules the boot launcher applies today, now in SRRVRR:
 - It does not wait for the network, unlike the launcher: SRRVRR rechecks the machine's addresses every minute.
 - **File check.** At install, every code file's SHA-256 is written to `installed.sha256`, including the sensor library in
   `lib` (`Install-TemperatureSensors.ps1` updates those lines). Before each start the runner compares them. A changed,
-  missing or extra code file means it doesn't start, logs the file's name, and says to run the installer again. This
+  missing or extra code file (outside the settings, `state`, `logs` and `backup`) means it doesn't start, logs the file's name, and says to run the installer again. This
   catches damage and accidents; the folder's permissions are the protection.
 - Only one runner per folder: a second one says so and ends.
 - Turning off the automatic start is disabling the task. SRRVRR Control gets a **Start with Windows** checkbox for it.
