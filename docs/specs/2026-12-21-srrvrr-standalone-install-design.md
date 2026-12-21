@@ -1,0 +1,247 @@
+# SRRVRR on its own: one install for every machine
+
+Status: draft for the owner's approval, 2026-12-21. Project 1 of 2. Project 2 is the deploy pipeline (#138), which gets
+its own design; what it needs from this one is in "What the pipeline builds on".
+
+"The boot launcher" below is the separate project that starts the home server's apps at boot and, today, also ships
+SRRVRR.
+
+## Why
+
+The owner wants the latest release on both machines, the server and the workstation, at the same time. Today that can't
+happen: the server takes SRRVRR only inside a boot launcher release, which has to be built, staged and installed by hand
+for each SRRVRR release. On 2026-12-21 the server ran v1.3.0 while the newest release was v1.5.1.
+
+SRRVRR therefore has to stop being a part of the server's setup, and become a program that installs, starts and updates
+the same way on any Windows machine.
+
+## Goals
+
+- **G1.** One installer sets SRRVRR up on any machine, with or without the boot launcher, Valheim or Plex.
+- **G2.** An installed SRRVRR starts by itself, restarts after a crash, and stays stopped after a requested stop, a
+  settings error or a refusal to start.
+- **G3.** A SRRVRR release reaches the server with no boot launcher release.
+- **G4.** What a copy shows is chosen by feature, not by which machine it is. Both existing settings files keep working
+  unchanged.
+- **G5.** The server moves over with its settings, history, logs and sensor library, and can go back.
+
+## Non-goals
+
+- Automatic updates, tests of a new release on the machine, and going back by itself: project 2.
+- Managing Valheim or Plex. The boot launcher keeps both.
+- Any machine that isn't Windows, or a package manager (winget, MSI).
+
+## What would make this a failure
+
+- The server needs a boot launcher release for a SRRVRR release, for any reason.
+- A program without administrator rights can change code that SRRVRR runs as administrator or SYSTEM.
+- The workstation loses its FPS, Steam or WSL readings because SRRVRR moved out of the user's session.
+- An update or the move loses settings, history or logs.
+
+## Constraints
+
+- Windows PowerShell 5.1, plain ASCII, nothing to install first.
+- The web API has been frozen since 1.0.0: fields may be added, never renamed, removed or changed in type.
+- The exit codes (0, 2, 3, anything else), `SRRVRR.ps1 -Stop` and `state\stop-requested` keep their meaning.
+- This repo is public: no machine names, install folders or addresses beyond the defaults and the existing examples.
+- Running from a plain folder with `Start SRRVRR.bat`, a git checkout and test copies all keep working with no install.
+- Builds on SRRVRR Control (#160, v1.6.0), which must merge first: its `modules\Release.psm1` already downloads,
+  unpacks, backs up and copies a release.
+
+## Approaches
+
+**How SRRVRR relates to the boot launcher**
+
+| | Trade-off |
+|---|---|
+| **Completely separate (chosen)** | SRRVRR brings its own boot start, crash restarts and file check. The same on every machine. |
+| Started by the launcher, versioned by SRRVRR | Less to build, but the server stays a special case and the pipeline needs two ways to restart SRRVRR. |
+| Automate the launcher's release for each SRRVRR release | Keeps everything as it is, but every release still replaces the server's whole setup to change one app. |
+
+The owner's reason for the work (both machines at the same time) settles this on the first.
+
+**How the pipeline delivers a release** (owner's choice, 2026-12-21): each machine pulls the published release. Rejected:
+one machine pushing to the other (each would need administrator access to the other, and both must be on), and pulling
+with an agreed switch time (one machine being off blocks the other).
+
+## Decisions
+
+### D1 Two ways to run
+
+The installer asks which one, and suggests one from `Role`:
+
+| Mode | Starts | Runs as | For |
+|---|---|---|---|
+| `Boot` | With Windows, before anyone signs in | SYSTEM | A server |
+| `SignIn` | When this user signs in | That user, in their session | A PC |
+
+- `SignIn` exists because FPS (RivaTuner's shared memory), Steam and `.wslconfig` belong to the signed-in user. SYSTEM
+  can't see them, so a workstation in `Boot` mode would lose those readings. The installer says so if it's chosen with
+  `Role = 'Workstation'`.
+- `SignIn` can run as administrator or not (asked; needed for other devices to open the page, and for temperatures).
+- The mode is separate from `Role`: any role runs in either mode.
+
+### D2 The install folder
+
+- Default `%ProgramFiles%\SRRVRR`; `-Folder` chooses another. Local NTFS drives only, never inside a network share
+  (the rules `Resolve-DataPath` already has).
+- **If SRRVRR will run as SYSTEM or administrator,** only SYSTEM and Administrators can change anything in the folder.
+  The installer sets this and checks it afterwards, and stops if it isn't so. Others can read the folder except
+  `SRRVRR.config.psd1`, which holds secrets and is readable by SYSTEM and Administrators only.
+- **If it will run without administrator,** `state`, `logs` and the settings file are the user's to change; the code is
+  still changed only by administrators.
+- `DataPath` works as before.
+
+### D3 The installer
+
+`Install SRRVRR.bat` runs `Install-SRRVRR.ps1`, which asks for administrator once. It is run from an unpacked release.
+
+- **Install:** checks first and changes nothing if a check fails (Windows version, folder, port free or held by the copy
+  being replaced, settings file valid). Then it copies the release with `Install-SrrRelease`, sets permissions, writes the
+  install record, registers the task, starts it, and waits up to 120 seconds for `/stats` to answer with the new version.
+- **Run again** on an installed folder: updates or repairs it. Settings, `state`, `logs` and `lib` are never written.
+- **`-MoveFrom <folder>`:** copies the settings file, `state`, `logs` and `lib` from another SRRVRR folder, after stopping
+  that copy cleanly. The old folder is left as it was.
+- **`-ReplaceTask <path\name>`:** disables (never deletes) the task that started the old copy, and records its name.
+- **`-GoBack`:** stops this copy, disables its task, enables the recorded old task and starts it.
+- **`-Uninstall`:** removes the task, the shortcuts, the firewall rules and the code; keeps settings, `state` and `logs`
+  and says where they are.
+- `-WhatIf` lists what would change. Every question has a parameter, so it can run with no questions.
+- If a step fails after changes began, it says which step, what was changed and how to get back, in plain words.
+
+**The install record,** `install.json` in the folder: format version, mode, account kind, elevated or not, task name, the
+SRRVRR version, the time, and the old task if one was replaced. It has no secrets. Its presence is what makes a folder
+"installed".
+
+### D4 The runner
+
+The task runs `Run-SRRVRR.ps1`, which starts `SRRVRR.ps1`, waits for it and decides what its end means. These are the
+rules the boot launcher applies today, now in SRRVRR:
+
+| SRRVRR ended | Runner |
+|---|---|
+| Within 60 s of `state\stop-requested` being written | Requested stop: ends |
+| Exit code 0, 2 or 3 | Ends, and logs which |
+| Anything else | Crash: restarts after 10 s, up to 3 times in 10 minutes, then ends and logs it |
+
+- It writes `logs\runner-YYYY-MM-DD.log` in plain sentences, kept for `LogRetentionDays`.
+- SRRVRR's console output goes to a file in `logs`, with the previous one kept. In `SignIn` mode there is no window;
+  SRRVRR Control is the way to see and stop it.
+- It does not wait for the network, unlike the launcher: SRRVRR rechecks the machine's addresses every minute.
+- **File check.** At install, every code file's SHA-256 is written to `installed.sha256`, including the sensor library in
+  `lib` (`Install-TemperatureSensors.ps1` updates those lines). Before each start the runner compares them. A changed,
+  missing or extra code file means it doesn't start, logs the file's name, and says to run the installer again. This
+  catches damage and accidents; the folder's permissions are the protection.
+- Only one runner per folder: a second one says so and ends.
+- Turning off the automatic start is disabling the task. SRRVRR Control gets a **Start with Windows** checkbox for it.
+
+### D5 SRRVRR Control
+
+- In an installed folder, Start and Restart run the task instead of `Start SRRVRR.bat`. Stop is unchanged.
+- The rule "never update the Server role" becomes "update only an installed folder". The role no longer matters. A folder
+  with no install record (a plain folder, a checkout, a copy the boot launcher owns) is never updated.
+- This reverses a v1.6.0 decision on purpose: its reason, the launcher's pinned hashes, goes away with this work. A copy
+  still owned by the launcher has no install record, so it stays protected.
+- Until project 2, a workstation that updated itself through Control in v1.6.0 has to be installed once to keep doing so.
+  Control says this when it sees such a folder.
+
+### D6 Features instead of a machine type
+
+A new setting, `Features`, is a table of switches. Anything left out follows `Role`:
+
+| Feature | Server | Workstation |
+|---|---|---|
+| `Processes` (the Valheim and Plex table, with per-program network) | on | off |
+| `VideoMemory` (the tile, spill warning and GPU power detail) | off | on |
+| `MemoryDetail` (committed memory and paging) | off | on |
+| `TopPrograms` | off | on |
+| `AiServer` | off | on |
+| `Games` | off | on |
+
+- `Role` stays, as the set of defaults, so a settings file without `Features` gives exactly what it gives today.
+- An unknown feature name or a value that isn't `$true` or `$false` is a settings error (exit code 2).
+- Settings that were "Server only" or "Workstation only" now follow their feature. The Valheim buttons and Discord player
+  notices need `Processes` on and its Valheim row shown.
+- `/stats` gains `features`, a table of booleans. `role` stays. The page uses `features`, and falls back to `role` for an
+  older peer.
+- The history lines follow the features. Turning one on or off keeps the history of the others.
+- `Games` or `AiServer`'s WSL row in `Boot` mode: allowed, with a startup line saying which readings will be missing.
+
+### D7 Valheim without the boot launcher's folder
+
+| New setting | Default | What it is |
+|---|---|---|
+| `ValheimStartScript` | `''` | The `.ps1` the Start button runs |
+| `ValheimStopScript` | `''` | The `.ps1` the Stop button runs |
+| `ValheimLogFile` | `''` | The console log that Discord player notices follow |
+
+- An empty one is worked out from `ServerAppsFolder`, as today, including the `-App Valheim -NoPause` arguments. So the
+  server's settings file needs no change. A script named directly gets no arguments.
+- A missing script turns that button off with one startup line. It is not an error, and nothing else is affected.
+- These scripts run as administrator or SYSTEM, so a script that others can change is refused, with a line saying why.
+
+### D8 Moving the server
+
+1. Publish the SRRVRR release with the installer.
+2. On the server, run the installer once: `Boot` mode, `-MoveFrom` the current folder, `-ReplaceTask` the launcher's
+   SRRVRR task. SRRVRR is on the new version when this ends. Expected downtime: under 2 minutes.
+3. Release a boot launcher version that no longer ships, starts, stops, checks or lists SRRVRR. Tracked in that project.
+4. After a week without trouble, the owner deletes the old folder.
+
+- **Between 2 and 3** the launcher's own status window shows SRRVRR as off, and its "start everything" can't start it.
+  Valheim and Plex are unaffected. Its installer must not be run in this time, because it would set its SRRVRR task up
+  again. If the old copy is ever started, it refuses with exit code 3, because the port is taken.
+- **Going back** is `-GoBack`. History recorded since the move stays in the new folder and isn't copied back.
+
+### D9 Documents
+
+- The README's Quick start leads with the installer; running from a plain folder stays as the second way.
+- "Running SRRVRR at boot" describes the installer, and keeps the launcher contract for anyone with their own launcher.
+- `Role` is described as a set of defaults. The changelog carries upgrade notes for both machines.
+
+## What the pipeline builds on
+
+Owner's decisions so far, for project 2: each machine pulls; "latest" means a published release; new releases are tested
+automatically, a bad one is reverted automatically, and the reason is written in words a person can read.
+
+This project provides, so project 2 doesn't have to reopen it: the install record (which folders may be updated, and how
+to restart them), one install function used by the installer and Control alike, backups that can be put back, a file
+check, a runner that reports why SRRVRR ended, and a folder that is safe for unattended updates.
+
+## Testing
+
+- **Unit (Pester):** the runner's decision table with a fake clock and stub scripts (the cases of `FakeLauncher.ps1`), the
+  file check, permission plans, the install record, feature defaults for both roles, the Valheim paths.
+- **No change for existing settings:** for a settings file of each role, `/stats` differs from v1.6.0's only by
+  `features`, and the history lines are the same.
+- **On a test copy:** install, run again, `-MoveFrom`, crash and restart, requested stop, `-GoBack` and `-Uninstall`, with a
+  test task name, a temporary folder and a port from 8190 to 8199.
+- **Owner UAT:** the server after a real restart with nobody signed in; the workstation after signing in, with a game
+  showing FPS; the Valheim buttons; opening both pages from a phone.
+
+## Order of work
+
+Each is one story and one PR, and `main` stays releasable after each.
+
+1. The runner and the file check.
+2. The installer: install, run again, uninstall.
+3. Moving and going back.
+4. Control: installed folders, the update rule, Start with Windows.
+5. The Valheim paths.
+6. Features.
+7. README, UAT and the release. Then the server's move, then the launcher's release.
+
+## Calls made here, not by the owner
+
+- `%ProgramFiles%\SRRVRR` as the default folder.
+- No window in `SignIn` mode; Control replaces it.
+- The runner doesn't wait for the network.
+- Scripts that others can change are refused for the Valheim buttons.
+- One switch for the Processes table and per-program network, since the numbers only show there.
+- Old tasks are disabled, never deleted.
+- `-GoBack` doesn't merge history.
+
+## Left to the builder
+
+Function names and module split, the wording of messages, the exact checks before an install, and how the installer asks
+its questions, within the decisions above.
