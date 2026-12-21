@@ -138,6 +138,17 @@ rules the boot launcher applies today, now in SRRVRR:
 - SRRVRR Control works only with `Role = 'Server'`. On a Workstation it says to use `Start SRRVRR.bat` and
   `Stop SRRVRR.bat`, and closes; `Create-Shortcuts.ps1` makes no shortcut for it there.
 - In an installed folder, Start and Restart run the task instead of `Start SRRVRR.bat`. Stop is unchanged.
+- **Control replaces the console window, so it shows what the window showed (owner, 2026-12-21).**
+  - While SRRVRR starts: the current step and its count ("Step 5 of 8: Starting the background samplers"), a progress bar
+    that follows the steps, and each detail line and warning as it is written.
+  - While it runs: version, address, how long it has been up, and a sign of life that moves only while `/stats` answers. If
+    answers stop, it says so and since when.
+  - When it stops, crashes, restarts or refuses to start: what happened and why, in a sentence, and "restart 2 of 3".
+  - This holds whoever started it: Windows at boot, a button, or an update. Opening Control halfway through shows the steps
+    so far, then follows along. It reads SRRVRR's own log (which already gets every startup line), the runner's log and
+    `/stats`; closing it stops nothing.
+  - An install shows its steps the same way. The view takes any named list of steps, so project 2 can show downloading,
+    testing, switching and going back in it.
 - It updates only an installed folder. A plain folder, a checkout, or a copy the boot launcher owns has no install record
   and is never updated.
 - This turns v1.6.0's rule around (#160: update a Workstation, never a Server). The reason for not updating a Server was the
