@@ -10,7 +10,7 @@ function Get-RepoRoot {
 
 # A fresh folder under %TEMP%\srrvrr-tests for one test; Remove-TestDataPath deletes only folders under it.
 function New-TestDataPath {
-    # The long form of TEMP: on some machines (GitHub's runners) it is an 8.3 short name such as C:\Users\RUNNER~1, while the
+    # The long form of TEMP: on some machines (GitHub's runners) it is an 8.3 short name (one with ~1 in it), while the
     # code under test expands paths with GetFullPath, so expected paths built from the short form would never match.
     $root = Join-Path ([IO.Path]::GetFullPath($env:TEMP)) 'srrvrr-tests'
     $path = Join-Path $root ([guid]::NewGuid().ToString('n'))
@@ -20,7 +20,7 @@ function New-TestDataPath {
 }
 
 function Remove-TestDataPath([string]$Path) {
-    # The long form of TEMP: on some machines (GitHub's runners) it is an 8.3 short name such as C:\Users\RUNNER~1, while the
+    # The long form of TEMP: on some machines (GitHub's runners) it is an 8.3 short name (one with ~1 in it), while the
     # code under test expands paths with GetFullPath, so expected paths built from the short form would never match.
     $root = Join-Path ([IO.Path]::GetFullPath($env:TEMP)) 'srrvrr-tests'
     if ($Path -and $Path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $Path)) {
