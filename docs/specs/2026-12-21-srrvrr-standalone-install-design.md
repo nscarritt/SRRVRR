@@ -1,6 +1,6 @@
 # SRRVRR on its own: a server install that needs nothing else
 
-Status: draft for the owner's approval, 2026-12-21. Project 1 of 2. Project 2 is the deploy pipeline (#138), which gets
+Status: the owner said to build it, 2026-12-21. Project 1 of 2. Project 2 is the deploy pipeline (#138), which gets
 its own design; what it needs from this one is in "What the pipeline builds on".
 
 "The boot launcher" below is the separate project that starts the home server's apps at boot and, today, also ships
@@ -24,20 +24,21 @@ release. The workstation already works that way: it runs from `Start SRRVRR.bat`
 - **G4.** What a copy shows is chosen by feature, not by which machine it is. Both existing settings files keep working
   unchanged.
 - **G5.** The server moves over with its settings, history, logs and sensor library, and can go back.
-- **G6.** The workstation is started, seen and stopped as today: `Start SRRVRR.bat`, its own window, `Stop SRRVRR.bat`.
+- **G6.** The workstation keeps `Start SRRVRR.bat`, its own window and `Stop SRRVRR.bat`, and can start by itself when the
+  user signs in (owner, 2026-12-21).
 
 ## Non-goals
 
 - Automatic updates, tests of a new release on the machine, and going back by itself: project 2.
 - Managing Valheim or Plex. The boot launcher keeps both.
-- An installer, a scheduled task or SRRVRR Control for the workstation (owner, 2026-12-21).
+- The server's installer, runner or SRRVRR Control for the workstation (owner, 2026-12-21).
 - Any machine that isn't Windows, or a package manager (winget, MSI).
 
 ## What would make this a failure
 
 - The server needs a boot launcher release for a SRRVRR release, for any reason.
 - On an installed server, a program without administrator rights can change code that SRRVRR runs as SYSTEM.
-- Anything changes in how the workstation is started, or it loses its FPS, Steam or WSL readings.
+- The workstation loses its window, or its FPS, Steam or WSL readings.
 - An update or the move loses settings, history or logs.
 
 ## Constraints
@@ -73,12 +74,19 @@ with an agreed switch time (one machine being off blocks the other).
 | Role | Starts | Runs as | Managed by |
 |---|---|---|---|
 | `Server`, installed | With Windows, before anyone signs in | SYSTEM | The installer, the runner and SRRVRR Control |
-| `Workstation` | `Start SRRVRR.bat`, when the user runs it | That user, in a visible window | Nothing: the two `.bat` files |
+| `Workstation` | `Start SRRVRR.bat`, run by the user or at sign-in | That user, in its own window | The `.bat` files |
 
 - The workstation has to run in the user's session anyway: FPS (RivaTuner's shared memory), Steam and `.wslconfig` belong
   to the signed-in user, and SYSTEM can't see them.
 - The installer with `Role = 'Workstation'` changes nothing: it says to use `Start SRRVRR.bat` and ends.
 - A Server can still run from a plain folder with `Start SRRVRR.bat`, as today.
+- **Starting at sign-in (workstation).** `Set-Autostart.ps1 -On` or `-Off`; `-WhatIf` says what it would do.
+  - First step, the default: a shortcut in the user's Startup folder that runs `Start SRRVRR.bat` minimized. Windows'
+    administrator prompt appears as it does today and the user answers it. Turning this on needs no administrator.
+  - Later, `-Administrator`: a sign-in task for that user with highest privileges, so there is no prompt. It is refused
+    unless only SYSTEM and Administrators can change the folder's code and settings, and it offers to set that. Otherwise
+    any program the user runs could change what starts as administrator.
+  - Only one of the two is ever on. A copy already running from the folder is left alone.
 
 ### D2 The install folder
 
@@ -207,8 +215,7 @@ A new setting, `Features`, is a table of switches. Anything left out follows `Ro
 
 - The README's Quick start stays `Start SRRVRR.bat`; a new section, "Installing on a server", covers the installer.
 - "Running SRRVRR at boot" describes the installer, and keeps the launcher contract for anyone with their own launcher.
-- `Role` is described as a set of defaults. The changelog carries upgrade notes for the server; the
-  workstation has none.
+- `Role` is described as a set of defaults. The changelog carries upgrade notes for both.
 
 ## What the pipeline builds on
 
@@ -232,7 +239,7 @@ time it is started. It also needs the workstation to run from an unpacked releas
   `features`, and the history lines are the same.
 - **On a test copy:** install, run again, `-MoveFrom`, crash and restart, requested stop, `-GoBack` and `-Uninstall`, with a
   test task name, a temporary folder and a port from 8190 to 8199.
-- **Owner UAT:** the server after a real restart with nobody signed in; the workstation from `Start SRRVRR.bat`, unchanged,
+- **Owner UAT:** the server after a real restart with nobody signed in; the workstation from `Start SRRVRR.bat` and at sign-in,
   with a game showing FPS; the Valheim buttons; opening both pages from a phone.
 
 ## Order of work
@@ -243,9 +250,10 @@ Each is one story and one PR, and `main` stays releasable after each.
 2. The installer: install, run again, uninstall.
 3. Moving and going back.
 4. Control: Server only, installed folders, the update rule, Start with Windows.
-5. The Valheim paths.
-6. Features.
-7. README, UAT and the release. Then the server's move, then the launcher's release.
+5. Starting at sign-in on a workstation.
+6. The Valheim paths.
+7. Features.
+8. README, UAT and the release. Then the server's move, then the launcher's release.
 
 ## Calls made here, not by the owner
 
