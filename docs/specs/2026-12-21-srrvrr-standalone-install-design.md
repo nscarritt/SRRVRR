@@ -139,7 +139,8 @@ rules the boot launcher applies today, now in SRRVRR:
   missing or extra code file (outside the settings, `state`, `logs` and `backup`) means it doesn't start, logs the file's name, and says to run the installer again. This
   catches damage and accidents; the folder's permissions are the protection.
 - Only one runner per folder: a second one says so and ends.
-- Turning off the automatic start is disabling the task. SRRVRR Control gets a **Start with Windows** checkbox for it.
+- SRRVRR Control gets a **Start with Windows** checkbox. It turns the task's startup trigger on or off, not the task, so Start keeps
+  working.
 
 ### D5 SRRVRR Control is for the server
 
@@ -157,6 +158,7 @@ rules the boot launcher applies today, now in SRRVRR:
     `/stats`; closing it stops nothing.
   - An install shows its steps the same way. The view takes any named list of steps, so project 2 can show downloading,
     testing, switching and going back in it.
+- Start never installs an update. When a newer release is out, a button names it and installs it.
 - It updates only an installed folder. A plain folder, a checkout, or a copy the boot launcher owns has no install record
   and is never updated.
 - This turns v1.6.0's rule around (#160: update a Workstation, never a Server). The reason for not updating a Server was the
@@ -234,11 +236,14 @@ time it is started. It also needs the workstation to run from an unpacked releas
 ## Testing
 
 - **Unit (Pester):** the runner's decision table with a fake clock and stub scripts (the cases of `FakeLauncher.ps1`), the
-  file check, permission plans, the install record, feature defaults for both roles, the Valheim paths.
+  file check, permission rules, the install record, feature defaults for both roles, the Valheim paths.
 - **No change for existing settings:** for a settings file of each role, `/stats` differs from v1.6.0's only by
   `features`, and the history lines are the same.
 - **On a test copy:** install, run again, `-MoveFrom`, crash and restart, requested stop, `-GoBack` and `-Uninstall`, with a
   test task name, a temporary folder and a port from 8190 to 8199.
+- **A repeatable integration suite (owner, 2026-12-22).** A pull request that is ready to merge should be one we are most confident
+  works, and that confidence is built up over time. The scenarios above run on every pull request on GitHub's throwaway Windows
+  machine, with a real SYSTEM task and real permissions. Every story adds its own, listed in `docs/integration-tests.md`.
 - **Owner UAT:** the server after a real restart with nobody signed in; the workstation from `Start SRRVRR.bat` and at sign-in,
   with a game showing FPS; the Valheim buttons; opening both pages from a phone.
 
