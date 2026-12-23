@@ -1268,6 +1268,15 @@ Files: `tests\js\events.test.js` (T63-05 and T133-05 change with it).
 | T162-04 | BN1 | U | 5 banners in a row on the DOM double (the limit is 4) | The pushed-out banner's timer is cleared (no timer left running for a removed banner) | - |
 | T162-05 | BN1, BN2 | M | The test build in the browser: 3 banners raised, Clear all pressed; one banner with the tab in the background then back; the clock checked against the page | Clear all removes all 3 and itself; the button only with 2 or more; a banner closes 15 minutes after first shown | NTB |
 
+### 6.39 #171 A stopped game stays 75 seconds (v1.6.0)
+
+Files: `tests\js\gamegraphs.test.js` (T140-14 in `tests\js\game.test.js` changes with it).
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T171-01 | GL1 | U | `gameStoppedRow` of a row with 5 readings at 3.5 s, 0.999 s, 200 s and -5 s after it was seen, and of a row with no trend; `gameStoppedText`; `gameFpsText` of `fpsState` 'stopped'; `gameBodyHtml` of a stopped row | Numbers 0, FPS null, no badge; 3 zeros added (nulls on FPS), none under 1 s or for a clock behind, 60 zeros at most; no trend stays none; the reading passed in unchanged; "stopped after 1 h 12 min", "stopped after under 1 min", "stopped"; "Stopped" dim; "Stopped (60 s high 80, low 80)" | FX |
+| T171-02 | GL1 | U | `renderGameCard` on the DOM double: a game, then none at 1 s, 74.999 s, 75 s, 76 s; the same app again with a new start; two games with one stopping; the same reading twice; another host; an older reading | Shown until 75 s, then hidden for good; the new start replaces the stopped row; the running game first; a redraw changes nothing; another host or an older reading shows no stopped row | FX |
+| T171-03 | GL1 | M | The test build in the browser with a game started and closed | The row stays 1 min 15 s with "stopped after", the graphs falling to 0, then the card goes | NTB |
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1549,6 +1558,7 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | SC6 | SRRVRR Control (v1.6.0), D4 | It ships with a shortcut and the README's SRRVRR Control and Recovery sections | T160-09 |
 | BN1 | Banners (v1.6.0), D5 | A banner closes 15 minutes by the clock after it was first shown, or 60 minutes after it arrived; a pushed-out banner stops its timer | T162-01, T162-02, T162-04, T162-05 |
 | BN2 | Banners (v1.6.0), D5 | A Clear all button while 2 or more banners show | T162-03, T162-05 |
+| GL1 | Stopped game (v1.6.0), D6 | A stopped game stays 75 s of the host's clock with its numbers at 0 and its graphs winding down, then goes; a restart, another host or an older reading drops it | T171-01 to T171-03 |
 
 **Coverage of this table:** 252 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 14 for v1.6.0); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit

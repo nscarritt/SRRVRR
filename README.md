@@ -670,6 +670,11 @@ been running ("playing 1 h 12 min"), and:
 - **What the game uses:** CPU as a share of the whole PC with the cores it uses in brackets (1.0 is one core flat out),
   RAM, GPU and video memory, worked out for the game's own processes the way the Top programs card does it.
 - **A badge, "Held back by"**, when something is limiting the game (see below).
+
+When a game closes, its row stays for 1 minute 15 seconds so its graphs can be read as they wind down: the name line
+says how long it ran ("stopped after 1 h 12 min"), the FPS line says "Stopped" with the last 60 seconds' high and low,
+the numbers read 0 and each graph adds a 0 every second. Then the row goes (and the card, if no other game runs). The
+same game started again in that time replaces it at once.
 - **On hover:** the game's processes (name and count), the graphics API RivaTuner reports for it, and its Steam app number.
 
 **The 60-second graphs.** Under the game's name, a tile for each of CPU, RAM, GPU and video memory shows its label, its
