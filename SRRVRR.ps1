@@ -216,6 +216,13 @@ trap {
     Exit-SRRVRR -Code 1 -Reason "crash: $($_.Exception.GetType().FullName)"
 }
 
+# --- Window icon (v1.6.0, #158) -----------------------------------------------
+# The SRRVRR mark on this console window's taskbar button and title bar. Never stops startup: the result is one log line.
+try {
+    Import-Module -Name (Join-Path $PSScriptRoot 'modules\WindowIcon.psm1') -Force -ErrorAction Stop
+    Write-SrrLog 'INFO' 'srrvrr' ('Window icon: ' + (Set-SrrWindowIcon -IconPath (Join-Path $PSScriptRoot 'SRRVRR.ico')))
+} catch { Write-SrrLog 'INFO' 'srrvrr' ('Window icon: failed: ' + $_.Exception.Message) }
+
 # --- Settings -----------------------------------------------------------------
 Set-Step 'Reading settings'
 # Defaults, replaced by anything set in SRRVRR.config.psd1. That file is not part of the code (see .gitignore),

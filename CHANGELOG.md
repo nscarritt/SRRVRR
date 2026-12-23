@@ -9,6 +9,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Added
+- **The SRRVRR mark on SRRVRR's window.** The console window SRRVRR runs in shows the SRRVRR mark on the taskbar and title bar instead of the console icon. A window hosted by Windows Terminal keeps the terminal's icon. (#158)
+
 ### Changed
 - **Game graphs fill their tiles.** The Game card's four tiles share the card's width equally (2 by 2 on a phone), and each 60-second graph is as wide as its tile and taller, redrawn when the window is resized. (#157)
 
