@@ -110,12 +110,14 @@ Describe 'T114 the SRRVRR mark' {
         (Invoke-Route '/manifest.webmanifest' @{ Host = 'localhost:8091' } @{ ready = $true }).Status | Should -Be 200
         (Invoke-Route '/manifest.webmanifest' @{ Host = 'evil.example' }).Status | Should -Be 421
     }
-    It 'T114-08 Create-Shortcuts.ps1 -WhatIf lists the shortcuts and writes none' {
+    It 'T114-08 Create-Shortcuts.ps1 -WhatIf lists the 3 shortcuts and writes none' {
         $desk = [Environment]::GetFolderPath('Desktop')
         $before = @(Get-ChildItem -LiteralPath $desk -Filter '*SRRVRR*.lnk' -ErrorAction SilentlyContinue).Count
         $out = & (Join-Path $script:Root 'Create-Shortcuts.ps1') -Desktop -WhatIf 6>&1 | Out-String
         $out | Should -Match 'SRRVRR\.lnk'
         $out | Should -Match 'Stop SRRVRR\.lnk'
+        $out | Should -Match 'SRRVRR Control\.lnk'
+        @([regex]::Matches($out, '\.lnk\s+->')).Count | Should -Be 3
         $out | Should -Match 'nothing was written'
         @(Get-ChildItem -LiteralPath $desk -Filter '*SRRVRR*.lnk' -ErrorAction SilentlyContinue).Count | Should -Be $before
     }
