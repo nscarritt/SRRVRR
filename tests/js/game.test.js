@@ -156,9 +156,13 @@ test('T140-14 two games at once draw two rows, each with its own icon URL, name 
   assert.ok(el.children[1].innerHTML.includes('Elden Ring'));
   assert.ok(el.children[1].innerHTML.includes('Held back by: CPU'));
   assert.ok(!el.children[1].innerHTML.includes('Held back by: Video memory'));  // its use line still says Video memory
-  // One game stops: its row goes and the other keeps its element.
+  // One game stops: the other keeps its element and comes first; the stopped one stays 75 s (#171), then its row goes.
   const keep = el.children[1];
-  page.renderGameCard(el, {ts: stamp, games: [b]}, 'http://pc2:8099');
+  page.renderGameCard(el, {ts: stamp + 1000, games: [b]}, 'http://pc2:8099');
+  assert.strictEqual(el.children.length, 2);
+  assert.strictEqual(el.children[0], keep);
+  assert.ok(el.children[1].innerHTML.includes('stopped after'));
+  page.renderGameCard(el, {ts: stamp + 75000, games: [b]}, 'http://pc2:8099');
   assert.strictEqual(el.children.length, 1);
   assert.strictEqual(el.children[0], keep);
 });

@@ -1,4 +1,4 @@
-// T150-08 to T150-14 and T157-01 to T157-03: the Game card's tiles and graphs in web/app.js, run under Node (node --test tests/js).
+// T150-08 to T150-14, T157-01 to T157-03 and T171-01 to T171-02: the Game card's tiles and graphs in web/app.js, run under Node (node --test tests/js).
 // Loaded as game.test.js does: app.js runs its page code on load in a sandbox of harmless stand-ins.
 'use strict';
 const test = require('node:test');
@@ -361,4 +361,94 @@ test('T157-03 the resize watcher redraws a card on show at its new width, and le
   c.el.hidden = true; const before = c.sets.n; watchers[0]();
   assert.strictEqual(c.el.hidden, true);
   assert.strictEqual(c.sets.n, before, 'nothing redrawn');
+});
+
+// --- #171: a stopped game stays on the card for 75 s of the host's clock.
+const T0 = fixture.ts;
+const at = (ms, games) => Object.assign({}, fixture, {ts: T0 + ms, games});
+const valheim = withTrend(trendOf(5));
+
+test('T171-01 a stopped row: its numbers at 0, a 0 per whole second on each graph (null on FPS), at most 60, and its text', () => {
+  const r = page.gameStoppedRow(valheim, T0, T0 + 3500);
+  assert.strictEqual(r.stopped, true);
+  assert.strictEqual(r.endTs, T0);
+  ['cpu', 'cores', 'gpu', 'mem', 'vram'].forEach(k => assert.strictEqual(r[k], 0, k));
+  assert.strictEqual(r.fps, null); assert.strictEqual(r.fpsState, 'stopped'); assert.strictEqual(r.heldBack, null);
+  assert.deepStrictEqual(Array.from(r.trend.cpu), [4, 4, 4, 4, 4, 0, 0, 0]);
+  assert.deepStrictEqual(Array.from(r.trend.fps), [80, 80, 80, 80, 80, null, null, null]);
+  assert.deepStrictEqual(Array.from(r.trend.mem).slice(-3), [0, 0, 0]);
+  // The reading it came from is not changed.
+  assert.strictEqual(valheim.cpu, 4); assert.strictEqual(valheim.trend.cpu.length, 5);
+  // Under a second adds nothing; a long time keeps 60, all 0; a clock behind the last reading adds nothing.
+  assert.strictEqual(page.gameStoppedRow(valheim, T0, T0 + 999).trend.cpu.length, 5);
+  const late = page.gameStoppedRow(valheim, T0, T0 + 200000).trend.cpu;
+  assert.strictEqual(late.length, 60); assert.ok(late.every(v => v === 0));
+  assert.strictEqual(page.gameStoppedRow(valheim, T0, T0 - 5000).trend.cpu.length, 5);
+  // A row without a trend (an older host) stays without one.
+  assert.strictEqual(page.gameStoppedRow(fixture.games[0], T0, T0 + 3000).trend, undefined);
+  assert.strictEqual(page.gameStoppedText(T0, T0 + 72 * 60000), 'stopped after 1 h 12 min');
+  assert.strictEqual(page.gameStoppedText(T0, T0 + 30000), 'stopped after under 1 min');
+  assert.strictEqual(page.gameStoppedText(undefined, T0), 'stopped');
+  assert.deepStrictEqual(Object.assign({}, page.gameFpsText({fpsState: 'stopped'})), {text: 'Stopped', dim: true});
+  const body = page.gameBodyHtml(r, T0 + 3500);
+  assert.ok(body.includes('stopped after 1 h 12 min'), body);
+  assert.ok(body.includes('Stopped (60 s high 80, low 80)'), body);
+  assert.ok(!body.includes('Held back'), body);
+  assert.ok(body.includes('>0%<') || body.includes('>0%'), body);
+});
+
+test('T171-02 the card keeps a stopped game 75 s, then hides; the same app again, another host or an older reading drops it', () => {
+  const el = fakeCard();
+  page.renderGameCard(el, at(0, [valheim]), '');
+  assert.strictEqual(el.hidden, false);
+  page.renderGameCard(el, at(1000, []), '');
+  assert.strictEqual(el.hidden, false, 'still shown after the game stops');
+  assert.strictEqual(el.children.length, 1);
+  assert.ok(el.innerHTML.includes('stopped after 1 h 12 min'), el.innerHTML);
+  page.renderGameCard(el, at(74999, []), '');
+  assert.strictEqual(el.hidden, false, 'shown at 74.999 s');
+  assert.ok(el.innerHTML.includes('Stopped'));
+  page.renderGameCard(el, at(75000, []), '');
+  assert.strictEqual(el.hidden, true, 'gone at 75 s');
+  assert.strictEqual(el.children.length, 0);
+  page.renderGameCard(el, at(76000, []), '');
+  assert.strictEqual(el.hidden, true, 'and does not come back');
+
+  // The same game started again: only the new row, playing.
+  const b = fakeCard();
+  page.renderGameCard(b, at(0, [valheim]), '');
+  page.renderGameCard(b, at(1000, []), '');
+  const again = Object.assign({}, valheim, {startedTs: T0 + 5000});
+  page.renderGameCard(b, at(6000, [again]), '');
+  assert.strictEqual(b.children.length, 1);
+  assert.ok(!b.innerHTML.includes('stopped'), b.innerHTML);
+  assert.ok(b.innerHTML.includes('playing under 1 min'), b.innerHTML);
+
+  // Two games, one stops: both rows, the running one first.
+  const c = fakeCard();
+  const other = Object.assign({}, valheim, {appId: 1091500, name: 'Other', startedTs: T0 - 60000});
+  page.renderGameCard(c, at(0, [valheim, other]), '');
+  page.renderGameCard(c, at(2000, [other]), '');
+  assert.strictEqual(c.children.length, 2);
+  const html = c.innerHTML;
+  assert.ok(html.indexOf('Other') < html.indexOf('Valheim'), 'the running game first');
+  assert.ok(html.includes('stopped after 1 h 12 min'));
+
+  // A redraw of the same reading (a resize) adds no more zeros.
+  const d = fakeCard();
+  page.renderGameCard(d, at(0, [valheim]), '');
+  page.renderGameCard(d, at(3000, []), '');
+  const once = d.innerHTML;
+  page.renderGameCard(d, at(3000, []), '');
+  assert.strictEqual(d.innerHTML, once);
+
+  // Another host in the same card, or a reading older than the last: no stopped row.
+  const e = fakeCard();
+  page.renderGameCard(e, at(0, [valheim]), '');
+  page.renderGameCard(e, at(1000, []), 'http://other:8099');
+  assert.strictEqual(e.hidden, true);
+  const f = fakeCard();
+  page.renderGameCard(f, at(5000, [valheim]), '');
+  page.renderGameCard(f, at(4000, []), '');
+  assert.strictEqual(f.hidden, true);
 });
