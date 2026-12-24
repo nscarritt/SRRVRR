@@ -874,7 +874,7 @@ unknown" rather than "No alerts", and when the list was cut short by a flood of 
 restarts unknown". Every graph also shows the alerts in its range as small markers: amber for a
 warning, red for a flag and gray for information (Maintenance on and off, a restart); hover a marker for its text
 (markers a few pixels apart are one, and its text lists them all). The GPU graph gains a dashed temperature line and,
-on a Workstation, a dotted power line (as a percentage of the card's power limit), named in a note under the GPU tile.
+on a Workstation, a dotted power line (as a percentage of the card's power limit), named in a note under the GPU tile (on a Workstation, at the right of the power, clock and fan line).
 When Plex or Valheim is watched, an Activity graph shows Plex streams, Plex transcodes and Valheim players as step
 lines, with a key naming each.
 
