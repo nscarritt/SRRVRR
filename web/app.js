@@ -390,16 +390,18 @@ function gpuDetailText(s) {
 }
 // The GPU tile's text (#175). name: the first line; detail: the second line ('' = hidden); title: the first line's hover.
 // On a Workstation with power, clock and fan readings the first line is the card's name alone, the readings go on the
-// second line and the full line (name, engine, memory) is the hover. Otherwise one line, as before #175.
+// second line and the full line (name, engine, memory) is the hover. Otherwise one line, as before #175. The readings
+// come from nvidia-smi and the counters from Windows, independently: with readings but no counters, the name (or the
+// no-counters text) is the first line and the readings the second.
 function gpuLines(s, workstation) {
   const dot = ' ' + String.fromCharCode(183) + ' ';
   const label = typeof s.gpuLabel === 'string' ? s.gpuLabel.trim() : '';
   const card = (s.gpuNote ? s.gpuNote + ', showing ' : '') + (label || (s.gpuNote ? 'all GPUs' : ''));
-  if (!s.hasGpu) return {name: 'No GPU counters on this machine', detail: '', title: ''};
-  const usage = (s.gpuEngine ? String(s.gpuEngine).toUpperCase() + ' engine' + dot : '') + gb(s.gpuMem) + ' GB dedicated memory';
-  const full = card ? card + dot + usage : usage;
+  const usage = s.hasGpu ? (s.gpuEngine ? String(s.gpuEngine).toUpperCase() + ' engine' + dot : '') + gb(s.gpuMem) + ' GB dedicated memory' : '';
+  const full = !s.hasGpu ? 'No GPU counters on this machine' : card ? card + dot + usage : usage;
   const detail = workstation ? gpuDetailText(s) : '';
   if (!detail) return {name: full, detail: '', title: ''};
+  if (!s.hasGpu) return {name: label || full, detail, title: label ? full : ''};
   return {name: card || usage, detail, title: full};
 }
 // Why the card is held back: Hot first, then Power limit, then Slowed; nothing when it is not.
