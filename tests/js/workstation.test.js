@@ -528,12 +528,16 @@ test('T90-11 render hides the Processes card on the server when every process is
     assert.strictEqual(pad.name, 'NVIDIA GeForce RTX 4090');
   });
 
-  test('T175-04 the page has the second GPU line, hidden until used, between the first line and the key', () => {
+  test('T175-04 the page has one second GPU line: the readings, then the graph key set off at the right', () => {
     const html = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'index.html'), 'utf8');
     const card = html.slice(html.indexOf('data-tile="gpu"'), html.indexOf('</section>', html.indexOf('data-tile="gpu"')));
-    assert.ok(/<div class="sub" data-k="gpuD" hidden><\/div>/.test(card), 'a hidden gpuD sub line in the GPU card');
-    assert.ok(card.indexOf('data-k="gpuS"') < card.indexOf('data-k="gpuD"'));
-    assert.ok(card.indexOf('data-k="gpuD"') < card.indexOf('data-k="gpuKey"'));
+    assert.ok(/<div class="sub" data-k="gpuS">&nbsp;<\/div><div class="sub gline"><span data-k="gpuD" hidden><\/span><span class="gkey" data-k="gpuKey" hidden><\/span><\/div>/.test(card),
+      'gpuS, then one line holding the hidden readings and the hidden key');
+    assert.strictEqual((card.match(/class="sub/g) || []).length, 2, 'two text lines in the GPU tile, not three');
+    const css = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'style.css'), 'utf8');
+    assert.ok(css.includes('.gline:not(:has(> :not([hidden]))){display:none}'), 'the line is gone when both parts are hidden');
+    assert.ok(/\.gline>\[data-k="gpuD"\]:not\(\[hidden\]\)\+\.gkey\{[^}]*margin-left:auto[^}]*border-left:1px solid var\(--border\)/.test(css),
+      'after the readings, the key is pushed right behind a thin rule');
     assert.ok(/\$\('gpuD'\)/.test(source), 'app.js writes gpuD');
   });
 
