@@ -647,7 +647,7 @@ function gameBodyHtml(g, nowMs, widths) {
   const held = heldBackText(g);
   const use = gameUseText(g);
   const trended = gameHasTrend(g);
-  const playing = gamePlayingText(g.startedTs, nowMs);
+  const playing = g.stopped ? gameStoppedText(g.startedTs, g.endTs) : gamePlayingText(g.startedTs, nowMs);
   const cls = [trended ? 'gfps' : '', fps.dim ? 'sub' : ''].filter(Boolean).join(' ');
   const fpsLine = text => (text ? '<div' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(text) + '</div>' : '');
   const head = '<div><strong>' + esc(g.name) + '</strong>' + (playing ? ' <span class="sub">' + esc(playing) + '</span>' : '') +
@@ -679,7 +679,7 @@ function gameRowMake(doc, url) {
   return {url, row, body, html: null, title: null};
 }
 // Renders from the reading passed in. Each game keeps its row (by app number and icon URL) from one reading to the next and only
-// its text parts are updated when they change. Hidden when no game runs (or an older host sends no `games`). The time is the
+// its text parts are updated when they change. Hidden when no game runs or stopped in the last 75 s (or an older host sends no `games`). The time is the
 // host's own clock (s.ts), so the two machines' clocks never disagree about "playing".
 const gameRowsOf = new WeakMap();
 // The game each row element last showed, for the hover box; and the cards whose hover is wired, with the pointer's last place.
@@ -769,12 +769,51 @@ function gameResizeWire(el) {
   if (typeof ResizeObserver === 'function') new ResizeObserver(again).observe(el);
   else if (typeof window.addEventListener === 'function') window.addEventListener('resize', again);
 }
+// --- Stopped games (#171): a game that leaves the host's list stays on the card for 75 s of the host's clock, its numbers at 0
+// and a 0 added to each graph every second, so the graphs can be read as they wind down. Then the row (and an empty card) goes.
+const GAME_LINGER_MS = 75000;
+// Per card: the host it shows (base) and the last reading of each game it showed, by "appId:startedTs": {g, ts}, ts the host's clock.
+const gameSeenOf = new WeakMap();
+// "stopped after 1 h 12 min", "stopped after 59 min", "stopped after under 1 min"; "stopped" without usable times.
+function gameStoppedText(startedTs, endTs) {
+  const p = gamePlayingText(startedTs, endTs);
+  return p ? p.replace(/^playing/, 'stopped after') : 'stopped';
+}
+// A stopped game's row at nowMs: its last reading with its numbers at 0, no FPS and no held-back badge, and for each whole second
+// since it was last seen one 0 added to each graph (a null to FPS), keeping the last 60. The same inputs give the same row.
+function gameStoppedRow(g, seenTs, nowMs) {
+  const add = Math.max(0, Math.min(60, Math.floor((nowMs - seenTs) / 1000)));
+  const out = Object.assign({}, g, {stopped: true, endTs: seenTs, heldBack: null, fpsState: 'stopped', fps: null, low1: null, frameMs: null});
+  ['cpu', 'cores', 'gpu', 'mem', 'vram'].forEach(k => { if (out[k] != null) out[k] = 0; });
+  if (gameHasTrend(g)) {
+    const tr = gameTrendOf(g);
+    out.trend = {};
+    SPARK_KINDS.forEach(k => { out.trend[k] = tr[k].concat(new Array(add).fill(k === 'fps' ? null : 0)).slice(-60); });
+  }
+  return out;
+}
+// The rows to draw: the host's games, then each game that has left the list within the last 75 s, unless the same app runs again.
+// A reading older than the last one (the host's clock stepped back) or from another host drops the stopped rows.
+function gameRowsWithStopped(el, games, nowMs, base) {
+  let st = gameSeenOf.get(el);
+  if (!st || st.base !== base) { st = {base, seen: new Map()}; gameSeenOf.set(el, st); }
+  const live = new Set(), apps = new Set();
+  games.forEach(g => { const k = g.appId + ':' + g.startedTs; live.add(k); apps.add(String(g.appId)); st.seen.set(k, {g, ts: nowMs}); });
+  const out = games.slice();
+  Array.from(st.seen.keys()).forEach(k => {
+    if (live.has(k)) return;
+    const r = st.seen.get(k), age = nowMs - r.ts;
+    if (!(age >= 0 && age < GAME_LINGER_MS) || apps.has(String(r.g.appId))) { st.seen.delete(k); return; }
+    out.push(gameStoppedRow(r.g, r.ts, nowMs));
+  });
+  return out;
+}
 function renderGameCard(el, s, base) {
   if (!el) return;
   gameResizeWire(el);
   gameLast.set(el, {s, base});
-  const games = (s && Array.isArray(s.games) ? s.games : []).filter(g => g && typeof g === 'object');
   const nowMs = s && typeof s.ts === 'number' && isFinite(s.ts) ? s.ts : Date.now();
+  const games = gameRowsWithStopped(el, (s && Array.isArray(s.games) ? s.games : []).filter(g => g && typeof g === 'object'), nowMs, base);
   const old = gameRowsOf.get(el) || [];
   const next = [];
   const doc = el.ownerDocument || document;
@@ -834,6 +873,7 @@ function gameFpsText(g) {
     if (isFinite(rx) && isFinite(ry)) parts.push(Math.round(rx) + ' x ' + Math.round(ry));
     return {text: parts.join(dot), dim: false};
   }
+  if (g.fpsState === 'stopped') return {text: 'Stopped', dim: true};
   if (g.fpsState === 'off') return {text: "FPS: RivaTuner isn't running", dim: true};
   if (g.fpsState === 'waiting') return {text: 'FPS: waiting for RivaTuner', dim: true};
   return {text: '', dim: false};
