@@ -544,7 +544,7 @@ test('T90-11 render hides the Processes card on the server when every process is
   // A machine view's render() where only the GPU tile's lines are real elements; everything else is a stand-in and the
   // graphs and drives are stubbed (as T90-11 does).
   function renderGpu() {
-    const els = { gpuS: { textContent: '', title: '' }, gpuD: { textContent: '', hidden: true } };
+    const els = { gpuS: { textContent: '', title: '' }, gpuD: { innerHTML: '', hidden: true } };
     const sb = {
       module: { exports: {} }, document: anything(), window: anything(), navigator: anything(), localStorage: anything(),
       Audio: anything(), AudioContext: anything(), fetch: () => new Promise(() => {}), setInterval: () => 0,
@@ -566,13 +566,13 @@ test('T90-11 render hides the Processes card on the server when every process is
     p.render(Object.assign({}, base, WS));
     assert.strictEqual(p.els.gpuS.textContent, 'NVIDIA GeForce RTX 4090');
     assert.strictEqual(p.els.gpuS.title, 'NVIDIA GeForce RTX 4090' + dot + '3D engine' + dot + '3.0 GB dedicated memory');
-    assert.strictEqual(p.els.gpuD.textContent, '45 of 450 W' + dot + '705 / 3,105 MHz' + dot + 'fan 30%');
+    assert.strictEqual(p.els.gpuD.innerHTML, '45 of 450 W' + dot + '705 / 3,105 MHz' + dot + 'fan 30%', 'no stock top known: plain text');
     assert.strictEqual(p.els.gpuD.hidden, false);
     const noSmi = Object.assign({}, base, WS); ['gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan'].forEach(k => delete noSmi[k]);
     p.render(noSmi);
     assert.strictEqual(p.els.gpuS.textContent, 'NVIDIA GeForce RTX 4090' + dot + '3D engine' + dot + '3.0 GB dedicated memory');
     assert.strictEqual(p.els.gpuS.title, '', 'no hover left over from the last reading');
-    assert.strictEqual(p.els.gpuD.textContent, '');
+    assert.strictEqual(p.els.gpuD.innerHTML, '');
     assert.strictEqual(p.els.gpuD.hidden, true);
   });
 
@@ -585,5 +585,53 @@ test('T90-11 render hides the Processes card on the server when every process is
   });
 }
 // #endregion 175
+
+// #region 176 The clock's colour against the card's stock top clock (#176)
+{
+  const dot = ' ' + String.fromCharCode(183) + ' ';
+  const FIRE = String.fromCodePoint(0x1F525);
+  const R = { gpuPower: 300, gpuPowerLimit: 450, gpuClockMax: 3105, gpuFan: 40, gpuClockStock: 3105 };
+  const at = clock => Object.assign({}, R, { gpuClock: clock });
+
+  test('T176-04 gpuClockLevel: yellow from 98% of the stock top, red above it, fire from 5% above', () => {
+    const cases = [[2700, ''], [3042, ''], [3043, 'top'], [3105, 'top'], [3106, 'over'], [3260, 'over'], [3261, 'fire'], [4000, 'fire']];
+    for (const [clock, want] of cases) assert.strictEqual(page.gpuClockLevel(clock, 3105), want, String(clock));
+    for (const stock of [null, undefined, 0, -1, NaN, '3105', Infinity]) assert.strictEqual(page.gpuClockLevel(3300, stock), '', 'stock ' + String(stock));
+    for (const clock of [null, undefined, 0, NaN, '3300']) assert.strictEqual(page.gpuClockLevel(clock, 3105), '', 'clock ' + String(clock));
+  });
+
+  test('T176-05 gpuDetailText: the fire emoji only when far over; text unchanged otherwise', () => {
+    assert.strictEqual(page.gpuDetailText(at(3000)), '300 of 450 W' + dot + '3,000 / 3,105 MHz' + dot + 'fan 40%');
+    assert.strictEqual(page.gpuDetailText(at(3200)), '300 of 450 W' + dot + '3,200 / 3,105 MHz' + dot + 'fan 40%');
+    assert.strictEqual(page.gpuDetailText(at(3300)), '300 of 450 W' + dot + '3,300 / 3,105 MHz ' + FIRE + dot + 'fan 40%');
+    assert.ok(!/[^\x00-\x7F]/.test(source), 'app.js stays ASCII: the emoji is built at runtime');
+  });
+
+  test('T176-06 gpuDetailHtml: the clock in a span coloured by its level, with the stock top on hover', () => {
+    const span = (cls, title, text) => '<span class="clk' + (cls ? ' ' + cls : '') + '" title="' + title + '">' + text + '</span>';
+    const pre = '300 of 450 W' + dot, post = dot + 'fan 40%';
+    assert.strictEqual(page.gpuDetailHtml(at(2700)), pre + span('', 'Stock top clock 3,105 MHz', '2,700 / 3,105 MHz') + post);
+    assert.strictEqual(page.gpuDetailHtml(at(3050)), pre + span('warn', 'Stock top clock 3,105 MHz: at 98% of it or more', '3,050 / 3,105 MHz') + post);
+    assert.strictEqual(page.gpuDetailHtml(at(3200)), pre + span('bad', 'Stock top clock 3,105 MHz: above it (overclocked)', '3,200 / 3,105 MHz') + post);
+    assert.strictEqual(page.gpuDetailHtml(at(3300)), pre + span('bad', 'Stock top clock 3,105 MHz: 5% or more above it', '3,300 / 3,105 MHz ' + FIRE) + post);
+    const noStock = Object.assign(at(3300), { gpuClockStock: null });
+    assert.strictEqual(page.gpuDetailHtml(noStock), pre + '3,300 / 3,105 MHz' + post, 'no stock top known: no colour, no span');
+    assert.strictEqual(page.gpuDetailHtml({}), '');
+    // Another machine's /stats is not trusted: anything that is not a number is not drawn as markup.
+    const hostile = Object.assign(at(3000), { gpuPower: '<img src=x onerror=alert(1)>', gpuFan: '"><b>' });
+    assert.ok(!/<img|<b>/.test(page.gpuDetailHtml(hostile)), page.gpuDetailHtml(hostile));
+  });
+
+  test('T176-07 the page styles the levels, and render shows the coloured clock', () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'style.css'), 'utf8');
+    assert.ok(css.includes('.clk.warn{color:var(--warn)}'), 'yellow: the warn colour');
+    assert.ok(/\.clk\.bad\{color:var\(--bad\)/.test(css), 'red: the bad colour');
+    assert.ok(/\$\('gpuD'\), gl\.detailHtml/.test(source), 'render writes the markup through showKey (set only when it changes)');
+    const l = page.gpuLines(Object.assign({ hasGpu: true, gpuLabel: 'NVIDIA GeForce RTX 4090', gpuMem: 2 ** 30 }, at(3200)), true);
+    assert.ok(l.detailHtml.includes('<span class="clk bad"'));
+    assert.strictEqual(l.detail, '300 of 450 W' + dot + '3,200 / 3,105 MHz' + dot + 'fan 40%');
+  });
+}
+// #endregion 176
 
 void test; void assert; void page; void fakeElement;
