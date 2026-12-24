@@ -170,18 +170,21 @@ test('T90-11 render hides the Processes card on the server when every process is
     assert.strictEqual(page.gpuBadge(null), '');
   });
 
-  test('T91-13 gpuDetailText: power of the limit, the clock and the fan; missing parts left out', () => {
+  test('T91-13 gpuDetailText: power of the limit, the clock of its max (#175) and the fan; missing parts left out', () => {
     const full = { gpuPower: 312, gpuPowerLimit: 450, gpuClock: 2610, gpuClockMax: 3105, gpuFan: 48, gpuPState: 'P2', gpuLimits: ['power'] };
     const without = (k, v) => Object.assign({}, full, { [k]: v });
-    assert.strictEqual(page.gpuDetailText(full), '312 of 450 W' + dot + '2,610 MHz' + dot + 'fan 48%');
-    assert.strictEqual(page.gpuDetailText(without('gpuPowerLimit', null)), '312 W' + dot + '2,610 MHz' + dot + 'fan 48%');
+    assert.strictEqual(page.gpuDetailText(full), '312 of 450 W' + dot + '2,610 / 3,105 MHz' + dot + 'fan 48%');
+    assert.strictEqual(page.gpuDetailText(without('gpuPowerLimit', null)), '312 W' + dot + '2,610 / 3,105 MHz' + dot + 'fan 48%');
     const noLimit = Object.assign({}, full); delete noLimit.gpuPowerLimit;
-    assert.strictEqual(page.gpuDetailText(noLimit), '312 W' + dot + '2,610 MHz' + dot + 'fan 48%');
-    assert.strictEqual(page.gpuDetailText(without('gpuFan', null)), '312 of 450 W' + dot + '2,610 MHz');
-    assert.strictEqual(page.gpuDetailText(without('gpuFan', 0)), '312 of 450 W' + dot + '2,610 MHz' + dot + 'fan 0%',
+    assert.strictEqual(page.gpuDetailText(noLimit), '312 W' + dot + '2,610 / 3,105 MHz' + dot + 'fan 48%');
+    assert.strictEqual(page.gpuDetailText(without('gpuFan', null)), '312 of 450 W' + dot + '2,610 / 3,105 MHz');
+    assert.strictEqual(page.gpuDetailText(without('gpuFan', 0)), '312 of 450 W' + dot + '2,610 / 3,105 MHz' + dot + 'fan 0%',
       'a fan at 0% is a reading, not a missing part');
     assert.strictEqual(page.gpuDetailText({}), '');
     assert.strictEqual(page.gpuDetailText({ gpu: 12, gpuMem: GiB, gpuEngine: '3D' }), '', 'a Server reading has no detail');
+    // #175: with no usable max, the clock stands alone.
+    for (const m of [null, undefined, 0, -5, NaN, '3105'])
+      assert.strictEqual(page.gpuDetailText(without('gpuClockMax', m)), '312 of 450 W' + dot + '2,610 MHz' + dot + 'fan 48%', String(m));
   });
 
   test('T91-13 gpuBadge: Hot first, then Power limit, then Slowed, else nothing', () => {
@@ -466,5 +469,61 @@ test('T90-11 render hides the Processes card on the server when every process is
   });
 }
 // #endregion 93
+
+// #region 175 The GPU card's name on its own line (#175)
+{
+  const GiB = 2 ** 30;
+  const dot = ' ' + String.fromCharCode(183) + ' ';
+  const plain = o => Object.assign({}, o);
+  const WS = { role: 'workstation', hasGpu: true, gpu: 20, gpuEngine: '3d', gpuMem: 3 * GiB, gpuLabel: 'NVIDIA GeForce RTX 4090',
+    gpuPower: 45, gpuPowerLimit: 450, gpuClock: 705, gpuClockMax: 3105, gpuFan: 30, gpuLimits: [] };
+  const SERVER = { role: 'server', hasGpu: true, gpu: 12, gpuEngine: '3d', gpuMem: 1.5 * GiB, gpuLabel: 'NVIDIA T600' };
+
+  test('T175-01 gpuLines on a Workstation: the name, then power, clock of max and fan; the old line on hover', () => {
+    const l = plain(page.gpuLines(WS, true));
+    assert.strictEqual(l.name, 'NVIDIA GeForce RTX 4090');
+    assert.strictEqual(l.detail, '45 of 450 W' + dot + '705 / 3,105 MHz' + dot + 'fan 30%');
+    assert.strictEqual(l.title, 'NVIDIA GeForce RTX 4090' + dot + '3D engine' + dot + '3.0 GB dedicated memory');
+  });
+
+  test('T175-02 gpuLines on a Server, or a Workstation with no detail: one line as before, no second line', () => {
+    const s = plain(page.gpuLines(SERVER, false));
+    assert.strictEqual(s.name, 'NVIDIA T600' + dot + '3D engine' + dot + '1.5 GB dedicated memory');
+    assert.strictEqual(s.detail, '');
+    assert.strictEqual(s.title, '');
+    const asServer = plain(page.gpuLines(WS, false));   // a Workstation reading drawn without the Workstation cards
+    assert.strictEqual(asServer.detail, '');
+    assert.strictEqual(asServer.name, 'NVIDIA GeForce RTX 4090' + dot + '3D engine' + dot + '3.0 GB dedicated memory');
+    const noSmi = Object.assign({}, WS); ['gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan'].forEach(k => delete noSmi[k]);
+    const n = plain(page.gpuLines(noSmi, true));        // a Workstation with no NVIDIA card: no detail, so today's line
+    assert.strictEqual(n.detail, '');
+    assert.strictEqual(n.name, 'NVIDIA GeForce RTX 4090' + dot + '3D engine' + dot + '3.0 GB dedicated memory');
+    const none = plain(page.gpuLines({ role: 'workstation', hasGpu: false }, true));
+    assert.strictEqual(none.name, 'No GPU counters on this machine');
+    assert.strictEqual(none.detail, '');
+  });
+
+  test('T175-03 gpuLines: a missing or unusable name falls back to the full line; the note is kept', () => {
+    for (const bad of [undefined, null, '', '   ', 42, {}, ['x']]) {
+      const l = plain(page.gpuLines(Object.assign({}, WS, { gpuLabel: bad }), true));
+      assert.strictEqual(l.name, '3D engine' + dot + '3.0 GB dedicated memory', String(bad));
+      assert.strictEqual(l.detail, '45 of 450 W' + dot + '705 / 3,105 MHz' + dot + 'fan 30%');
+    }
+    const note = plain(page.gpuLines(Object.assign({}, WS, { gpuNote: 'PreferredGpu not found' }), true));
+    assert.strictEqual(note.name, 'PreferredGpu not found, showing NVIDIA GeForce RTX 4090', 'the PreferredGpu note stays on show');
+    const pad = plain(page.gpuLines(Object.assign({}, WS, { gpuLabel: '  NVIDIA GeForce RTX 4090 ' }), true));
+    assert.strictEqual(pad.name, 'NVIDIA GeForce RTX 4090');
+  });
+
+  test('T175-04 the page has the second GPU line, hidden until used, between the first line and the key', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'index.html'), 'utf8');
+    const card = html.slice(html.indexOf('data-tile="gpu"'), html.indexOf('</section>', html.indexOf('data-tile="gpu"')));
+    assert.ok(/<div class="sub" data-k="gpuD" hidden><\/div>/.test(card), 'a hidden gpuD sub line in the GPU card');
+    assert.ok(card.indexOf('data-k="gpuS"') < card.indexOf('data-k="gpuD"'));
+    assert.ok(card.indexOf('data-k="gpuD"') < card.indexOf('data-k="gpuKey"'));
+    assert.ok(/\$\('gpuD'\)/.test(source), 'app.js writes gpuD');
+  });
+}
+// #endregion 175
 
 void test; void assert; void page; void fakeElement;

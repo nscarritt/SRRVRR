@@ -382,9 +382,25 @@ function vramTile(s) {
 function gpuDetailText(s) {
   const has = v => v != null && !Number.isNaN(v), parts = [];
   if (has(s.gpuPower)) parts.push(s.gpuPower + (has(s.gpuPowerLimit) ? ' of ' + s.gpuPowerLimit : '') + ' W');
-  if (has(s.gpuClock)) parts.push(String(s.gpuClock).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + ' MHz');
+  const mhz = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  // The clock of its max (#175): "705 / 3,105 MHz"; with no usable max, the clock alone.
+  if (has(s.gpuClock)) parts.push(mhz(s.gpuClock) + (typeof s.gpuClockMax === 'number' && s.gpuClockMax > 0 ? ' / ' + mhz(s.gpuClockMax) : '') + ' MHz');
   if (has(s.gpuFan)) parts.push('fan ' + s.gpuFan + '%');
   return parts.join(' ' + String.fromCharCode(183) + ' ');
+}
+// The GPU tile's text (#175). name: the first line; detail: the second line ('' = hidden); title: the first line's hover.
+// On a Workstation with power, clock and fan readings the first line is the card's name alone, the readings go on the
+// second line and the full line (name, engine, memory) is the hover. Otherwise one line, as before #175.
+function gpuLines(s, workstation) {
+  const dot = ' ' + String.fromCharCode(183) + ' ';
+  const label = typeof s.gpuLabel === 'string' ? s.gpuLabel.trim() : '';
+  const card = (s.gpuNote ? s.gpuNote + ', showing ' : '') + (label || (s.gpuNote ? 'all GPUs' : ''));
+  if (!s.hasGpu) return {name: 'No GPU counters on this machine', detail: '', title: ''};
+  const usage = (s.gpuEngine ? String(s.gpuEngine).toUpperCase() + ' engine' + dot : '') + gb(s.gpuMem) + ' GB dedicated memory';
+  const full = card ? card + dot + usage : usage;
+  const detail = workstation ? gpuDetailText(s) : '';
+  if (!detail) return {name: full, detail: '', title: ''};
+  return {name: card || usage, detail, title: full};
 }
 // Why the card is held back: Hot first, then Power limit, then Slowed; nothing when it is not.
 function gpuBadge(limits) {
@@ -919,18 +935,11 @@ function renderStats(v, s) {
   const t = s.gpuTemp;                // degrees C from nvidia-smi; amber at 80, red at 90
   $('gpuTemp').textContent = t == null ? '' : t + String.fromCharCode(176) + 'C';
   $('gpuTemp').className = 'temp' + (t >= 90 ? ' hot' : t >= 80 ? ' warn' : '');
-  if (s.hasGpu) {
-    $('gpuV').textContent = s.gpu.toFixed(0) + '%';
-    $('gpuS').textContent = (s.gpuEngine ? s.gpuEngine.toUpperCase() + ' engine \u00b7 ' : '') + gb(s.gpuMem) + ' GB dedicated memory';
-    const card = (s.gpuNote ? s.gpuNote + ', showing ' : '') + (s.gpuLabel || (s.gpuNote ? 'all GPUs' : ''));
-    if (card) $('gpuS').textContent = card + ' ' + String.fromCharCode(183) + ' ' + $('gpuS').textContent;
-  } else {
-    $('gpuV').textContent = 'N/A';
-    $('gpuS').textContent = 'No GPU counters on this machine';
-  }
-  // Workstation: power, clocks and fan on the GPU line (today's text on hover), and why the card is held back.
-  const detail = wk.vram ? gpuDetailText(s) : '', badge = wk.vram ? gpuBadge(s.gpuLimits) : '';
-  if (detail) { $('gpuS').title = $('gpuS').textContent; $('gpuS').textContent = detail; } else $('gpuS').title = '';
+  $('gpuV').textContent = s.hasGpu ? s.gpu.toFixed(0) + '%' : 'N/A';
+  // Workstation: the card's name, then power, clock and fan on a second line (#175); and why the card is held back.
+  const gl = gpuLines(s, wk.vram), badge = wk.vram ? gpuBadge(s.gpuLimits) : '';
+  $('gpuS').textContent = gl.name; $('gpuS').title = gl.title;
+  $('gpuD').textContent = gl.detail; $('gpuD').hidden = !gl.detail;
   $('gpuBadge').textContent = badge; $('gpuBadge').hidden = !badge;
   $('vramCard').hidden = !wk.vram;
   if (wk.vram) {
