@@ -2,9 +2,10 @@
 # T91-08). Hand-made: every reading is made up. Each [case] holds the lines nvidia-smi prints for
 #   --query-gpu=name,temperature.gpu,power.draw,power.limit,clocks.sm,clocks.max.sm,fan.speed,pstate,
 #     <prefix>.sw_power_cap,<prefix>.hw_slowdown,<prefix>.sw_thermal_slowdown,<prefix>.hw_thermal_slowdown,
-#     <prefix>.hw_power_brake_slowdown
+#     <prefix>.hw_power_brake_slowdown,utilization.memory
 #   --format=csv,noheader,nounits
-# so the five reasons come last, in that order. Lines starting with # and blank lines are not output.
+# so the five reasons come next, in that order, then the memory busy percent (#177). Cases before #177 end at the
+# reasons, as a reading with no busy figure. Lines starting with # and blank lines are not output.
 
 [busy]
 NVIDIA GeForce RTX 4090, 33.65, 312.40, 450.00, 2610, 3105, 48, P2, Active, Not Active, Not Active, Not Active, Not Active
@@ -41,6 +42,16 @@ NVIDIA GeForce RTX 4090, 33.65, 312.40, 450.00, 2610, 3105, 48, P2, Active, Not 
 [two-cards-no-match]
 NVIDIA T600, 45, 12.30, 40.00, 300, 1500, 30, P8, Not Active, Not Active, Not Active, Not Active, Not Active
 NVIDIA RTX A2000, 52, 40.10, 70.00, 1200, 1770, 35, P2, Not Active, Not Active, Not Active, Not Active, Not Active
+
+# #177: the memory busy percent after the five reasons.
+[busy-bandwidth]
+NVIDIA GeForce RTX 4090, 33.65, 312.40, 450.00, 2610, 3105, 48, P2, Active, Not Active, Not Active, Not Active, Not Active, 37
+[bandwidth-zero]
+NVIDIA GeForce RTX 4090, 38, 21.40, 450.00, 210, 3105, 0, P8, Not Active, Not Active, Not Active, Not Active, Not Active, 0
+[bandwidth-na]
+NVIDIA GeForce RTX 4090, 38, 21.40, 450.00, 210, 3105, 0, P8, Not Active, Not Active, Not Active, Not Active, Not Active, [N/A]
+[bandwidth-out-of-range]
+NVIDIA GeForce RTX 4090, 38, 21.40, 450.00, 210, 3105, 0, P8, Not Active, Not Active, Not Active, Not Active, Not Active, 140
 
 # What nvidia-smi prints after a driver update, until Windows restarts.
 [driver-error]

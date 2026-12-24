@@ -512,7 +512,7 @@ Describe 'T91 a Workstation test build' -Tag 'Smoke' {
                     $deadline = [DateTime]::UtcNow.AddSeconds(20)   # the slow sampler reads nvidia-smi every 5 s
                     while (@($s.PSObject.Properties.Name) -notcontains 'gpuPState' -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500; $s = Get-Stats $port }
                     $names = @($s.PSObject.Properties.Name)
-                    foreach ($k in 'gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan', 'gpuPState', 'gpuLimits') { $names | Should -Contain $k }
+                    foreach ($k in 'gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan', 'gpuPState', 'gpuLimits', 'gpuMemBusy') { $names | Should -Contain $k }
                     if ($null -ne $s.gpuPState) { $s.gpuPState | Should -Match '^P\d+$' }   # a card that reports [N/A] has a null P-state
                 }
             } else {

@@ -95,7 +95,8 @@ answer), the tiles show an amber **Temp n/a**; hover for the reason.
 
 **On a [workstation](#running-on-a-workstation):** a **Video memory** tile sits beside the GPU tile. It shows the
 card's dedicated memory in use of its total (e.g. "17.8 / 24 GB"), the shared (system) memory the card is using,
-and a graph of both. When the dedicated memory has been 95% full for 10 seconds and 1 GB or more of shared memory
+on an NVIDIA card how busy the memory is ("bandwidth 10%": the share of time it was being read or written), and a
+graph of the first two. When the dedicated memory has been 95% full for 10 seconds and 1 GB or more of shared memory
 is in use, the tile shows **Spilling into RAM** in amber: Windows has run out of video memory and is borrowing
 system memory, which makes work on the GPU slow. It clears when the dedicated memory has stayed below 90% (or
 shared memory below 0.5 GB) for 30 seconds. On an NVIDIA card the GPU tile names the card on its first line

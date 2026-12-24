@@ -373,7 +373,9 @@ function cardsFor(role) {
 // The Video memory tile (Workstation): dedicated memory in use of the card's total, and the shared memory beside it.
 function vramTile(s) {
   const GiB = 1073741824, total = s.gpuMemTotal > 0 ? s.gpuMemTotal : 0, spill = total > 0 && !!s.gpuSpill;
-  const shared = s.gpuShared != null ? 'shared ' + gb(s.gpuShared) + ' GB' : '';
+  // The shared line, then how busy the memory is (#177, nvidia-smi's utilization.memory): "shared 0.1 GB . bandwidth 10%".
+  const busy = typeof s.gpuMemBusy === 'number' && s.gpuMemBusy >= 0 && s.gpuMemBusy <= 100 ? 'bandwidth ' + Math.round(s.gpuMemBusy) + '%' : '';
+  const shared = [s.gpuShared != null ? 'shared ' + gb(s.gpuShared) + ' GB' : '', busy].filter(Boolean).join(' ' + String.fromCharCode(183) + ' ');
   if (!total) return {value: 'n/a', sub: shared, spill: false, title: 'No video memory size is known for this PC'};
   return {value: gb(s.gpuMem || 0) + ' / ' + +(total / GiB).toFixed(1) + ' GB', sub: shared, spill: spill,
     title: spill ? 'Video memory is full and Windows is using shared (system) memory instead' : 'Dedicated video memory in use, of the card\'s total'};

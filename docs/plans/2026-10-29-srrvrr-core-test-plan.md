@@ -1317,6 +1317,16 @@ Files: `tests\GpuStock.Tests.ps1`, `tests\js\workstation.test.js`.
 | T176-06 | GC1 | J | `gpuDetailHtml` at each level; with no stock top; with hostile power and fan values | The clock in a `clk` span, `warn` or `bad`, the stock top and the level on hover; no span without a stock top; no markup from the hostile values | - |
 | T176-07 | GC1 | S, J | `web\style.css`, render, `gpuLines` | Yellow is `--warn`, red `--bad`; render writes the markup through `showKey`; `gpuLines` gives the markup and the plain text | - |
 | T176-08 | GC1 | M | The test build on the dev PC: the log, `state\gpu-stock.json`, the GPU tile at idle and in a game, the clock's hover | `GPU stock top clock: 3105 MHz (first seen now)`, then `remembered` after a restart; the clock uncoloured below 98%; the hover names the stock top | NTB |
+
+### 6.43 #177 The Video memory tile shows how busy the memory is (v1.6.0)
+
+Files: `tests\Workstation.Tests.ps1`, `tests\fixtures\workstation\smi-lines.txt`, `tests\js\workstation.test.js` (T91-05, T91-06 and T91-08 change with it: the query ends with `utilization.memory`, nine detail keys).
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T177-01 | VB1 | U | `ConvertFrom-SmiDetail` on 14-field lines ending 37, 0, `[N/A]`, 140; a 13-field line; a 9-field line; the same reading with and without the figure | `gpuMemBusy` 37 and 0 as int, else null; every other key unchanged | - |
+| T177-02 | VB1 | J | `vramTile` with busy 10, 0, 100, none; no shared figure; no size known; null, NaN, -1, 101, text, markup, an object, Infinity; 37.6 | `shared 0.1 GB`, dot, `bandwidth 10%` (and 0%, 100%); as before with none; `bandwidth 10%` alone; left out when not a 0 to 100 number; 38% | - |
+| T177-03 | VB1 | M | The test build on the dev PC, idle and in a game | The Video memory tile reads `shared ... GB · bandwidth N%`, the percent rising in a game | NTB |
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1604,8 +1614,9 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | GN1 | GPU name (v1.6.0), D8 | A Workstation's GPU tile with readings shows the card's name, then the readings with the clock as now / max; otherwise one line as before | T91-13, T175-01 to T175-06 |
 | GC1 | GPU clock colours (v1.6.0), D9 | The stock top clock is learned once per card and kept; the clock is yellow from 98% of it, red above it, with a fire emoji from 105%, the stock top on hover; nothing without it | T176-01, T176-02, T176-04 to T176-08 |
 | GC2 | GPU clock colours (v1.6.0), D9 | Startup learns it in the Workstation nvidia-smi probe, logs it and publishes `gpuClockStock` | T176-03 |
+| VB1 | Memory busy (v1.6.0), D10 | The Workstation's nvidia-smi call reads the memory busy percent and the Video memory tile shows it after the shared memory | T91-05, T177-01 to T177-03 |
 
-**Coverage of this table:** 258 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 20 for v1.6.0); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 259 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
