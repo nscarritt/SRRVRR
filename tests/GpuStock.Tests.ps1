@@ -63,7 +63,10 @@ Describe 'T176-02 nothing to go on, and bad files, never throw' {
         @{ Name = 'no cards'; Text = '{"version":1}' },
         @{ Name = 'a text clock'; Text = '{"version":1,"cards":{"NVIDIA GeForce RTX 4090":"3105"}}' },
         @{ Name = 'a zero clock'; Text = '{"version":1,"cards":{"NVIDIA GeForce RTX 4090":0}}' },
-        @{ Name = 'an array'; Text = '[1,2,3]' }) {
+        @{ Name = 'an array'; Text = '[1,2,3]' },
+        @{ Name = 'a clock too big for a whole number, beside another card'; Text = '{"version":1,"cards":{"Old card":3000000000,"NVIDIA T600":1725}}' },
+        @{ Name = 'a clock of 1e300'; Text = '{"version":1,"cards":{"NVIDIA T600":1e300}}' },
+        @{ Name = 'a clock over 100000 MHz'; Text = '{"version":1,"cards":{"NVIDIA T600":100001}}' }) {
         param($Name, $Text)
         [IO.File]::WriteAllText((Get-StockFile $dir), $Text)
         { $script:r = Resolve-GpuStockClock -StatePath $dir -GpuName $Card -MaxMhz 3105 } | Should -Not -Throw
