@@ -16,6 +16,7 @@ called out under **Changed** or **Removed** with upgrade notes.
 ### Changed
 - **Game graphs fill their tiles.** The Game card's four tiles share the card's width equally (2 by 2 on a phone), and each 60-second graph is as wide as its tile and taller, redrawn when the window is resized. (#157)
 - **A stopped game stays on the Game card for 1 min 15 s.** Its row stays after the game closes, its numbers at 0 and its graphs winding down, with "stopped after" and how long it ran; then it goes. Starting the game again replaces it at once. (#171)
+- **The GPU tile names the card on a Workstation.** The card's name (e.g. NVIDIA GeForce RTX 4090) is the tile's first line again, with power, clock and fan on a second line, and the clock reads as now / max, e.g. `45 of 450 W · 705 / 3,105 MHz · fan 30%`. The Server's GPU tile is unchanged. (#175)
 
 ### Fixed
 - **Bookmarks keep the SRRVRR mark.** The page's icons (`/img/*`, `/favicon.ico`) and the app manifest may now be kept by the browser for a day (`max-age=86400`), so bookmarks and tabs show the SRRVRR mark instead of a globe; everything else is still never cached. Open the page once in a normal (not private) window to pick it up. (#159)
