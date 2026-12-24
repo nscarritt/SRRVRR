@@ -1302,6 +1302,21 @@ Files: `tests\js\workstation.test.js` (T91-13 changes with it).
 | T175-04 | GN1 | S | `web\index.html`, `web\style.css`, `web\app.js` | Two text lines in the GPU tile: `gpuS`, then one line holding the hidden `gpuD` and the hidden `gpuKey`; the line gone when both are hidden; after readings, the key pushed right behind a 1 px border-colour rule; app.js writes `gpuD` | - |
 | T175-05 | GN1 | J | A view's `render` of a Workstation reading, then one without `nvidia-smi` fields; of a Server reading | `gpuS` the name with the full line as hover, `gpuD` the readings and shown; then one line, no hover, `gpuD` empty and hidden; the Server one line, `gpuD` hidden | - |
 | T175-06 | GN1 | M | The test build in the browser on the dev PC, at desktop and phone widths | The GPU tile reads the card's name, then the readings with the clock as now / max and the graph key at the right behind a rule, the tile as tall as the CPU tile, nothing cut off; the hover shows the full line | NTB |
+
+### 6.42 #176 The GPU clock coloured against the stock top clock (v1.6.0)
+
+Files: `tests\GpuStock.Tests.ps1`, `tests\js\workstation.test.js`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T176-01 | GC1 | U | `Resolve-GpuStockClock` with no file; again with a higher max; with the max unknown; a second card with quotes and a backslash in its name | `new` 3105 saved; `saved` 3105 kept; `saved`; both cards kept by exact name | - |
+| T176-02 | GC1 | U | Max null, 0, -5, text, NaN with nothing saved; no name; damaged files (not JSON, version 2, no cards, a text clock, a zero clock, an array); a file over 16 KB; a folder that can't be written | `none` and no file; `none`; each renamed `.bad` and learned again with an error; `too big`; the max used with `couldn't save`; never throws | - |
+| T176-03 | GC2 | S | `SRRVRR.ps1` | One `Resolve-GpuStockClock` call in the Workstation nvidia-smi probe, on `state` under the data folder; the module imported; `$state.gpuClockStock` set; the startup line logged | - |
+| T176-04 | GC1 | J | `gpuClockLevel` at 2700 to 4000 MHz against 3105; unusable stock and clock values | `''` below 3043, `top` 3043 to 3105, `over` 3106 to 3260, `fire` from 3261; `''` for each unusable value | - |
+| T176-05 | GC1 | J | `gpuDetailText` at 3000, 3200 and 3300 MHz | Unchanged text, then the fire emoji after the clock at 3300 only; app.js stays ASCII | - |
+| T176-06 | GC1 | J | `gpuDetailHtml` at each level; with no stock top; with hostile power and fan values | The clock in a `clk` span, `warn` or `bad`, the stock top and the level on hover; no span without a stock top; no markup from the hostile values | - |
+| T176-07 | GC1 | S, J | `web\style.css`, render, `gpuLines` | Yellow is `--warn`, red `--bad`; render writes the markup through `showKey`; `gpuLines` gives the markup and the plain text | - |
+| T176-08 | GC1 | M | The test build on the dev PC: the log, `state\gpu-stock.json`, the GPU tile at idle and in a game, the clock's hover | `GPU stock top clock: 3105 MHz (first seen now)`, then `remembered` after a restart; the clock uncoloured below 98%; the hover names the stock top | NTB |
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1587,8 +1602,10 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | CS1 | Click-to-select (v1.6.0), D7 | SRRVRR turns QuickEdit off on its console input, keeping the other mode bits, and never throws | T173-01 to T173-03, T173-05 |
 | CS2 | Click-to-select (v1.6.0), D7 | One call at startup before the first step, logged, with no new step | T173-04 |
 | GN1 | GPU name (v1.6.0), D8 | A Workstation's GPU tile with readings shows the card's name, then the readings with the clock as now / max; otherwise one line as before | T91-13, T175-01 to T175-06 |
+| GC1 | GPU clock colours (v1.6.0), D9 | The stock top clock is learned once per card and kept; the clock is yellow from 98% of it, red above it, with a fire emoji from 105%, the stock top on hover; nothing without it | T176-01, T176-02, T176-04 to T176-08 |
+| GC2 | GPU clock colours (v1.6.0), D9 | Startup learns it in the Workstation nvidia-smi probe, logs it and publishes `gpuClockStock` | T176-03 |
 
-**Coverage of this table:** 256 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 18 for v1.6.0); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 258 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 20 for v1.6.0); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
