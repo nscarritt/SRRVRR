@@ -1297,10 +1297,11 @@ Files: `tests\js\workstation.test.js` (T91-13 changes with it).
 | Id | Req | Lvl | Inputs | Expected | Asset |
 |---|---|---|---|---|---|
 | T175-01 | GN1 | J | `gpuLines` of a Workstation reading with an RTX 4090, power, clock, max and fan | Name `NVIDIA GeForce RTX 4090`; second line `45 of 450 W`, dot, `705 / 3,105 MHz`, dot, `fan 30%`; hover the full line with engine and memory | - |
-| T175-02 | GN1 | J | `gpuLines` of a Server reading; a Workstation reading drawn without Workstation cards; a Workstation with no `nvidia-smi` fields; no GPU | One line as before #175 and no second line in each; `No GPU counters on this machine` | - |
+| T175-02 | GN1 | J | `gpuLines` of a Server reading; a Workstation reading drawn without Workstation cards; a Workstation with no `nvidia-smi` fields; no GPU; `nvidia-smi` readings with no Windows GPU counters, with and without a name | One line as before #175 and no second line in the first four; `No GPU counters on this machine`; with readings and no counters, the name (or the no-counters text) then the readings, the no-counters text on hover | - |
 | T175-03 | GN1 | J | `gpuLabel` missing, null, empty, blanks, a number, an object, an array; a PreferredGpu note; a name with spaces round it | The engine and memory line as the name; the note kept (`..., showing NVIDIA GeForce RTX 4090`); the name trimmed | - |
 | T175-04 | GN1 | S | `web\index.html`, `web\app.js` | A hidden `gpuD` sub line between `gpuS` and `gpuKey`; app.js writes it | - |
-| T175-05 | GN1 | M | The test build in the browser on the dev PC, and the side-by-side view | The GPU tile reads the card's name, then the readings with the clock as now / max; the hover shows the full line | NTB |
+| T175-05 | GN1 | J | A view's `render` of a Workstation reading, then one without `nvidia-smi` fields; of a Server reading | `gpuS` the name with the full line as hover, `gpuD` the readings and shown; then one line, no hover, `gpuD` empty and hidden; the Server one line, `gpuD` hidden | - |
+| T175-06 | GN1 | M | The test build in the browser on the dev PC, at desktop and phone widths | The GPU tile reads the card's name, then the readings with the clock as now / max, neither line cut off; the hover shows the full line | NTB |
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1585,7 +1586,7 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | GL1 | Stopped game (v1.6.0), D6 | A stopped game stays 75 s of the host's clock with its numbers at 0 and its graphs winding down, then goes; a restart, another host or an older reading drops it | T171-01 to T171-03 |
 | CS1 | Click-to-select (v1.6.0), D7 | SRRVRR turns QuickEdit off on its console input, keeping the other mode bits, and never throws | T173-01 to T173-03, T173-05 |
 | CS2 | Click-to-select (v1.6.0), D7 | One call at startup before the first step, logged, with no new step | T173-04 |
-| GN1 | GPU name (v1.6.0), D8 | A Workstation's GPU tile with readings shows the card's name, then the readings with the clock as now / max; otherwise one line as before | T91-13, T175-01 to T175-05 |
+| GN1 | GPU name (v1.6.0), D8 | A Workstation's GPU tile with readings shows the card's name, then the readings with the clock as now / max; otherwise one line as before | T91-13, T175-01 to T175-06 |
 
 **Coverage of this table:** 256 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 18 for v1.6.0); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
