@@ -102,7 +102,12 @@ shared memory below 0.5 GB) for 30 seconds. On an NVIDIA card the GPU tile names
 (e.g. "NVIDIA GeForce RTX 4090"; hover for its engine and memory in use) and shows on a second line its power (of
 the card's limit), its clock (of its maximum) and the fan, e.g. "312 of 450 W · 2,610 / 3,105 MHz · fan 48%", and an
 amber badge says why the card is being held back: **Hot**, **Power limit** or **Slowed**. These come from `nvidia-smi` every 5 seconds; a part the
-driver doesn't report is left out. A PC with no GPU counters shows "n/a" for video memory.
+driver doesn't report is left out. The clock is coloured against the card's stock top clock: the top clock
+the driver reported the first time SRRVRR saw the card (cards don't report a factory clock), kept in
+`state\gpu-stock.json` by card name so a later overclock can't move it. Yellow means the clock is at 98% of it or
+more, red above it (only possible overclocked), and a fire emoji 5% or more above it; hover the clock to see the stock
+top. If the card was already overclocked the first time SRRVRR saw it, put it back to stock, delete
+`state\gpu-stock.json` and restart SRRVRR. A PC with no GPU counters shows "n/a" for video memory.
 
 The page follows your system's light/dark theme and works on phones.
 
