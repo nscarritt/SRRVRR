@@ -1277,6 +1277,18 @@ Files: `tests\js\gamegraphs.test.js` (T140-14 in `tests\js\game.test.js` changes
 | T171-01 | GL1 | U | `gameStoppedRow` of a row with 5 readings at 3.5 s, 0.999 s, 200 s and -5 s after it was seen, and of a row with no trend; `gameStoppedText`; `gameFpsText` of `fpsState` 'stopped'; `gameBodyHtml` of a stopped row | Numbers 0, FPS null, no badge; 3 zeros added (nulls on FPS), none under 1 s or for a clock behind, 60 zeros at most; no trend stays none; the reading passed in unchanged; "stopped after 1 h 12 min", "stopped after under 1 min", "stopped"; "Stopped" dim; "Stopped (60 s high 80, low 80)" | FX |
 | T171-02 | GL1 | U | `renderGameCard` on the DOM double: a game, then none at 1 s, 74.999 s, 75 s, 76 s; the same app again with a new start; two games with one stopping; the same reading twice; another host; an older reading | Shown until 75 s, then hidden for good; the new start replaces the stopped row; the running game first; a redraw changes nothing; another host or an older reading shows no stopped row | FX |
 | T171-03 | GL1 | M | The test build in the browser with a game started and closed | The row stays 1 min 15 s with "stopped after", the graphs falling to 0, then the card goes | NTB |
+
+### 6.40 #173 A click in SRRVRR's window does not freeze it (v1.6.0)
+
+Files: `tests\ConsoleMode.Tests.ps1`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T173-01 | CS1 | U | Fake console modes 0x1F7, 0x47 and 0x1B7 | `off` with the mode set to 0x1B7; `off` with 0x87; `already off` with no `SetConsoleMode` call | - |
+| T173-02 | CS1 | U | Input handle 0 and -1; `GetConsoleMode` failing; `SetConsoleMode` returning false and throwing; the real calls in the test process | `no console` (no `SetConsoleMode`); `no console`; `failed: ...` twice; one of the four results; nothing throws | - |
+| T173-03 | CS1 | I | A real minimized console window running a child script that imports the module and calls it | `off` or `already off`, and the window's input mode has 0x40 clear and 0x80 set; skipped on `no console` | - |
+| T173-04 | CS2 | S | `SRRVRR.ps1` | One call to `Disable-SrrQuickEdit`, inside a `try`, after the log module import and before `Set-Step 'Reading settings'`; its result logged; the `Steps` count still 8 | - |
+| T173-05 | CS1 | M | The test build started from SRRVRR Control on the dev PC; a click and a drag in SRRVRR's window | No selection, the title has no "Select", the page keeps updating; `Click-to-select: off` in the log | NTB |
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1559,8 +1571,10 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | BN1 | Banners (v1.6.0), D5 | A banner closes 15 minutes by the clock after it was first shown, or 60 minutes after it arrived; a pushed-out banner stops its timer | T162-01, T162-02, T162-04, T162-05 |
 | BN2 | Banners (v1.6.0), D5 | A Clear all button while 2 or more banners show | T162-03, T162-05 |
 | GL1 | Stopped game (v1.6.0), D6 | A stopped game stays 75 s of the host's clock with its numbers at 0 and its graphs winding down, then goes; a restart, another host or an older reading drops it | T171-01 to T171-03 |
+| CS1 | Click-to-select (v1.6.0), D7 | SRRVRR turns QuickEdit off on its console input, keeping the other mode bits, and never throws | T173-01 to T173-03, T173-05 |
+| CS2 | Click-to-select (v1.6.0), D7 | One call at startup before the first step, logged, with no new step | T173-04 |
 
-**Coverage of this table:** 252 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 14 for v1.6.0); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 255 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 17 for v1.6.0); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
