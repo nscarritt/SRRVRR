@@ -86,7 +86,7 @@ Describe 'T91 nvidia-smi detail' {
             , $out.ToArray()
         }
         $script:Gpu4090 = 'NVIDIA GeForce RTX 4090'
-        $script:DetailKeys = @('gpuTemp', 'gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan', 'gpuPState', 'gpuLimits')
+        $script:DetailKeys = @('gpuTemp', 'gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan', 'gpuPState', 'gpuLimits', 'gpuMemBusy')
     }
     It 'T91-05 Get-SmiArguments gives exactly the two arguments, with the prefix <Prefix>' -ForEach @(
         @{ Prefix = 'clocks_event_reasons' }
@@ -95,7 +95,7 @@ Describe 'T91 nvidia-smi detail' {
         $a = @(Get-SmiArguments -Prefix $Prefix)
         $a.Count | Should -Be 2
         $a[0] | Should -BeExactly ('--query-gpu=name,temperature.gpu,power.draw,power.limit,clocks.sm,clocks.max.sm,fan.speed,pstate,' +
-            "$Prefix.sw_power_cap,$Prefix.hw_slowdown,$Prefix.sw_thermal_slowdown,$Prefix.hw_thermal_slowdown,$Prefix.hw_power_brake_slowdown")
+            "$Prefix.sw_power_cap,$Prefix.hw_slowdown,$Prefix.sw_thermal_slowdown,$Prefix.hw_thermal_slowdown,$Prefix.hw_power_brake_slowdown,utilization.memory")
         $a[1] | Should -BeExactly '--format=csv,noheader,nounits'
     }
     It 'T91-05 Get-SmiArguments takes no other prefix (none means today''s call, made without it)' {
@@ -226,7 +226,7 @@ Describe 'T91 nvidia-smi detail' {
         $state = [hashtable]::Synchronized(@{ role = 'workstation'; gpuMemTotal = 8GB })
         foreach ($k in 'gpuPState', 'gpuLimits', 'gpuPower', 'gpuFan') { $state.ContainsKey($k) | Should -BeFalse }
     }
-    It 'T91-08 Set-GpuDetail writes a reading, and with no reading clears all eight detail keys (so no badge outlives it)' {
+    It 'T91-08 Set-GpuDetail writes a reading, and with no reading clears all nine detail keys (so no badge outlives it)' {
         $state = [hashtable]::Synchronized(@{ role = 'workstation' })
         Set-GpuDetail -State $state -Detail (ConvertFrom-SmiDetail -Lines (Get-SmiCase 'reason-all') -GpuName $Gpu4090)
         (@($state.gpuLimits) -join ',') | Should -BeExactly 'power,thermal,slowed'
@@ -237,6 +237,25 @@ Describe 'T91 nvidia-smi detail' {
             foreach ($k in $DetailKeys) { $state.ContainsKey($k) | Should -BeTrue -Because $k; $state[$k] | Should -Be $null -Because $k }
             $state.role | Should -BeExactly 'workstation'
         }
+    }
+    It 'T177-01 ConvertFrom-SmiDetail reads the memory busy percent after the reasons: <Case> gives <Expected>' -ForEach @(
+        @{ Case = 'busy-bandwidth'; Expected = 37 }
+        @{ Case = 'bandwidth-zero'; Expected = 0 }
+        @{ Case = 'bandwidth-na'; Expected = $null }
+        @{ Case = 'bandwidth-out-of-range'; Expected = $null }
+        @{ Case = 'busy'; Expected = $null }
+        @{ Case = 'nine-fields'; Expected = $null }
+    ) {
+        $r = ConvertFrom-SmiDetail -Lines (Get-SmiCase $Case) -GpuName $Gpu4090
+        $r | Should -Not -BeNullOrEmpty
+        $r.ContainsKey('gpuMemBusy') | Should -BeTrue
+        $r.gpuMemBusy | Should -Be $Expected
+        if ($null -ne $Expected) { $r.gpuMemBusy | Should -BeOfType [int] }
+    }
+    It 'T177-01 the busy figure leaves the other readings as they were' {
+        $old = ConvertFrom-SmiDetail -Lines (Get-SmiCase 'busy') -GpuName $Gpu4090
+        $new = ConvertFrom-SmiDetail -Lines (Get-SmiCase 'busy-bandwidth') -GpuName $Gpu4090
+        foreach ($k in $DetailKeys | Where-Object { $_ -ne 'gpuMemBusy' }) { (@($new[$k]) -join ',') | Should -Be (@($old[$k]) -join ',') -Because $k }
     }
     It 'T91-09 Invoke-SmiProbe merges stdout and stderr into Lines and reads the exit code' {
         $fake = Join-Path $TestDrive 'smi-ok.cmd'

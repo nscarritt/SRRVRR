@@ -634,4 +634,28 @@ test('T90-11 render hides the Processes card on the server when every process is
 }
 // #endregion 176
 
+// #region 177 How busy the video memory is (#177)
+{
+  const GiB = 2 ** 30;
+  const dot = ' ' + String.fromCharCode(183) + ' ';
+  const V = { gpuMem: 3 * GiB, gpuMemTotal: 24 * GiB, gpuShared: 0.1 * GiB, gpuSpill: false };
+  const sub = extra => page.vramTile(Object.assign({}, V, extra)).sub;
+
+  test('T177-02 vramTile: the shared line, then the memory bandwidth busy percent', () => {
+    assert.strictEqual(sub({ gpuMemBusy: 10 }), 'shared 0.1 GB' + dot + 'bandwidth 10%');
+    assert.strictEqual(sub({ gpuMemBusy: 0 }), 'shared 0.1 GB' + dot + 'bandwidth 0%', '0% is a reading');
+    assert.strictEqual(sub({ gpuMemBusy: 100 }), 'shared 0.1 GB' + dot + 'bandwidth 100%');
+    assert.strictEqual(sub({}), 'shared 0.1 GB', 'no figure: as before');
+    assert.strictEqual(sub({ gpuShared: null, gpuMemBusy: 10 }), 'bandwidth 10%');
+    assert.strictEqual(page.vramTile({ gpuMemBusy: 10 }).sub, 'bandwidth 10%', 'no size known: still shown');
+  });
+
+  test('T177-02 vramTile: a busy figure that is not a percent is left out', () => {
+    for (const b of [null, undefined, NaN, -1, 101, '10', '<b>x</b>', {}, Infinity])
+      assert.strictEqual(sub({ gpuMemBusy: b }), 'shared 0.1 GB', String(b));
+    assert.strictEqual(sub({ gpuMemBusy: 37.6 }), 'shared 0.1 GB' + dot + 'bandwidth 38%');
+  });
+}
+// #endregion 177
+
 void test; void assert; void page; void fakeElement;
