@@ -1310,7 +1310,7 @@ Files: `tests\GpuStock.Tests.ps1`, `tests\js\workstation.test.js`.
 | Id | Req | Lvl | Inputs | Expected | Asset |
 |---|---|---|---|---|---|
 | T176-01 | GC1 | U | `Resolve-GpuStockClock` with no file; again with a higher max; with the max unknown; a second card with quotes and a backslash in its name | `new` 3105 saved; `saved` 3105 kept; `saved`; both cards kept by exact name | - |
-| T176-02 | GC1 | U | Max null, 0, -5, text, NaN with nothing saved; no name; damaged files (not JSON, version 2, no cards, a text clock, a zero clock, an array); a file over 16 KB; a folder that can't be written | `none` and no file; `none`; each renamed `.bad` and learned again with an error; `too big`; the max used with `couldn't save`; never throws | - |
+| T176-02 | GC1 | U | Max null, 0, -5, text, NaN with nothing saved; no name; damaged files (not JSON, version 2, no cards, a text clock, a zero clock, an array, 3000000000 beside another card, 1e300, 100001); a file over 16 KB; a folder that can't be written | `none` and no file; `none`; each renamed `.bad` and learned again with an error; `too big`; the max used with `couldn't save`; never throws | - |
 | T176-03 | GC2 | S | `SRRVRR.ps1` | One `Resolve-GpuStockClock` call in the Workstation nvidia-smi probe, on `state` under the data folder; the module imported; `$state.gpuClockStock` set; the startup line logged | - |
 | T176-04 | GC1 | J | `gpuClockLevel` at 2700 to 4000 MHz against 3105; unusable stock and clock values | `''` below 3043, `top` 3043 to 3105, `over` 3106 to 3260, `fire` from 3261; `''` for each unusable value | - |
 | T176-05 | GC1 | J | `gpuDetailText` at 3000, 3200 and 3300 MHz | Unchanged text, then the fire emoji after the clock at 3300 only; app.js stays ASCII | - |

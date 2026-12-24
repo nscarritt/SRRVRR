@@ -4,10 +4,12 @@
 # colours the clock against it. Delete the file to learn it again. Nothing here throws.
 Set-StrictMode -Version 2
 
-# A number that is a usable clock: a whole or decimal number above 0 (not NaN, not text).
+# A number that is a usable clock: a whole or decimal number above 0 and at most 100000 MHz (not NaN, not text). The
+# ceiling keeps every accepted value inside a whole number, so a wild figure counts as damage, never as a crash.
 function Test-StockMhz($Value) {
     ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal]) -and
-        -not [double]::IsNaN([double]$Value) -and -not [double]::IsInfinity([double]$Value) -and [double]$Value -gt 0
+        -not [double]::IsNaN([double]$Value) -and -not [double]::IsInfinity([double]$Value) -and [double]$Value -gt 0 -and
+        [double]$Value -le 100000
 }
 
 # Reads gpu-stock.json into a name -> MHz table. Returns @{ Cards; Error }: Cards $null when the file was damaged (it is
@@ -63,7 +65,12 @@ function Resolve-GpuStockClock {
         if (-not $GpuName) { return @{ Mhz = $null; Source = 'none'; Error = $null } }
         $path = [IO.Path]::Combine($StatePath, 'gpu-stock.json')
         $read = @{ Cards = @{}; Error = $null }
-        try { $read = Read-GpuStockFile $path $MaxBytes } catch { $read = @{ Cards = @{}; Error = "couldn't read gpu-stock.json: $($_.Exception.Message)" } }
+        try { $read = Read-GpuStockFile $path $MaxBytes } catch {
+            # Anything unforeseen while reading: set the file aside as damaged, never write over the cards it holds.
+            $why = $_.Exception.Message
+            try { $bad = "$path.bad"; if ([IO.File]::Exists($bad)) { [IO.File]::Delete($bad) }; if ([IO.File]::Exists($path)) { [IO.File]::Move($path, $bad) } } catch { $null = $_ }
+            $read = @{ Cards = @{}; Error = "couldn't read gpu-stock.json ($why); renamed gpu-stock.json.bad, the stock top clock learned again" }
+        }
         $cards = if ($null -ne $read.Cards) { $read.Cards } else { @{} }
         if ($cards.ContainsKey($GpuName)) { return @{ Mhz = [int]$cards[$GpuName]; Source = 'saved'; Error = $read.Error } }
         if (-not (Test-StockMhz $MaxMhz)) { return @{ Mhz = $null; Source = 'none'; Error = $read.Error } }
