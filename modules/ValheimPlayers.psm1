@@ -192,10 +192,10 @@ function New-PlayerWatch([Parameter(Mandatory)][string]$Path, [Parameter(Mandato
     $w
 }
 
-# A player's name is typed by the player: keep it short, and stop it from pinging anyone (allowed_mentions) or
-# breaking out of the Markdown (back-ticks and asterisks removed).
+# A player's name is typed by the player: keep it short, and stop it from pinging anyone (allowed_mentions), breaking
+# out of the Markdown (back-ticks and asterisks removed) or being a link (brackets and :// removed).
 function Get-SafePlayerName([string]$Name) {
-    $n = ($Name -replace '[\x00-\x1f`*_~|>\\]', '').Trim()
+    $n = ($Name -replace '[\x00-\x1f`*_~|<>\\\[\]]', '' -replace '://', ' ').Trim()
     if ($n.Length -gt 40) { $n = $n.Substring(0, 40) }
     if (-not $n) { '(unnamed)' } else { $n }
 }

@@ -224,6 +224,14 @@ Describe 'New-ReportOutbox' {
         $script:EditTasks[0].IsCompleted = $true
         @($o.Poll(3000)).Count | Should -Be 1; $script:Edits | Should -Be '1 a2', '1 a4'
     }
+    It 'T181-26 a full server leaving at once goes out two a second, none lost, each with its newest text' {
+        $o = Outbox; $all = 1..7 | ForEach-Object { New-Session -Id "P$_" -Name "P$_" -JoinMs 0 }
+        foreach ($p in $all) { $o.Post($p, $p.Id) }
+        $script:Posts.Count | Should -Be 2 -Because 'Discord refuses more than about 5 in 2 seconds'
+        $o.Update($all[6], 'P7 changed')
+        foreach ($second in 1..4) { foreach ($j in @($script:Posts.Keys)) { Complete $j "$j" }; $o.Poll(1000 * $second) | Out-Null; $script:Posts.Count | Should -Be ([Math]::Min(7, 2 + 2 * $second)) }
+        @($script:Posts.Keys | Sort-Object) | Should -Be 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7 changed'; $script:Edits | Should -BeNullOrEmpty
+    }
     It 'T181-27 a failed post followed by a return edits nothing and does not throw' {
         $o = Outbox; $o.Post($A, 'a1'); Complete 'a1' $null; { $o.Poll(1000); $o.Update($A, 'a2'); $o.Poll(2000); $o.Update($B, 'never posted') } | Should -Not -Throw
         $script:Edits | Should -BeNullOrEmpty

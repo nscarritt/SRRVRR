@@ -232,6 +232,8 @@ Describe 'Discord message' {
         $o.embeds[0].color | Should -Be 15548997
         $o.allowed_mentions.parse.Count | Should -Be 0
         (New-DownPayload -Players $two -Time ([DateTimeOffset]::UtcNow) -Rated | ConvertFrom-Json).embeds[0].title | Should -Be 'Valheim went down with 2 players online: BAD'
+        $link = (New-DownPayload -Players @(@{ Name = '[prize](https://evil.example)'; Length = '1 min' }) -Time ([DateTimeOffset]::UtcNow) | ConvertFrom-Json).embeds[0].description
+        $link | Should -Not -Match '[\[\]<]|://' -Because 'a name is text, never a link'; $link | Should -BeLike 'prize*(1 min)'
         (New-DownPayload -Players $two[1] -Time ([DateTimeOffset]::UtcNow) | ConvertFrom-Json).embeds[0].title | Should -Be 'Valheim went down with 1 player online'
     }
 }

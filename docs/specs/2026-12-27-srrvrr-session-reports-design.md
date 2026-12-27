@@ -142,6 +142,10 @@ the server for one evening with two or more players. It writes counts and gaps, 
 4. a clean quit and a killed game look different in the log, or they don't, and the report stops claiming to know;
 5. the character line's number stays the same through a death and respawn.
 
+**Known so far** (the recorder's own test in CI, Windows Server 2022, 2026-12-27; a stand-in program, not Valheim): the
+events arrive for a program that isn't SRRVRR's, and a 1.5 s silence shows as one. A received packet has the game port in
+the first port field (`dport`), a sent one in the second (`sport`). The five points above still need the evening.
+
 If 1 or 2 fails, the connection line is dropped and approach 2 ships. The rest of the design does not depend on it.
 
 ### D7. Room for another game

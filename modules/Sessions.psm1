@@ -203,10 +203,15 @@ function Get-ConnectionText($Session) {
 
 # Reports on their way, and the few minutes in which one can still change. Send(json) and Edit(message id, json) return a
 # task; ReadId(task) reads the new message's id from a finished one, or $null when it failed (then there is nothing to
-# edit). Poll(now) returns the tasks that finished, for the caller's problem log.
+# edit). Poll(now), once a second, returns the tasks that finished, for the caller's problem log. At most two posts are
+# under way at a time, so everybody leaving at once doesn't run into the channel's limit (about 5 in 2 seconds).
 function New-ReportOutbox([Parameter(Mandatory)][scriptblock]$Send, [Parameter(Mandatory)][scriptblock]$Edit, [Parameter(Mandatory)][scriptblock]$ReadId, [hashtable]$Limits = (Get-SessionLimits)) {
     $o = [pscustomobject]@{ Send = $Send; Edit = $Edit; ReadId = $ReadId; KeepMs = $Limits.ReturnMs + 60000; Sent = (New-Object System.Collections.Generic.List[object]) }
-    $o | Add-Member ScriptMethod Post { param($Session, [string]$Json) $this.Sent.Add(@{ Session = $Session; Task = (& $this.Send $Json); Posting = $true; MessageId = $null; Next = $null; SinceMs = $null }) }
+    $o | Add-Member ScriptMethod Post { 
+        param($Session, [string]$Json)
+        $m = @{ Session = $Session; Task = $null; Posting = $false; Posted = $false; MessageId = $null; Next = $Json; SinceMs = $null }
+        $this.Sent.Add($m); $this.Advance($m)
+    }
     $o | Add-Member ScriptMethod Update {
         param($Session, [string]$Json)
         foreach ($m in $this.Sent) { if ([object]::ReferenceEquals($m.Session, $Session)) { $m.Next = $Json; $this.Advance($m) } }
@@ -214,22 +219,25 @@ function New-ReportOutbox([Parameter(Mandatory)][scriptblock]$Send, [Parameter(M
     # One request at a time for each message, so two edits can't land in the wrong order; only the newest text waits.
     $o | Add-Member ScriptMethod Advance {
         param($Message)
-        if ($Message.Task -or -not $Message.Next -or -not $Message.MessageId) { return }
-        $json = $Message.Next; $Message.Next = $null
-        $Message.Task = & $this.Edit $Message.MessageId $json
+        if ($Message.Task -or -not $Message.Next -or ($Message.Posted -and -not $Message.MessageId)) { return }
+        if (-not $Message.Posted) { $busy = 0; foreach ($m in $this.Sent) { if ($m.Posting) { $busy++ } }; if ($busy -ge 2) { return } }
+        $json = $Message.Next; $Message.Next = $null   # cleared first: a send that throws is not tried for ever
+        if ($Message.Posted) { $Message.Task = & $this.Edit $Message.MessageId $json }
+        else { $Message.Posted = $true; $Message.Task = & $this.Send $json; $Message.Posting = $true }
     }
     $o | Add-Member ScriptMethod Poll {
         param([long]$NowMs)
         $done = @()
+        foreach ($m in $this.Sent.ToArray()) {   # first what finished, so there is room for the next posts
+            if (-not $m.Task -or -not $m.Task.IsCompleted) { continue }
+            $done += $m.Task
+            if ($m.Posting) { $m.Posting = $false; $m.MessageId = & $this.ReadId $m.Task }
+            $m.Task = $null
+        }
         foreach ($m in $this.Sent.ToArray()) {
-            if ($null -eq $m.SinceMs) { $m.SinceMs = $NowMs }
-            if ($m.Task -and $m.Task.IsCompleted) {
-                $done += $m.Task
-                if ($m.Posting) { $m.Posting = $false; $m.MessageId = & $this.ReadId $m.Task }
-                $m.Task = $null
-            }
             $this.Advance($m)
-            if (-not $m.Task -and (-not $m.MessageId -or $NowMs - $m.SinceMs -gt $this.KeepMs)) { [void]$this.Sent.Remove($m) }
+            if ($null -eq $m.SinceMs -and $m.Posted) { $m.SinceMs = $NowMs }
+            if ($m.Posted -and -not $m.Task -and (-not $m.MessageId -or $NowMs - $m.SinceMs -gt $this.KeepMs)) { [void]$this.Sent.Remove($m) }
         }
         , $done
     }
