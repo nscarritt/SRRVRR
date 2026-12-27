@@ -91,27 +91,42 @@ function New-LogTail([Parameter(Mandatory)][string]$Path, [switch]$FromStart) {
 
 # Turns parsed lines into what happened. Apply(parsed, now) returns @(@{ Type = 'join' | 'leave' | 'death' | 'timeout' |
 # 'save'; Id; Name; AtMs; ConnectedMs (a join); Ms (a save) }). Down(now) closes everyone online: a leave for each, with
-# Down and JoinedMs. Forget() clears everything without a word.
+# Down and JoinedMs. Forget() clears everyone without a word.
+# The log never says which connection a character belongs to. With one connection waiting it can only be that one. With
+# more, a pair seen before decides; else it is a guess, and the join and leave say Unsure.
 function New-PlayerTracker {
-    # Online: Steam ID -> @{ Name; User; JoinedMs }. Pending: connected, no character yet, oldest first.
-    $p = [pscustomobject]@{ Pending = (New-Object System.Collections.Generic.List[string]); ConnectedAt = @{}; Online = @{} }
+    # Online: Steam ID -> @{ Name; User; JoinedMs; Unsure }. Pending: connected, no character yet, oldest first.
+    # Doubt: waiting while another was guessed. Known: Steam ID -> the last character that was certain (memory only).
+    # OldSocket: Steam ID -> when it reconnected before its old socket closed, so that close isn't taken for a leave.
+    $p = [pscustomobject]@{ Pending = (New-Object System.Collections.Generic.List[string]); ConnectedAt = @{}; Online = @{}; Doubt = @{}; Known = @{}; OldSocket = @{} }
     $p | Add-Member ScriptMethod Apply {
         param($Parsed, [long]$AtMs)
         $out = @()
         if (-not $Parsed) { return , $out }
         switch ($Parsed.Kind) {
             'connect' {
-                if (-not $this.Online.ContainsKey($Parsed.Id) -and -not $this.Pending.Contains($Parsed.Id)) { $this.Pending.Add($Parsed.Id); $this.ConnectedAt[$Parsed.Id] = $AtMs }
+                if (-not $this.Pending.Contains($Parsed.Id)) { $this.Pending.Add($Parsed.Id); $this.ConnectedAt[$Parsed.Id] = $AtMs }
             }
             'name' {
-                # A number somebody online already has: that player coming back after a death. A new one: the newest
-                # connection that has no name yet.
+                # A number somebody online already has: that player coming back after a death. A new one: a connection
+                # that has no name yet.
                 $known = @($this.Online.Values | Where-Object { $_.User -eq $Parsed.User }).Count
                 if (-not $known -and $this.Pending.Count -gt 0) {
-                    $id = $this.Pending[$this.Pending.Count - 1]
-                    $this.Pending.Remove($id) | Out-Null
-                    $this.Online[$id] = @{ Name = $Parsed.Name; User = $Parsed.User; JoinedMs = $AtMs }
-                    $out += @{ Type = 'join'; Id = $id; Name = $Parsed.Name; AtMs = $AtMs; ConnectedMs = $this.ConnectedAt[$id]; Ms = $null }
+                    $same = @($this.Pending | Where-Object { $this.Known[$_] -ceq $Parsed.Name })
+                    if ($same.Count -eq 1) { $id = $same[0]; $unsure = $false }
+                    else {
+                        $new = @($this.Pending | Where-Object { -not $this.Known.ContainsKey($_) })   # rather than somebody known under another name
+                        $id = if ($new.Count) { $new[-1] } else { $this.Pending[$this.Pending.Count - 1] }
+                        $unsure = $this.Pending.Count -gt 1 -or $this.Doubt.ContainsKey($id)
+                    }
+                    $this.Pending.Remove($id) | Out-Null; $this.Doubt.Remove($id)
+                    if ($unsure) { foreach ($other in $this.Pending) { $this.Doubt[$other] = $true } } else { $this.Known[$id] = $Parsed.Name }
+                    if ($this.Online.ContainsKey($id)) {   # back before the old socket closed: the old visit ended by the time of the new connection
+                        $old = $this.Online[$id]; $this.OldSocket[$id] = $this.ConnectedAt[$id]
+                        $out += @{ Type = 'leave'; Id = $id; Name = $old.Name; AtMs = $this.ConnectedAt[$id]; ConnectedMs = $null; Ms = $null; Unsure = $old.Unsure }
+                    }
+                    $this.Online[$id] = @{ Name = $Parsed.Name; User = $Parsed.User; JoinedMs = $AtMs; Unsure = $unsure }
+                    $out += @{ Type = 'join'; Id = $id; Name = $Parsed.Name; AtMs = $AtMs; ConnectedMs = $this.ConnectedAt[$id]; Ms = $null; Unsure = $unsure }
                     $this.ConnectedAt.Remove($id)
                 }
             }
@@ -121,11 +136,14 @@ function New-PlayerTracker {
                 if ($ids.Count -eq 1) { $out += @{ Type = 'death'; Id = $ids[0]; Name = $Parsed.Name; AtMs = $AtMs; ConnectedMs = $null; Ms = $null } }
             }
             'leave' {
-                $this.Pending.Remove($Parsed.Id) | Out-Null; $this.ConnectedAt.Remove($Parsed.Id)
-                if ($this.Online.ContainsKey($Parsed.Id)) {
-                    $out += @{ Type = 'leave'; Id = $Parsed.Id; Name = $this.Online[$Parsed.Id].Name; AtMs = $AtMs; ConnectedMs = $null; Ms = $null }
+                $since = $this.OldSocket[$Parsed.Id]; $this.OldSocket.Remove($Parsed.Id)
+                if ($null -ne $since -and $AtMs -ge $since -and $AtMs - $since -le 60000) { return , $out }   # Valheim drops a dead connection after 30 s
+                if ($this.Online.ContainsKey($Parsed.Id)) {   # with a new connection waiting too, this is the old one
+                    $o = $this.Online[$Parsed.Id]
+                    $out += @{ Type = 'leave'; Id = $Parsed.Id; Name = $o.Name; AtMs = $AtMs; ConnectedMs = $null; Ms = $null; Unsure = $o.Unsure }
                     $this.Online.Remove($Parsed.Id)
                 }
+                else { $this.Pending.Remove($Parsed.Id) | Out-Null; $this.ConnectedAt.Remove($Parsed.Id); $this.Doubt.Remove($Parsed.Id) }
             }
             'timeout' { $out += @{ Type = 'timeout'; Id = $null; Name = $null; AtMs = $AtMs; ConnectedMs = $null; Ms = $null } }
             'save' { $out += @{ Type = 'save'; Id = $null; Name = $null; AtMs = $AtMs; ConnectedMs = $null; Ms = $Parsed.Ms } }
@@ -136,12 +154,12 @@ function New-PlayerTracker {
         param([long]$AtMs)
         $out = @(foreach ($id in @($this.Online.Keys)) {
             $o = $this.Online[$id]
-            @{ Type = 'leave'; Id = $id; Name = $o.Name; AtMs = $AtMs; ConnectedMs = $null; Ms = $null; Down = $true; JoinedMs = $o.JoinedMs }
+            @{ Type = 'leave'; Id = $id; Name = $o.Name; AtMs = $AtMs; ConnectedMs = $null; Ms = $null; Down = $true; JoinedMs = $o.JoinedMs; Unsure = $o.Unsure }
         })
         $this.Forget()
         , @($out | Sort-Object { $_.JoinedMs })
     }
-    $p | Add-Member ScriptMethod Forget { $this.Pending.Clear(); $this.ConnectedAt.Clear(); $this.Online.Clear() }
+    $p | Add-Member ScriptMethod Forget { foreach ($t in $this.Pending, $this.ConnectedAt, $this.Online, $this.Doubt, $this.OldSocket) { $t.Clear() } }
     $p
 }
 
@@ -155,9 +173,15 @@ function Test-HostStopped([long]$StopRequestedMs, [long]$NowMs, [bool]$Maintenan
 # Everything the once-a-second player watch decides, apart from sending. Step(now, serverUp, hostStopped) reads the new
 # lines and returns what happened, in order: the tracker's events and, when Valheim stopped, one
 # @{ Type = 'down'; Players = <a leave for each player online>; HostStopped; AtMs; Live }. serverUp is $null until known.
-# Live is $false for lines from before SRRVRR started: they say who is online, and are never announced.
+# Live is $false for lines from before SRRVRR started: they say who is online, and are never announced. Type 'forget':
+# everyone so far was from a Valheim run that is over, so nothing more is said about them.
 function New-PlayerWatch([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][long]$StartMs) {
     $w = [pscustomobject]@{ Tail = (New-LogTail -Path $Path -FromStart); Tracker = (New-PlayerTracker); StartMs = $StartMs; ServerUp = $null; Settled = $false; LineMs = $StartMs }
+    $w | Add-Member ScriptMethod Forget {
+        param($Out, [long]$NowMs)
+        if ($this.Tracker.Online.Count) { $Out.Add(@{ Type = 'forget'; Id = $null; Name = $null; AtMs = $NowMs; Live = $false }) }
+        $this.Tracker.Forget()
+    }
     $w | Add-Member ScriptMethod Step {
         param([long]$NowMs, $ServerUp, [bool]$HostStopped)
         $out = New-Object System.Collections.Generic.List[object]
@@ -167,7 +191,7 @@ function New-PlayerWatch([Parameter(Mandatory)][string]$Path, [Parameter(Mandato
             # Valheim started again. Seen offline first, or its log not read to the end: there is nobody left to close.
             $this.Tail.WasReset = $false
             if ($following -and $this.ServerUp -ne $false) { $out.Add(@{ Type = 'down'; Players = $this.Tracker.Down($NowMs); HostStopped = $HostStopped; AtMs = $NowMs; Live = $true }) }
-            else { $this.Tracker.Forget() }
+            else { $this.Forget($out, $NowMs) }
         }
         foreach ($line in @($lines -match 'SteamID|Closing socket|Got character ZDOID|ZRpc timeout|World saved')) {   # one pass over the whole read
             $live = $following; $at = $NowMs
@@ -182,7 +206,7 @@ function New-PlayerWatch([Parameter(Mandatory)][string]$Path, [Parameter(Mandato
         if (-not $this.Settled) {
             if ($this.Tail.CaughtUp -and $null -ne $ServerUp) {
                 $this.Settled = $true
-                if (-not $ServerUp) { $this.Tracker.Forget() }   # the log of a run that ended before SRRVRR started
+                if (-not $ServerUp) { $this.Forget($out, $NowMs) }   # the log of a run that ended before SRRVRR started
             }
         }
         elseif ($this.ServerUp -and $ServerUp -eq $false) { $out.Add(@{ Type = 'down'; Players = $this.Tracker.Down($NowMs); HostStopped = $HostStopped; AtMs = $NowMs; Live = $true }) }
@@ -203,17 +227,19 @@ function Get-SafePlayerName([string]$Name) {
 # The JSON body for the webhook: one embed with the name, the Steam ID and the time (Discord shows it in each
 # reader's own time zone). Green for a join, grey for a leave.
 function New-DiscordPayload {
-    param([Parameter(Mandatory)][ValidateSet('join', 'leave')][string]$Type, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][DateTimeOffset]$Time, [string]$ServerName = 'Valheim')
+    param([Parameter(Mandatory)][ValidateSet('join', 'leave')][string]$Type, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][DateTimeOffset]$Time, [string]$ServerName = 'Valheim', [switch]$Unsure)
     $safe = Get-SafePlayerName $Name
     $verb = if ($Type -eq 'join') { 'joined' } else { 'left' }
     $unix = $Time.ToUnixTimeSeconds()
+    $steam = if ($Unsure) { 'not sure, two players joined at once' } else { '`' + $Id + '`' }
     $embed = [ordered]@{
         title       = "$safe $verb $ServerName"
-        description = "Steam ID: ``$Id```nTime: <t:${unix}:T> (<t:${unix}:R>)"
+        description = "Steam ID: $steam`nTime: <t:${unix}:T> (<t:${unix}:R>)"
         color       = $(if ($Type -eq 'join') { 5763719 } else { 9807270 })
         timestamp   = $Time.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
         url         = "https://steamcommunity.com/profiles/$Id"
     }
+    if ($Unsure) { $embed.Remove('url') }
     ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; avatar_url = $script:AvatarUrl; allowed_mentions = @{ parse = @() }; embeds = @($embed) })
 }
 
@@ -234,7 +260,7 @@ function New-DownPayload {
 
 # The JSON body for a player's report (modules\Sessions.psm1 writes the text). The title links to the Steam profile.
 function New-ReportPayload {
-    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string[]]$Lines, [Parameter(Mandatory)][string]$Rating, [Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][DateTimeOffset]$Time)
+    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string[]]$Lines, [Parameter(Mandatory)][string]$Rating, [Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][DateTimeOffset]$Time, [switch]$Unsure)
     $embed = [ordered]@{
         title       = $Title
         description = $Lines -join "`n"
@@ -242,6 +268,7 @@ function New-ReportPayload {
         timestamp   = $Time.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
         url         = "https://steamcommunity.com/profiles/$Id"
     }
+    if ($Unsure) { $embed.Remove('url') }
     ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; avatar_url = $script:AvatarUrl; allowed_mentions = @{ parse = @() }; embeds = @($embed) })
 }
 

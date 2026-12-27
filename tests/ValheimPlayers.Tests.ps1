@@ -62,6 +62,38 @@ Describe 'New-PlayerTracker' {
         Feed 'Got character ZDOID from Ragnar : 0:0' | Should -BeNullOrEmpty
         (Feed 'Got character ZDOID from Ragnar : 111:1').Type | Should -Be 'join'
     }
+    It 'T181-49 two connections waiting for a name: the match is marked unsure, for both' {
+        Feed "Got connection SteamID $Steam" | Out-Null; Feed "Got connection SteamID $Steam2" | Out-Null
+        (Feed 'Got character ZDOID from Ragnar : 111:1').Unsure | Should -BeTrue
+        (Feed 'Got character ZDOID from Ivar : 222:1').Unsure | Should -BeTrue -Because 'the one left over is only as sure as the first guess'
+        (Feed "Closing socket $Steam").Unsure | Should -BeTrue
+        Feed "Got connection SteamID $Steam" | Out-Null
+        (Feed 'Got character ZDOID from Ragnar : 333:1').Unsure | Should -BeFalse -Because 'alone, there is nothing to mix up'
+    }
+    It 'T181-49 everyone rejoining after a crash gets their own name, from the pairs seen before' {
+        Feed "Got connection SteamID $Steam" | Out-Null; Feed 'Got character ZDOID from Ragnar : 111:1' | Out-Null
+        Feed "Got connection SteamID $Steam2" | Out-Null; Feed 'Got character ZDOID from Ivar : 222:1' | Out-Null
+        $T.Down(1000) | Out-Null
+        Feed "Got connection SteamID $Steam" | Out-Null; Feed "Got connection SteamID $Steam2" | Out-Null
+        $r = Feed 'Got character ZDOID from Ragnar : 333:1'; $r.Id | Should -Be $Steam; $r.Unsure | Should -BeFalse
+        $i = Feed 'Got character ZDOID from Ivar : 444:1'; $i.Id | Should -Be $Steam2; $i.Unsure | Should -BeFalse
+    }
+    It 'T181-50 a player who reconnects before the old socket closes leaves once and joins again' {
+        Feed "Got connection SteamID $Steam" | Out-Null; Feed 'Got character ZDOID from Ragnar : 111:1' | Out-Null
+        Feed "Got connection SteamID $Steam" | Should -BeNullOrEmpty
+        (Feed "Closing socket $Steam").Type | Should -Be 'leave'
+        $j = Feed 'Got character ZDOID from Ragnar : 222:1'; $j.Type | Should -Be 'join'; $j.Id | Should -Be $Steam
+        (Feed "Closing socket $Steam").Type | Should -Be 'leave'
+    }
+    It 'T181-50 the same when the new character comes before the old socket closes' {
+        function At($Ms, $Line) { @($T.Apply((ConvertFrom-ValheimLogLine $Line), $Ms)) }
+        At 1000 "Got connection SteamID $Steam" | Out-Null; At 2000 'Got character ZDOID from Ragnar : 111:1' | Out-Null
+        At 100000 "Got connection SteamID $Steam" | Out-Null
+        $e = @(At 109000 'Got character ZDOID from Ragnar : 222:1')
+        $e.Type | Should -Be 'leave', 'join'; $e[0].AtMs | Should -Be 100000 -Because 'the old connection was over by then'
+        @(At 115000 "Closing socket $Steam").Count | Should -Be 0 -Because 'that is the old socket'
+        (At 900000 "Closing socket $Steam").Type | Should -Be 'leave'
+    }
     It 'T181-05 Down closes every session once' {
         $T.Apply((ConvertFrom-ValheimLogLine "Got connection SteamID $Steam"), 1000) | Out-Null
         $T.Apply((ConvertFrom-ValheimLogLine 'Got character ZDOID from Ragnar : 111:1'), 5000) | Out-Null
@@ -223,6 +255,11 @@ Describe 'Discord message' {
     It 'T110-10 says left for a leave and shortens a long name' {
         $o = New-DiscordPayload -Type leave -Name ('x' * 100) -Id $Steam -Time ([DateTimeOffset]::UtcNow) | ConvertFrom-Json
         $o.embeds[0].title | Should -Be (('x' * 40) + ' left Valheim')
+    }
+    It 'T181-49 an unsure match shows no Steam ID and no profile' {
+        $o = New-DiscordPayload -Type join -Name 'Ragnar' -Id $Steam -Time ([DateTimeOffset]::UtcNow) -Unsure
+        $o | Should -Not -Match $Steam; ($o | ConvertFrom-Json).embeds[0].description | Should -BeLike '*not sure*'
+        New-ReportPayload -Title 'T' -Lines 'x' -Rating Bad -Id $Steam -Time ([DateTimeOffset]::UtcNow) -Unsure | Should -Not -Match $Steam
     }
     It 'T181-08 the down message lists everyone, cleans names and pings nobody' {
         $two = @(@{ Name = '@everyone *Ragnar*'; Length = '2 h 14 min' }, @{ Name = 'Ivar'; Length = '40 min' })

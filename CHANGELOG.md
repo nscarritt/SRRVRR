@@ -20,6 +20,8 @@ called out under **Changed** or **Removed** with upgrade notes.
 - **A message when Valheim goes down with players online.** After a crash or a restart, the players who had been online were dropped without a word. One message now lists them and how long each had played. When you stop Valheim with the page's button or during Maintenance, each gets the usual "left" message instead. (#181)
 - **SRRVRR restarting no longer loses track of who is online.** It reads Valheim's log again, without announcing anything old, so a player who joined before the restart still gets a "left" message. (#181)
 - **A player's name can't be a link.** A name such as `[text](address)` showed as a clickable link in the Discord messages. Brackets and `://` are now removed, as back-ticks and asterisks were. (#181)
+- **Two players joining at the same moment** could be announced with each other's Steam ID. SRRVRR now uses the pairs it has already seen, and says when it isn't sure. (#181)
+- **A player who reconnects before Valheim has dropped their old connection** was lost from the notices. They now leave once and join again. (#181)
 
 ## [1.6.0] - 2026-12-29
 

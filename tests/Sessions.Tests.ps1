@@ -161,6 +161,16 @@ Describe 'New-SessionBook' {
     }
 }
 
+Describe 'A crash after somebody came back' {
+    It 'T181-51 leaves the first report alone' {
+        $b = New-SessionBook
+        $b.Apply(@{ Type = 'join'; Id = 'A'; Name = 'A'; AtMs = 0 }); $b.Apply(@{ Type = 'leave'; Id = 'A'; Name = 'A'; AtMs = 600000 }); $b.Tick(603000) | Out-Null
+        $b.Apply(@{ Type = 'join'; Id = 'A'; Name = 'A'; AtMs = 630000 }); $b.Tick(631000) | Out-Null
+        $b.Down(650000, $false)
+        @($b.Tick(651000)).Action | Should -Be 'down' -Because 'the visit that ended by quitting did not end in the crash'
+    }
+}
+
 Describe 'Get-ReportText' {
     BeforeAll { function script:Text($Session) { Get-ReportText -Session $Session -Rating (Get-SessionRating -Session $Session) -Place 'Valheim' } }
     It 'T181-22 a good session reads exactly as designed' {
@@ -302,6 +312,21 @@ Describe 'The player block of SRRVRR.ps1' {
         $Sent.Count | Should -Be 2
         ($Sent | Sort-Object)[0] | Should -Be '+Ivar left Valheim: TOO SHORT TO RATE (0 s) | Deaths: 0 / The host stopped the server.'
         ($Sent | Sort-Object)[1] | Should -Match '^\+Ragnar left Valheim: NO PROBLEMS SEEN \(.*\) \| .* / The host stopped the server\. / Measured from <t:\d+:t>$'
+    }
+    It 'T181-51 players from the log of a Valheim that was not running are in no later message' {
+        NewBlock $true
+        $script:state.services = $null; Start-PlayerWatch; Invoke-PlayerWatch; $script:Sent = @()   # SRRVRR starting again
+        $script:playerBook.Open.Count | Should -Be 2
+        Valheim $false   # the first thing known: that log is of an old run
+        Valheim $true; Valheim $false; Invoke-PlayerWatch
+        $Sent | Should -BeNullOrEmpty -Because 'nobody joined this run'
+        $script:playerBook.Open.Count | Should -Be 0
+    }
+    It 'T181-49 two players loading in together: the report says the names may be swapped, without a profile' {
+        NewBlock $true; $script:Sent = @()
+        Line 'Got connection SteamID 76561198000000003'; Line 'Got connection SteamID 76561198000000004'
+        Line 'Got character ZDOID from Bjorn : 444:1'; Line 'Closing socket 76561198000000004'; Invoke-PlayerWatch; Settle
+        $Sent.Count | Should -Be 2; $Sent[1] | Should -BeLike '+Bjorn left Valheim:*Joined at the same time as someone else*'
     }
     It 'T181-48 with PlayerReports off the messages are the plain ones' {
         NewBlock $false; Line 'Closing socket 76561198000000002'; Invoke-PlayerWatch

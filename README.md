@@ -555,6 +555,8 @@ Deaths: 3
   `-public 1`; without it the report says "Server: not measured".
 - **What it can't see:** each player's own connection isn't measured yet, so the report says so and nobody is rated GOOD.
   Low FPS or a crash on a player's PC looks like a normal leave or a lost connection.
+- **Two players joining at the same moment:** Valheim's log doesn't say which character belongs to which connection. SRRVRR goes
+  by the pairs it has seen since it started. If it has to guess, the message says so and has no Steam profile link.
 - **It can change for 5 minutes.** If the player comes back, or Valheim turns out to have gone down, SRRVRR edits the message
   it posted and doesn't post another.
 - **Valheim going down** with players online is one message that lists them all. A stop you asked for (the page's Stop

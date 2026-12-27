@@ -12,21 +12,24 @@ webhook. The live SRRVRR keeps posting to the usual channel.
    `.\tools\New-TestBuild.ps1 -Ref origin/vibe/gallant-johnson-eex3gp -Destination <test folder>`
    Note the commit it prints for the Results line.
 2. Edit `<test folder>\SRRVRR.config.psd1`: it holds `Port = 8199`; add `DiscordWebhookUrl` with the private channel's
-   address. Copy `ServerAppsFolder` and `ValheimControlToken` from the live config if you set them there.
-3. Start it with `<test folder>\Start SRRVRR.bat`. The console says "Discord notices for Valheim players are on".
+   address. Copy `ServerAppsFolder` from the live config if you set it
+   there, and `ValheimControlToken`: step 7 needs it for the Stop button.
+3. Start it **as administrator** with `<test folder>\Start SRRVRR.bat` (without that the Stop button is off). The console says "Discord notices for Valheim players are on".
 
 ## Steps
 `<name>` is the character's name. Times and numbers will differ.
+Join **one at a time**, waiting for each "joined" message. Two players loading in together can be mixed up: the message then
+says "not sure" or "may be the other player's session", which is expected.
 
 | # | Do | Expect in the private channel |
 |---|---|---|
-| 1 | Player A joins. While player B is loading in, player A dies | "`<A>` joined Valheim", then "`<B>` joined Valheim" under B's own name. No message about the death |
+| 1 | Player A joins. Once A is announced, player B joins, and while B is loading in, player A dies | "`<A>` joined Valheim", then "`<B>` joined Valheim" under B's own name. No message about the death |
 | 2 | At least 6 minutes after joining, player B logs out from the menu | About 2 seconds later: "`<B>` left Valheim: NO PROBLEMS SEEN (6 min)" with the lines `Connection: not measured`, `Server: reply 4 ms typical, 9 ms slowest`, `Deaths: 0`. The title opens B's Steam profile |
 | 3 | Player B rejoins within a minute | A new "joined" message, and the message from step 2 **changes**: ROUGH, `Why: came back 45 s after leaving`. No second "left" message |
 | 4 | Player B, on the cable, pulls it until the game drops, then rejoins within 5 minutes | "`<B>` left Valheim: BAD", `Why: lost connection`. After the rejoin the same message says `lost connection, came back 2 min later`. **If it doesn't say "lost connection"**, copy the last 20 lines of Valheim's console log from that time into the Results: the log's wording is the one thing not yet seen on your server |
 | 5 | With both online, stop the test copy with its `Stop SRRVRR.bat`, start it again, then player B logs out | Nothing is posted at the start. B's report has the whole session's length and a last line `Measured from 8:15 PM` |
-| 6 | With both online, end `valheim_server.exe` in Task Manager | One message: "Valheim went down with 2 players online: BAD" with each name and time. No "left" messages |
-| 7 | Start Valheim, both join, then use the **Stop** button on the test copy's page (`http://localhost:8199/`) | One report for each player ending in `The host stopped the server.` No "went down" message |
+| 6 | With both online, end `valheim_server.exe` in Task Manager | One players message: "Valheim went down with 2 players online: BAD" with each name and time, and no "left" messages. The usual `valheim-offline-unexpected` notice comes too |
+| 7 | Start Valheim. Player A joins; **once A is announced**, player B joins. Then use the **Stop** button on the test copy's page (`http://localhost:8199/`) | One report for each player. Within a few seconds of Valheim closing, each ends in `The host stopped the server.` (Discord may show it as edited). No "went down with players" message. The usual notices come too: `service-back` after the start, `valheim-stop` and `service-offline` after the stop |
 | 8 | Set `PlayerReports = $false` in the test config, restart the test copy, one player joins and leaves | The plain "`<name>` left Valheim" with the Steam ID and time |
 | 9 | T181-38: with two players online, `.\tools\Measure-SRRVRR.ps1 -Folder <test folder> -Budgets .\tools\budgets.psd1` | Every row "under". Paste the table into the PR |
 | 10 | T181-39: `Get-ChildItem <test folder>\logs, <test folder>\state -Recurse -File \| Select-String -SimpleMatch '<A>', '<B>'` | Nothing found: no player's name is in any file |

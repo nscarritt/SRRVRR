@@ -46,7 +46,7 @@ function New-Session {
         Deaths = 0; LongestSaveMs = 0
         Replies = (New-Object System.Collections.Generic.List[int]); NoReplyMs = [long]0; NoReplySinceMs = $null
         Freezes = (New-Object System.Collections.Generic.List[object]); TrafficMeasured = $false
-        ReturnedAfterMs = $null
+        ReturnedAfterMs = $null; Unsure = $false   # Unsure: the name may be another player's
         LeftAtMs = $null; Reported = $false   # the book's own: the leave as it was given, and whether its report went out
     }
 }
@@ -103,17 +103,19 @@ function New-SessionBook([hashtable]$Limits = (Get-SessionLimits), $StartMs = $n
                 # Back soon after leaving. It says nothing after a stop by the host or a server that went down.
                 foreach ($s in $this.Left) {
                     $gap = $Event.AtMs - $s.LeftAtMs
-                    if ($s.Id -eq $Event.Id -and $null -eq $s.ReturnedAfterMs -and -not $s.HostStopped -and $s.End -ne 'down' -and $gap -ge 0 -and $gap -le $this.Limits.ReturnMs) {
+                    if ($s.Id -eq $Event.Id -and -not $s.Unsure -and -not $Event['Unsure'] -and $null -eq $s.ReturnedAfterMs -and -not $s.HostStopped -and $s.End -ne 'down' -and $gap -ge 0 -and $gap -le $this.Limits.ReturnMs) {
                         $s.ReturnedAfterMs = $gap; $this.Update($s)
                     }
                 }
                 $this.Open[$Event.Id] = New-Session -Id $Event.Id -Name $Event.Name -JoinMs $Event.AtMs -MeasuredFromMs $(if ($live) { $null } else { $this.StartMs })
+                $this.Open[$Event.Id].Unsure = [bool]$Event['Unsure']
             }
             'leave' {
                 $s = $this.Open[$Event.Id]
                 if ($s) { $this.Close($s, 'quit', $Event.AtMs); if ($live) { $this.Left.Add($s) } }
             }
             'death' { $s = $this.Open[$Event.Id]; if ($s) { $s.Deaths++ } }
+            'forget' { $this.Open.Clear() }   # they were on in a run of the server that is over
             'timeout' { if ($live) { $this.Timeouts.Add([long]$Event.AtMs) } }
             'save' { foreach ($s in $this.Open.Values) { if ($Event.Ms -gt $s.LongestSaveMs) { $s.LongestSaveMs = $Event.Ms } } }
         }
@@ -136,7 +138,7 @@ function New-SessionBook([hashtable]$Limits = (Get-SessionLimits), $StartMs = $n
         }
         foreach ($s in $this.Left) {
             $gap = $NowMs - $s.LeftAtMs
-            if ($s.End -eq 'down' -or $s.HostStopped -or $gap -lt 0 -or $gap -gt $this.Limits.DownAfterLeaveMs) { continue }
+            if ($s.End -eq 'down' -or $s.HostStopped -or $null -ne $s.ReturnedAfterMs -or $gap -lt 0 -or $gap -gt $this.Limits.DownAfterLeaveMs) { continue }
             if ($HostStopped) { $s.HostStopped = $true } else { $s.End = 'down'; if (-not $s.Reported) { $together.Add($s) } }
             $this.Update($s)
         }
@@ -186,6 +188,7 @@ function Get-ReportText {
         $lines.Add("Deaths: $($s.Deaths)")
     }
     if ($s.HostStopped) { $lines.Add('The host stopped the server.') }
+    if ($s.Unsure) { $lines.Add('Joined at the same time as someone else, so this may be the other player''s session.') }
     if ($null -ne $s.MeasuredFromMs) { $lines.Add("Measured from <t:$([Math]::Floor($s.MeasuredFromMs / 1000)):t>") }   # Discord shows it in each reader's own time
     @{ Title = "$($s.Name) left ${Place}: $word ($(Format-SessionLength ($s.LeaveMs - $s.JoinMs)))"; Lines = $lines.ToArray() }
 }

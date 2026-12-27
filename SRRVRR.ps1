@@ -405,7 +405,7 @@ function Send-PlayerReport($Item, [DateTimeOffset]$Now) {
         }
         $s = $Item.Sessions[0]; $rating = Get-SessionRating -Session $s
         $text = Get-ReportText -Session $s -Rating $rating -Place 'Valheim'
-        $json = New-ReportPayload -Title $text.Title -Lines $text.Lines -Rating $rating.Rating -Id $s.Id -Time ([DateTimeOffset]::FromUnixTimeMilliseconds($s.LeaveMs))
+        $json = New-ReportPayload -Title $text.Title -Lines $text.Lines -Rating $rating.Rating -Id $s.Id -Time ([DateTimeOffset]::FromUnixTimeMilliseconds($s.LeaveMs)) -Unsure:$s.Unsure
         if ($Item.Action -eq 'update') { $script:playerOutbox.Update($s, $json) } else { $script:playerOutbox.Post($s, $json) }
     } catch { Write-SrrError 'discord' "couldn't send the player report: $($_.Exception.Message)" }
 }
@@ -416,15 +416,15 @@ function Invoke-PlayerWatch {
         foreach ($s in $state.services) { if ($s -is [Collections.IDictionary] -and $s['name'] -eq 'Valheim') { $up = [bool]$s['online'] } }
         $hostStopped = Test-HostStopped -StopRequestedMs ([long]$script:valheimStopAtMs) -NowMs $nowMs -MaintenanceOn ($maintenance.IsOn())
         foreach ($e in @($script:playerWatch.Step($nowMs, $up, $hostStopped))) {
-            if ($e.Type -eq 'join' -and $e.Live) { Send-PlayerNotice (New-DiscordPayload -Type join -Name $e.Name -Id $e.Id -Time $now) }
+            if ($e.Type -eq 'join' -and $e.Live) { Send-PlayerNotice (New-DiscordPayload -Type join -Name $e.Name -Id $e.Id -Time $now -Unsure:$e.Unsure) }
             if ($script:playerBook) {
                 if ($e.Type -eq 'down') { $script:playerBook.Down($nowMs, $e.HostStopped); continue }
                 $e.Name = Get-SafePlayerName $e.Name   # the report's text is built from it
                 $script:playerBook.Apply($e)
             }
-            elseif ($e.Type -eq 'leave' -and $e.Live) { Send-PlayerNotice (New-DiscordPayload -Type leave -Name $e.Name -Id $e.Id -Time $now) }
+            elseif ($e.Type -eq 'leave' -and $e.Live) { Send-PlayerNotice (New-DiscordPayload -Type leave -Name $e.Name -Id $e.Id -Time $now -Unsure:$e.Unsure) }
             elseif ($e.Type -eq 'down' -and @($e.Players).Count) {
-                if ($e.HostStopped) { foreach ($p in $e.Players) { Send-PlayerNotice (New-DiscordPayload -Type leave -Name $p.Name -Id $p.Id -Time $now) } }
+                if ($e.HostStopped) { foreach ($p in $e.Players) { Send-PlayerNotice (New-DiscordPayload -Type leave -Name $p.Name -Id $p.Id -Time $now -Unsure:$p.Unsure) } }
                 else { Send-PlayerNotice (New-DownPayload -Players @($e.Players | ForEach-Object { @{ Name = $_.Name; Length = (Format-SessionLength ($_.AtMs - $_.JoinedMs)) } }) -Time $now) }
             }
         }
