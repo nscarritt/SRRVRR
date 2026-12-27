@@ -236,6 +236,57 @@ Describe 'Discord message' {
     }
 }
 
+Describe 'Player reports in Discord' {
+    BeforeAll {
+        Import-Module (Join-Path (Get-RepoRoot) 'modules\Settings.psm1') -Force
+        Add-Type -AssemblyName System.Net.Http
+        function script:Answer([int]$Code, [string]$Body) {
+            $r = New-Object System.Net.Http.HttpResponseMessage ([Net.HttpStatusCode]$Code); $r.Content = New-Object System.Net.Http.StringContent $Body
+            $t = New-Object 'System.Threading.Tasks.TaskCompletionSource[System.Net.Http.HttpResponseMessage]'; $t.SetResult($r); $t.Task
+        }
+    }
+    It 'T181-28 PlayerReports takes only true or false' {
+        $s = Get-SrrDefaultSettings; $s.PlayerReports | Should -BeTrue; { Test-SrrSettings $s } | Should -Not -Throw
+        $s.PlayerReports = $false; { Test-SrrSettings $s } | Should -Not -Throw
+        $s.PlayerReports = 'yes'; { Test-SrrSettings $s } | Should -Throw '*PlayerReports*'
+    }
+    It 'T181-29 a message id is read from Discord''s answer, and anything else is no id' {
+        Get-DiscordMessageId (Answer 200 '{"author":{"id":"999999999999999999"},"id":"111111111111111111"}') | Should -Be '111111111111111111'
+        Get-DiscordMessageId (Answer 200 '{"id":"../../x"}') | Should -BeNullOrEmpty
+        Get-DiscordMessageId (Answer 200 '{}') | Should -BeNullOrEmpty
+        Get-DiscordMessageId (Answer 500 '{"id":"111111111111111111"}') | Should -BeNullOrEmpty
+        Get-DiscordMessageId (Answer 200 'oops') | Should -BeNullOrEmpty
+        $failed = New-Object 'System.Threading.Tasks.TaskCompletionSource[System.Net.Http.HttpResponseMessage]'; $failed.SetException((New-Object Exception 'x'))
+        Get-DiscordMessageId $failed.Task | Should -BeNullOrEmpty
+    }
+    It 'T181-29 a report has its colour, its lines and the player''s profile, and pings nobody' {
+        $t = [DateTimeOffset]::new(2026, 12, 5, 18, 30, 0, [TimeSpan]::Zero)
+        foreach ($c in @{ R = 'Bad'; C = 15548997 }, @{ R = 'Rough'; C = 16705372 }, @{ R = 'Good'; C = 5763719 }, @{ R = 'NoProblems'; C = 9807270 }, @{ R = 'TooShort'; C = 9807270 }) {
+            $o = New-ReportPayload -Title 'T' -Lines 'one', 'two' -Rating $c.R -Id $Steam -Time $t | ConvertFrom-Json
+            $o.embeds[0].color | Should -Be $c.C
+        }
+        $o.embeds[0].title | Should -Be 'T'; $o.embeds[0].description | Should -Be "one`ntwo"; $o.embeds[0].url | Should -Be "https://steamcommunity.com/profiles/$Steam"
+        $o.allowed_mentions.parse.Count | Should -Be 0; $o.username | Should -Be 'SRRVRR'
+    }
+    It 'T181-29 a post asks for the message only with -Wait, and an edit is a PATCH to that message' {
+        # A real listener, so what goes over the wire is what is checked.
+        $l = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0; $l.Start()
+        try {
+            $url = "http://127.0.0.1:$($l.LocalEndpoint.Port)/api/webhooks/1/t"
+            function Wire($Task) {
+                $c = $l.AcceptTcpClient(); $st = $c.GetStream(); $st.ReadTimeout = 5000; $buf = New-Object byte[] 8192; $text = ''
+                while ($text -notmatch '\{"n":\d\}') { $n = $st.Read($buf, 0, 8192); if (-not $n) { break }; $text += [Text.Encoding]::ASCII.GetString($buf, 0, $n) }
+                $b = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Length: 27`r`nConnection: close`r`n`r`n{`"id`":`"333333333333333333`"}"); $st.Write($b, 0, $b.Length); $c.Close()
+                [void]$Task.Wait(5000); $text
+            }
+            Wire (Send-DiscordWebhook $url '{"n":1}') | Should -Match '^POST /api/webhooks/1/t HTTP/1\.1\r\n'
+            $task = Send-DiscordWebhook $url '{"n":2}' -Wait
+            Wire $task | Should -Match '^POST /api/webhooks/1/t\?wait=true HTTP/1\.1\r\n'; Get-DiscordMessageId $task | Should -Be '333333333333333333'
+            Wire (Edit-DiscordWebhook $url '333333333333333333' '{"n":3}') | Should -Match '(?s)^PATCH /api/webhooks/1/t/messages/333333333333333333 HTTP/1\.1\r\n.*application/json'
+        } finally { $l.Stop() }
+    }
+}
+
 Describe 'DiscordWebhookUrl setting' {
     BeforeAll { Import-Module (Join-Path (Get-RepoRoot) 'modules\Settings.psm1') -Force }
     It 'T110-11 accepts empty and a webhook address, and refuses anything else' {

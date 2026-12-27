@@ -50,6 +50,7 @@ function Get-SrrDefaultSettings {
         ValheimControlToken  = ''
         ServerAppsFolder     = 'C:\ServerApps'
         DiscordWebhookUrl    = ''
+        PlayerReports        = $true
         AllowedHostNames     = @()
         PeerUrl              = ''
         PeerOrigins          = @()
@@ -189,6 +190,9 @@ function Test-ValheimControlSetting([hashtable]$Settings) {
         if ($w -isnot [string] -or ($w -ne '' -and $w -cnotmatch '^https://(discord|discordapp)\.com/api/webhooks/\d{15,25}/[A-Za-z0-9_-]{20,120}\z')) {
             throw (New-SettingsError "$name must be empty (no Discord messages) or a Discord webhook address like https://discord.com/api/webhooks/<number>/<token>.")
         }
+    }
+    if ($Settings.PlayerReports -isnot [bool]) {
+        throw (New-SettingsError 'PlayerReports must be $true (a rated report when a player leaves Valheim) or $false (the plain "left" message).')
     }
     $names = $Settings.AllowedHostNames
     if ($names -isnot [array] -or $names.Count -gt 8) {

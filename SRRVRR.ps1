@@ -361,14 +361,26 @@ function Invoke-ValheimRequest($Headers, [string]$Body, [string]$Address) {
 # is read from its beginning, silently, so SRRVRR knows who is already online.
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\ValheimPlayers.psm1') -Force
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\Sessions.psm1') -Force
-$script:playerWatch = $null; $script:discordTasks = New-Object System.Collections.Generic.List[object]
+$script:playerWatch = $null; $script:playerBook = $null; $script:playerOutbox = $null; $script:playerReading = $null
+$script:discordTasks = New-Object System.Collections.Generic.List[object]
 $script:discordProblemAt = [DateTime]::MinValue
+# With PlayerReports (the default) a leave is a report: how the session went, from the log and Valheim's replies to the
+# status query (modules\Sessions.psm1). It can still change for a few minutes, so its message is edited, never posted twice.
+function Start-PlayerWatch {
+    $startMs = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
+    $script:playerWatch = New-PlayerWatch -Path (Get-ValheimLogPath $settings) -StartMs $startMs
+    $script:playerBook = $null; $script:playerOutbox = $null; $script:playerReading = $null
+    if ($settings.PlayerReports) {
+        $script:playerBook = New-SessionBook -StartMs $startMs
+        $script:playerOutbox = New-ReportOutbox -Send { param($json) Send-DiscordWebhook $settings.DiscordWebhookUrl $json -Wait } `
+            -Edit { param($id, $json) Edit-DiscordWebhook $settings.DiscordWebhookUrl $id $json } -ReadId { param($task) Get-DiscordMessageId $task }
+    }
+}
 if ($settings.DiscordWebhookUrl) {
     if ($rolePlan.Workstation) { Write-Status 'DiscordWebhookUrl is used only on a server; ignored.' }
     else {
-        $valheimLog = Get-ValheimLogPath $settings
-        $script:playerWatch = New-PlayerWatch -Path $valheimLog -StartMs ([DateTimeOffset]::Now.ToUnixTimeMilliseconds())
-        Write-Status "Discord notices for Valheim players are on (watching $valheimLog)."
+        Start-PlayerWatch
+        Write-Status "Discord notices for Valheim players are on (watching $(Get-ValheimLogPath $settings))."
     }
 }
 # A logged event's notice (Get-NoticeRoute): Valheim ones to DiscordWebhookUrl (server only), other warnings and flags to DiscordNoticeWebhookUrl.
@@ -383,6 +395,20 @@ function Send-PlayerNotice([string]$Json) {
     try { $script:discordTasks.Add((Send-DiscordWebhook $settings.DiscordWebhookUrl $Json)) }
     catch { Write-SrrError 'discord' "couldn't send the Discord message: $($_.Exception.Message)" }
 }
+# One thing the book has to say: a report, a report that changed, or everyone who was on when Valheim went down.
+function Send-PlayerReport($Item, [DateTimeOffset]$Now) {
+    try {
+        if ($Item.Action -eq 'down') {
+            $players = @($Item.Sessions | ForEach-Object { @{ Name = $_.Name; Length = (Format-SessionLength ($_.LeaveMs - $_.JoinMs)) } })
+            Send-PlayerNotice (New-DownPayload -Players $players -Time $Now -Rated)
+            return
+        }
+        $s = $Item.Sessions[0]; $rating = Get-SessionRating -Session $s
+        $text = Get-ReportText -Session $s -Rating $rating -Place 'Valheim'
+        $json = New-ReportPayload -Title $text.Title -Lines $text.Lines -Rating $rating.Rating -Id $s.Id -Time ([DateTimeOffset]::FromUnixTimeMilliseconds($s.LeaveMs))
+        if ($Item.Action -eq 'update') { $script:playerOutbox.Update($s, $json) } else { $script:playerOutbox.Post($s, $json) }
+    } catch { Write-SrrError 'discord' "couldn't send the player report: $($_.Exception.Message)" }
+}
 function Invoke-PlayerWatch {
     if ($script:playerWatch) {
         $now = [DateTimeOffset]::Now; $nowMs = $now.ToUnixTimeMilliseconds()
@@ -390,12 +416,28 @@ function Invoke-PlayerWatch {
         foreach ($s in $state.services) { if ($s -is [Collections.IDictionary] -and $s['name'] -eq 'Valheim') { $up = [bool]$s['online'] } }
         $hostStopped = Test-HostStopped -StopRequestedMs ([long]$script:valheimStopAtMs) -NowMs $nowMs -MaintenanceOn ($maintenance.IsOn())
         foreach ($e in @($script:playerWatch.Step($nowMs, $up, $hostStopped))) {
-            if (-not $e.Live) { continue }
-            if ($e.Type -in 'join', 'leave') { Send-PlayerNotice (New-DiscordPayload -Type $e.Type -Name $e.Name -Id $e.Id -Time $now) }
+            if ($e.Type -eq 'join' -and $e.Live) { Send-PlayerNotice (New-DiscordPayload -Type join -Name $e.Name -Id $e.Id -Time $now) }
+            if ($script:playerBook) {
+                if ($e.Type -eq 'down') { $script:playerBook.Down($nowMs, $e.HostStopped); continue }
+                $e.Name = Get-SafePlayerName $e.Name   # the report's text is built from it
+                $script:playerBook.Apply($e)
+            }
+            elseif ($e.Type -eq 'leave' -and $e.Live) { Send-PlayerNotice (New-DiscordPayload -Type leave -Name $e.Name -Id $e.Id -Time $now) }
             elseif ($e.Type -eq 'down' -and @($e.Players).Count) {
                 if ($e.HostStopped) { foreach ($p in $e.Players) { Send-PlayerNotice (New-DiscordPayload -Type leave -Name $p.Name -Id $p.Id -Time $now) } }
                 else { Send-PlayerNotice (New-DownPayload -Players @($e.Players | ForEach-Object { @{ Name = $_.Name; Length = (Format-SessionLength ($_.AtMs - $_.JoinedMs)) } }) -Time $now) }
             }
+        }
+        if ($script:playerBook) {
+            # Valheim's own reply time, asked every 10 seconds by the slow sampler, which publishes a new table each time.
+            $reading = if ($state.activity) { $state.activity['Valheim'] } else { $null }
+            if ($reading -and -not [object]::ReferenceEquals($reading, $script:playerReading)) {
+                $script:playerReading = $reading
+                if ($null -ne $reading['replyMs']) { $script:playerBook.Reply($nowMs, $reading['replyMs']) }
+                elseif ($reading['alert']) { $script:playerBook.Reply($nowMs, $null) }   # it used to answer; a query that is off says nothing
+            }
+            foreach ($item in @($script:playerBook.Tick($nowMs))) { Send-PlayerReport $item $now }
+            foreach ($task in @($script:playerOutbox.Poll($nowMs))) { $script:discordTasks.Add($task) }
         }
     }
     # Finished sends: a problem is logged (at most once a minute, never with the address in it).

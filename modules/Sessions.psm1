@@ -166,4 +166,74 @@ function New-SessionBook([hashtable]$Limits = (Get-SessionLimits), $StartMs = $n
     $b
 }
 
-Export-ModuleMember -Function Get-SessionLimits, Format-SessionLength, New-Session, Get-SessionRating, New-SessionBook
+# The report as text: @{ Title; Lines }. Place is the server's name to a reader (the game). A part that wasn't measured
+# says so. The caller has already cleaned the player's name.
+function Get-ReportText {
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)]$Rating, [Parameter(Mandatory)][string]$Place, [hashtable]$Limits = (Get-SessionLimits))
+    $s = $Session; $culture = [Globalization.CultureInfo]::InvariantCulture
+    $word = @{ Bad = 'BAD'; Rough = 'ROUGH'; Good = 'GOOD'; NoProblems = 'NO PROBLEMS SEEN'; TooShort = 'TOO SHORT TO RATE' }[$Rating.Rating]
+    $lines = New-Object System.Collections.Generic.List[string]
+    $replies = [int[]]@(foreach ($r in $s.Replies) { $r }); [Array]::Sort($replies)
+    $typical = if ($replies.Count) { $replies[[Math]::Floor(($replies.Count - 1) / 2)] } else { 0 }   # the median
+    $save = if ($s.LongestSaveMs -ge $Limits.SaveShownMs) { ', longest save pause ' + ([Math]::Floor($s.LongestSaveMs / 100) / 10).ToString('0.0', $culture) + ' s' } else { '' }
+
+    if ($Rating.Rating -eq 'Good') { $lines.Add("No problems seen. Server reply $typical ms$save. Deaths: $($s.Deaths)") }
+    elseif ($Rating.Rating -eq 'TooShort') { $lines.Add("Deaths: $($s.Deaths)") }
+    else {
+        if (@($Rating.Why).Count) { $lines.Add('Why: ' + ($Rating.Why -join '; ')) }
+        $lines.Add('Connection: ' + (Get-ConnectionText $s))
+        $lines.Add('Server: ' + $(if ($replies.Count) { "reply $typical ms typical, $($replies[-1]) ms slowest" } else { 'not measured' }) + $save)
+        $lines.Add("Deaths: $($s.Deaths)")
+    }
+    if ($s.HostStopped) { $lines.Add('The host stopped the server.') }
+    if ($null -ne $s.MeasuredFromMs) { $lines.Add("Measured from <t:$([Math]::Floor($s.MeasuredFromMs / 1000)):t>") }   # Discord shows it in each reader's own time
+    @{ Title = "$($s.Name) left ${Place}: $word ($(Format-SessionLength ($s.LeaveMs - $s.JoinMs)))"; Lines = $lines.ToArray() }
+}
+
+function Get-ConnectionText($Session) {
+    if (-not $Session.TrafficMeasured) { return 'not measured' }
+    $n = 0; $longest = [long]0; $side = @{ player = 0; server = 0; unknown = 0 }
+    foreach ($f in $Session.Freezes) { $n++; $side[$f.Side]++; $longest = [Math]::Max($longest, [long]$f.EndMs - [long]$f.StartMs) }
+    if (-not $n) { return 'no freezes' }
+    $theirs = "on $($Session.Name)'s side"; $ours = "on the server's side"; $only = if ($n -gt 1) { 'only ' } else { '' }
+    $whose = if ($side.unknown -eq $n) { "can't tell whose side" } elseif ($side.player -eq $n) { "$only$theirs" } elseif ($side.server -eq $n) { "$only$ours" }
+    else { @($(if ($side.player) { "$($side.player) $theirs" }), $(if ($side.server) { "$($side.server) $ours" }), $(if ($side.unknown) { "$($side.unknown) can't tell" }) | Where-Object { $_ }) -join ', ' }
+    if ($n -eq 1) { "froze once, for $(Format-SessionLength $longest), $whose" } else { "froze $n times, longest $(Format-SessionLength $longest), $whose" }
+}
+
+# Reports on their way, and the few minutes in which one can still change. Send(json) and Edit(message id, json) return a
+# task; ReadId(task) reads the new message's id from a finished one, or $null when it failed (then there is nothing to
+# edit). Poll(now) returns the tasks that finished, for the caller's problem log.
+function New-ReportOutbox([Parameter(Mandatory)][scriptblock]$Send, [Parameter(Mandatory)][scriptblock]$Edit, [Parameter(Mandatory)][scriptblock]$ReadId, [hashtable]$Limits = (Get-SessionLimits)) {
+    $o = [pscustomobject]@{ Send = $Send; Edit = $Edit; ReadId = $ReadId; KeepMs = $Limits.ReturnMs + 60000; Sent = (New-Object System.Collections.Generic.List[object]) }
+    $o | Add-Member ScriptMethod Post { param($Session, [string]$Json) $this.Sent.Add(@{ Session = $Session; Task = (& $this.Send $Json); Posting = $true; MessageId = $null; Next = $null; SinceMs = $null }) }
+    $o | Add-Member ScriptMethod Update {
+        param($Session, [string]$Json)
+        foreach ($m in $this.Sent) { if ([object]::ReferenceEquals($m.Session, $Session)) { $m.Next = $Json; $this.Advance($m) } }
+    }
+    # One request at a time for each message, so two edits can't land in the wrong order; only the newest text waits.
+    $o | Add-Member ScriptMethod Advance {
+        param($Message)
+        if ($Message.Task -or -not $Message.Next -or -not $Message.MessageId) { return }
+        $json = $Message.Next; $Message.Next = $null
+        $Message.Task = & $this.Edit $Message.MessageId $json
+    }
+    $o | Add-Member ScriptMethod Poll {
+        param([long]$NowMs)
+        $done = @()
+        foreach ($m in $this.Sent.ToArray()) {
+            if ($null -eq $m.SinceMs) { $m.SinceMs = $NowMs }
+            if ($m.Task -and $m.Task.IsCompleted) {
+                $done += $m.Task
+                if ($m.Posting) { $m.Posting = $false; $m.MessageId = & $this.ReadId $m.Task }
+                $m.Task = $null
+            }
+            $this.Advance($m)
+            if (-not $m.Task -and (-not $m.MessageId -or $NowMs - $m.SinceMs -gt $this.KeepMs)) { [void]$this.Sent.Remove($m) }
+        }
+        , $done
+    }
+    $o
+}
+
+Export-ModuleMember -Function Get-SessionLimits, Format-SessionLength, New-Session, Get-SessionRating, New-SessionBook, Get-ReportText, New-ReportOutbox

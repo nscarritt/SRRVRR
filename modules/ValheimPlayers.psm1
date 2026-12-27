@@ -232,14 +232,43 @@ function New-DownPayload {
     ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; avatar_url = $script:AvatarUrl; allowed_mentions = @{ parse = @() }; embeds = @($embed) })
 }
 
-# Sends the body to the webhook without waiting: returns the task, which Test-DiscordTask checks later. Never blocks
-# the page's listener. Windows PowerShell needs TLS 1.2 asked for.
-function Send-DiscordWebhook([string]$Url, [string]$Json) {
+# The JSON body for a player's report (modules\Sessions.psm1 writes the text). The title links to the Steam profile.
+function New-ReportPayload {
+    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string[]]$Lines, [Parameter(Mandatory)][string]$Rating, [Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][DateTimeOffset]$Time)
+    $embed = [ordered]@{
+        title       = $Title
+        description = $Lines -join "`n"
+        color       = $(switch ($Rating) { 'Bad' { 15548997 } 'Rough' { 16705372 } 'Good' { 5763719 } default { 9807270 } })
+        timestamp   = $Time.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+        url         = "https://steamcommunity.com/profiles/$Id"
+    }
+    ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; avatar_url = $script:AvatarUrl; allowed_mentions = @{ parse = @() }; embeds = @($embed) })
+}
+
+# Sends without waiting: returns the task, which Get-DiscordTaskProblem checks later. Never blocks the page's listener.
+# Windows PowerShell needs TLS 1.2 asked for, and its HttpClient has no PatchAsync, so the request is built by hand.
+function Invoke-DiscordRequest([string]$Method, [string]$Url, [string]$Json) {
     Add-Type -AssemblyName System.Net.Http
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { $null = $_ }
     if (-not $script:Http) { $script:Http = New-Object System.Net.Http.HttpClient; $script:Http.Timeout = [TimeSpan]::FromSeconds(10) }
-    $content = New-Object System.Net.Http.StringContent($Json, [Text.Encoding]::UTF8, 'application/json')
-    $script:Http.PostAsync($Url, $content)
+    $request = New-Object System.Net.Http.HttpRequestMessage((New-Object System.Net.Http.HttpMethod($Method)), $Url)
+    $request.Content = New-Object System.Net.Http.StringContent($Json, [Text.Encoding]::UTF8, 'application/json')
+    $script:Http.SendAsync($request)
+}
+# A new message. With -Wait Discord answers with the message, so Get-DiscordMessageId can read its id.
+function Send-DiscordWebhook([string]$Url, [string]$Json, [switch]$Wait) { Invoke-DiscordRequest 'POST' "$Url$(if ($Wait) { '?wait=true' })" $Json }
+# Replaces a message this webhook posted.
+function Edit-DiscordWebhook([string]$Url, [string]$MessageId, [string]$Json) { Invoke-DiscordRequest 'PATCH' "$Url/messages/$MessageId" $Json }
+
+# The id in Discord's answer to a post with -Wait, or $null for a failed post or any other answer. Never throws: the id
+# goes into an address, so only digits will do.
+function Get-DiscordMessageId($Task) {
+    try {
+        if (-not $Task.IsCompleted -or $Task.IsFaulted -or $Task.IsCanceled -or -not $Task.Result.IsSuccessStatusCode) { return $null }
+        $id = [string]($Task.Result.Content.ReadAsStringAsync().Result | ConvertFrom-Json).id   # already read in full: no wait
+        if ($id -cmatch '^\d{15,25}\z') { return $id }
+    } catch { $null = $_ }
+    $null
 }
 
 # A finished send's problem as one line (never including the URL, which is a secret), or $null when it worked.
@@ -293,4 +322,5 @@ function New-NoticePayload {
 }
 
 Export-ModuleMember -Function ConvertFrom-ValheimLogLine, Get-ValheimLogTimeMs, Get-ValheimLogPath, New-LogTail, New-PlayerTracker, Test-HostStopped,
-    New-PlayerWatch, Get-SafePlayerName, New-DiscordPayload, New-DownPayload, Send-DiscordWebhook, Get-DiscordTaskProblem, Get-NoticeRoute, New-NoticePayload
+    New-PlayerWatch, Get-SafePlayerName, New-DiscordPayload, New-DownPayload, New-ReportPayload,
+    Send-DiscordWebhook, Edit-DiscordWebhook, Get-DiscordMessageId, Get-DiscordTaskProblem, Get-NoticeRoute, New-NoticePayload

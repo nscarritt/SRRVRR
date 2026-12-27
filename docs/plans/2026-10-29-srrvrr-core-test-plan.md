@@ -1331,7 +1331,7 @@ Files: `tests\Workstation.Tests.ps1`, `tests\fixtures\workstation\smi-lines.txt`
 ### 6.45 #181 Session reports
 
 Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`,
-`tests\Sessions.Tests.ps1`.
+`tests\Sessions.Tests.ps1`, `tests\Static.Tests.ps1`.
 
 | Id | Req | Lvl | Inputs | Expected | Asset |
 |---|---|---|---|---|---|
@@ -1356,6 +1356,15 @@ Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`,
 | T181-19 | SR4 | U | A leave an hour before its join; a clock that steps back while a leave settles | Length 0 and too short; reported at once; no run without a reply | - |
 | T181-20 | SR4 | U | The server going down 60 s and 60.001 s after a leave; with three online or just leaving; stopped by the host with one connection lost before | One update, none; one item for all three; a report each, the lost one still lost; a second `Down` or a return adds nothing | - |
 | T181-21 | SR4 | S | `modules\Sessions.psm1` | No game's name in it | - |
+| T181-22 | SR5 | U | `Get-ReportText` for a good session of 1 h 2 min; the same with a 3.24 s save | The design's text word for word; the save pause added | - |
+| T181-23 | SR5 | U | A lost connection with a return, 6 freezes, a 180 ms reply and 3 deaths; freezes on each side, mixed, unknown, one, none | The design's text word for word; whose side is said in each case | - |
+| T181-24 | SR5 | U | A session with no replies and no traffic measured | "not measured" for both, and never GOOD | - |
+| T181-25 | SR5 | U | A stop by the host; a session measured from partway; one of 90 s; a quick return | Their own line each; only the deaths for the short one; ROUGH | - |
+| T181-26 | SR6 | U | `New-ReportOutbox`: an update before Discord has answered; three updates in a row | The right message edited once its id is known; one edit at a time and the last text wins; finished tasks handed on once | - |
+| T181-27 | SR6 | U | A post that failed, then an update; an update for a session never posted; a message 6 min and 6 min 0.001 s old | No edit and no throw; still held, then forgotten | - |
+| T181-28 | SR5 | U | `PlayerReports` default, `$false` and `'yes'` | `$true`; accepted; refused naming the setting | - |
+| T181-29 | SR6 | U | Discord's answers with an id, a path as the id, no id, an error code, no JSON, a failed task; each rating's payload; a post, a post with `-Wait` and an edit against a real local listener | The id only for a good one; the colours, lines, profile link and no pings; `POST`, `POST ...?wait=true`, `PATCH .../messages/<id>` | - |
+| T181-30 | SR6 | S | `SRRVRR.ps1` and `modules\Sessions.psm1` | Only the notice sender and the player block talk to Discord; names are cleaned before the sessions see them; no address, network or file call in the module | - |
 | T181-40 | SR1 | E | The recorder for 14 s beside a program named `valheim_server` that answers UDP, 40 packets with a 1.5 s silence, and a growing log | Exit code 0; one address with 40 packets in and 40 out and the silence; only the new log line, masked; no Steam ID and no address in the file | - |
 | T181-41 | SR2 | U | `New-PlayerWatch` on a log from before SRRVRR started, with one player still on; a line written since the start; that player leaving | Old lines are not live; the line since the start is; the leave has the right name | - |
 | T181-42 | SR3 | U | Valheim offline with two players on, one of whom just joined; then its restart; offline with nobody on, stopped by the host | One `down` after the last lines, with join times; nothing for the restart; a `down` with no players and `HostStopped` | - |
@@ -1364,6 +1373,7 @@ Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`,
 | T181-45 | SR4 | U | Replies and missed answers with a second player joining partway | Each session has the replies of its own time and the longest run between missed answers | - |
 | T181-46 | SR4 | U | Events from before SRRVRR started (`Live` false): two joins, a death, a leave, a timeout; then live joins and leaves | The player still on is measured from the start with their join time and death; the old leave is never reported and no quick return | - |
 | T181-47 | SR4 | U | Two saves and three deaths, one of nobody online, a player joining between the saves | Deaths to their own player; each session its own longest save | - |
+| T181-48 | SR5 | U | The player block of `SRRVRR.ps1` itself against a real log file and a fake Discord: a leave and a return; the same reading twice, a missed one, a query that is off; Valheim down, and stopped by the host; `PlayerReports` off | One report with the cleaned name, then an edit of that message; each reading counted once; one rated message, or a report each; the plain messages | - |
 
 ## 7. Traceability
 
@@ -1657,8 +1667,10 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | SR2 | Session reports, D5 | Every player is announced under their own name: after a death, with a shared name, and after SRRVRR restarts | T181-04, T181-06, T181-07, T181-10, T181-41 |
 | SR3 | Session reports, D5 | Valheim going down with players online is one message, and a stop the host asked for is not a fault | T181-05, T181-08, T181-09, T181-11, T181-42 to T181-44 |
 | SR4 | Session reports, D3 | Each session is rated by one table of limits, says why, and changes only when something new is known | T181-12 to T181-21, T181-45 to T181-47 |
+| SR5 | Session reports, D4 | The report says the rating, why, and what was not measured, in the design's words, and can be turned off | T181-22 to T181-25, T181-28, T181-48 |
+| SR6 | Session reports, D4 | One message for each session, edited when something changes; a failed send edits nothing; nobody can be pinged | T181-26, T181-27, T181-29, T181-30 |
 
-**Coverage of this table:** 263 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0, 4 for session reports); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 265 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0, 6 for session reports); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

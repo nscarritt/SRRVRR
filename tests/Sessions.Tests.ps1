@@ -160,3 +160,146 @@ Describe 'New-SessionBook' {
         [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'modules\Sessions.psm1')) | Should -Not -Match '(?i)valheim|steam|zdo'
     }
 }
+
+Describe 'Get-ReportText' {
+    BeforeAll { function script:Text($Session) { Get-ReportText -Session $Session -Rating (Get-SessionRating -Session $Session) -Place 'Valheim' } }
+    It 'T181-22 a good session reads exactly as designed' {
+        $r = Text (S @{ Name = 'Ivar'; LengthMs = 3720000 })
+        $r.Title | Should -Be 'Ivar left Valheim: GOOD (1 h 2 min)'
+        $r.Lines | Should -Be @('No problems seen. Server reply 5 ms. Deaths: 0')
+        (Text (S @{ LongestSaveMs = 3240.5 })).Lines | Should -Be @('No problems seen. Server reply 5 ms, longest save pause 3.2 s. Deaths: 0')
+    }
+    It 'T181-23 a bad session says why, whose side, the server and the deaths' {
+        $s = S @{ Name = 'Ragnar'; LengthMs = 8040000; End = 'lost'; ReturnedAfterMs = 40000; Deaths = 3
+            Replies = @(4) * 803 + @(180); Freezes = @(Freeze 9000, 2000, 2000, 2000, 2000, 2000 -Side player) }
+        $r = Text $s
+        $r.Title | Should -Be 'Ragnar left Valheim: BAD (2 h 14 min)'
+        $r.Lines | Should -Be @('Why: lost connection, came back 40 s later',
+            'Connection: froze 6 times, longest 9 s, only on Ragnar''s side', 'Server: reply 4 ms typical, 180 ms slowest', 'Deaths: 3')
+    }
+    It 'T181-23 the connection line says whose side in each case' {
+        $line = { param($f) (Text (S @{ ReturnedAfterMs = 1000; Freezes = @($f) })).Lines[1] }
+        & $line @() | Should -Be 'Connection: no freezes'
+        & $line (Freeze 3500 -Side player) | Should -Be 'Connection: froze once, for 3 s, on Ragnar''s side'
+        & $line (Freeze 2000, 3000 -Side server) | Should -Be 'Connection: froze 2 times, longest 3 s, only on the server''s side'
+        & $line (Freeze 2000, 3000) | Should -Be 'Connection: froze 2 times, longest 3 s, can''t tell whose side'
+        & $line (@(Freeze 2000, 2000, 2000, 2000 -Side player) + @(Freeze 5000, 2000 -Side server)) | Should -Be 'Connection: froze 6 times, longest 5 s, 4 on Ragnar''s side, 2 on the server''s side'
+        & $line (@(Freeze 2000 -Side player) + @(Freeze 2000)) | Should -Be 'Connection: froze 2 times, longest 2 s, 1 on Ragnar''s side, 1 can''t tell'
+    }
+    It 'T181-24 what was not measured says so' {
+        $r = Text (S @{ Replies = @(); TrafficMeasured = $false })
+        $r.Title | Should -BeLike '*: NO PROBLEMS SEEN (*'
+        $r.Lines | Should -Be @('Connection: not measured', 'Server: not measured', 'Deaths: 0')
+    }
+    It 'T181-25 a host stop and a restart partway each add their line, and a short visit only counts deaths' {
+        (Text (S @{ HostStopped = $true })).Lines | Should -Contain 'The host stopped the server.'
+        (Text (S @{ MeasuredFromMs = 1798402500000 })).Lines | Should -Contain 'Measured from <t:1798402500:t>'
+        $r = Text (S @{ LengthMs = 90000 }); $r.Title | Should -Be 'Ragnar left Valheim: TOO SHORT TO RATE (1 min)'; $r.Lines | Should -Be @('Deaths: 0')
+        (Text (S @{ ReturnedAfterMs = 40000 })).Title | Should -BeLike '*: ROUGH (1 h)'
+    }
+}
+
+Describe 'New-ReportOutbox' {
+    BeforeEach {
+        $script:Posts = @{}; $script:Edits = @(); $script:EditTasks = @()
+        $script:A = New-Session -Id 'A' -Name 'A' -JoinMs 0; $script:B = New-Session -Id 'B' -Name 'B' -JoinMs 0
+        function script:Outbox {
+            New-ReportOutbox -Send { param($json) $t = [pscustomobject]@{ IsCompleted = $false; Id = $null }; $script:Posts[$json] = $t; $t } `
+                -Edit { param($id, $json) $script:Edits += "$id $json"; $t = [pscustomobject]@{ IsCompleted = $false; Id = $null }; $script:EditTasks += $t; $t } -ReadId { param($task) $task.Id }
+        }
+        function script:Complete($Json, $Id) { $script:Posts[$Json].Id = $Id; $script:Posts[$Json].IsCompleted = $true }
+    }
+    It 'T181-26 an update edits its own message, even when it comes before Discord has answered' {
+        $o = Outbox; $o.Post($A, 'a1'); $o.Post($B, 'b1'); $o.Update($A, 'a2'); $script:Edits | Should -BeNullOrEmpty
+        @($o.Poll(500)).Count | Should -Be 0
+        Complete 'a1' '111111111111111111'; Complete 'b1' '222222222222222222'
+        @($o.Poll(1000)).Count | Should -Be 2 -Because 'both answers go on to the problem log'
+        $script:Edits | Should -Be @('111111111111111111 a2')
+        @($o.Poll(2000)).Count | Should -Be 0
+    }
+    It 'T181-26 two updates in a row go one at a time, and the last one wins' {
+        $o = Outbox; $o.Post($A, 'a1'); Complete 'a1' '1'; $o.Poll(1000) | Out-Null
+        $o.Update($A, 'a2'); $o.Update($A, 'a3'); $o.Update($A, 'a4'); $o.Poll(2000) | Out-Null
+        $script:Edits | Should -Be @('1 a2') -Because 'two edits under way could land in either order'
+        $script:EditTasks[0].IsCompleted = $true
+        @($o.Poll(3000)).Count | Should -Be 1; $script:Edits | Should -Be '1 a2', '1 a4'
+    }
+    It 'T181-27 a failed post followed by a return edits nothing and does not throw' {
+        $o = Outbox; $o.Post($A, 'a1'); Complete 'a1' $null; { $o.Poll(1000); $o.Update($A, 'a2'); $o.Poll(2000); $o.Update($B, 'never posted') } | Should -Not -Throw
+        $script:Edits | Should -BeNullOrEmpty
+    }
+    It 'T181-27 a message is forgotten 6 minutes after it was posted' {
+        $o = Outbox; $o.Post($A, 'a1'); Complete 'a1' '1'; $o.Poll(1000) | Out-Null; $o.Poll(361000) | Out-Null; $o.Sent.Count | Should -Be 1
+        $o.Poll(361001) | Out-Null; $o.Sent.Count | Should -Be 0; $o.Update($A, 'a2'); $script:Edits | Should -BeNullOrEmpty
+    }
+}
+
+# The player block of SRRVRR.ps1 itself, once a second against a real log file, with only Discord and the clock's owner faked.
+Describe 'The player block of SRRVRR.ps1' {
+    BeforeAll {
+        Import-Module (Join-Path (Get-RepoRoot) 'modules\ValheimPlayers.psm1') -Force
+        Add-Type -AssemblyName System.Net.Http
+        $ast = Get-ScriptAst (Join-Path (Get-RepoRoot) 'SRRVRR.ps1')
+        foreach ($name in 'Start-PlayerWatch', 'Send-PlayerNotice', 'Send-PlayerReport', 'Invoke-PlayerWatch') {
+            $f = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+            . ([scriptblock]::Create(($f.Extent.Text -replace "^function $name", "function script:$name")))
+        }
+        function script:Get-ValheimLogPath($Settings) { Join-Path $TestDrive 'console.log' }   # T181-07 checks the real one
+        function script:Answer([string]$Body) {
+            $r = New-Object System.Net.Http.HttpResponseMessage ([Net.HttpStatusCode]200); $r.Content = New-Object System.Net.Http.StringContent $Body
+            $t = New-Object 'System.Threading.Tasks.TaskCompletionSource[System.Net.Http.HttpResponseMessage]'; $t.SetResult($r); $t.Task
+        }
+        function script:Note([string]$How, [string]$Json) { $e = ($Json | ConvertFrom-Json).embeds[0]; $script:Sent += "$How$($e.title) | $((@($e.description -split "`n") | Where-Object { $_ -notmatch '^(Steam ID|Time):' }) -join ' / ')" }
+        function script:Send-DiscordWebhook([string]$Url, [string]$Json, [switch]$Wait) { Note $(if ($Wait) { '+' } else { '' }) $Json; $script:Id++; Answer "{`"id`":`"$(100000000000000000 + $script:Id)`"}" }
+        function script:Edit-DiscordWebhook([string]$Url, [string]$MessageId, [string]$Json) { Note "edit $($MessageId.Substring(17)): " $Json; Answer '{}' }
+        function script:Write-SrrError($Source, $Text) { $script:Sent += "ERROR $Text" }
+        function script:Write-SrrLog($Level, $Source, $Text) { $script:Sent += "$Level $Text" }
+        function script:Line([string]$Text) { [IO.File]::AppendAllText((Get-ValheimLogPath $settings), [DateTime]::Now.ToString('MM/dd/yyyy HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) + ": $Text`r`n") }
+        function script:Valheim([bool]$Online) { $script:state.services = @(@{ name = 'Plex'; online = $true }, @{ name = 'Valheim'; online = $Online }); Invoke-PlayerWatch }
+        function script:Reading($Value) { $script:state.activity = @{ Valheim = $Value }; Invoke-PlayerWatch }
+        # Moves the book's clock on by ending the wait for a timeout line, instead of sleeping 2 seconds.
+        function script:Settle { $script:playerBook.Limits.SettleMs = 0; Invoke-PlayerWatch; Invoke-PlayerWatch; $script:playerBook.Limits.SettleMs = 2000 }
+        function script:NewBlock([bool]$Reports) {
+            $script:settings = @{ DiscordWebhookUrl = 'https://discord.example/x'; PlayerReports = $Reports }
+            $script:state = @{ services = $null; activity = $null }; $script:valheimStopAtMs = 0; $script:Sent = @(); $script:Id = 0
+            $script:maintenance = [pscustomobject]@{}; $script:maintenance | Add-Member ScriptMethod IsOn { $false }
+            $script:discordTasks = New-Object System.Collections.Generic.List[object]; $script:discordProblemAt = [DateTime]::MinValue
+            # Ragnar has been on since New Year's Day.
+            [IO.File]::WriteAllText((Get-ValheimLogPath $settings), "01/01/2026 10:00:00: Got connection SteamID 76561198000000001`r`n01/01/2026 10:00:09: Got character ZDOID from Ragnar : 111:1`r`n")
+            Start-PlayerWatch; Invoke-PlayerWatch; Valheim $true
+            Line 'Got connection SteamID 76561198000000002'; Line 'Got character ZDOID from *Ivar* : 222:1'; Invoke-PlayerWatch
+        }
+    }
+    It 'T181-48 a leave posts one report with the cleaned name, and a return edits that report' {
+        NewBlock $true
+        $Sent | Should -Be @('Ivar joined Valheim | '); $script:Sent = @()
+        1..4 | ForEach-Object { Reading @{ replyMs = 300 } }; Line 'Got character ZDOID from *Ivar* : 0:0'; Line 'Closing socket 76561198000000002'
+        Invoke-PlayerWatch; $Sent | Should -BeNullOrEmpty -Because 'a timeout line may still come'
+        Settle
+        $Sent | Should -Be @('+Ivar left Valheim: ROUGH (0 s) | Why: the server was slow to reply for 40 s / Connection: not measured / Server: reply 300 ms typical, 300 ms slowest / Deaths: 1')
+        $script:Sent = @(); Line 'Got connection SteamID 76561198000000002'; Line 'Got character ZDOID from *Ivar* : 333:1'; Invoke-PlayerWatch
+        $Sent.Count | Should -Be 2; $Sent[0] | Should -Be 'Ivar joined Valheim | '
+        $Sent[1] | Should -BeLike 'edit 2: Ivar left Valheim: ROUGH (0 s) | Why: the server was slow to reply for 40 s; came back * after leaving / *'
+    }
+    It 'T181-48 the same reading is not counted twice, a missed answer is one, and a query that is off is none' {
+        NewBlock $true
+        $r = @{ replyMs = 5 }; Reading $r; Reading $r; Invoke-PlayerWatch; Reading @{ error = 'off' }; Reading @{ error = 'stopped'; alert = $true }
+        $s = $script:playerBook.Open['76561198000000002']
+        $s.Replies.ToArray() | Should -Be @(5); $s.NoReplySinceMs | Should -Not -BeNullOrEmpty
+    }
+    It 'T181-48 Valheim going down is one rated message; stopped by the host, a report each' {
+        NewBlock $true; $script:Sent = @(); Valheim $false; Invoke-PlayerWatch
+        $Sent.Count | Should -Be 1; $Sent[0] | Should -Match '^Valheim went down with 2 players online: BAD \| Ragnar \(\d+ h.*\), Ivar \(0 s\)$'
+        NewBlock $true; $script:Sent = @(); $script:valheimStopAtMs = [DateTimeOffset]::Now.ToUnixTimeMilliseconds(); Valheim $false; Invoke-PlayerWatch
+        $Sent.Count | Should -Be 2
+        ($Sent | Sort-Object)[0] | Should -Be '+Ivar left Valheim: TOO SHORT TO RATE (0 s) | Deaths: 0 / The host stopped the server.'
+        ($Sent | Sort-Object)[1] | Should -Match '^\+Ragnar left Valheim: NO PROBLEMS SEEN \(.*\) \| .* / The host stopped the server\. / Measured from <t:\d+:t>$'
+    }
+    It 'T181-48 with PlayerReports off the messages are the plain ones' {
+        NewBlock $false; Line 'Closing socket 76561198000000002'; Invoke-PlayerWatch
+        $Sent | Should -Be 'Ivar joined Valheim | ', 'Ivar left Valheim | '
+        $script:Sent = @(); Valheim $false; $Sent.Count | Should -Be 1; $Sent[0] | Should -Match '^Valheim went down with 1 player online \| Ragnar \('
+        NewBlock $false; $script:Sent = @(); $script:valheimStopAtMs = [DateTimeOffset]::Now.ToUnixTimeMilliseconds(); Valheim $false
+        $Sent | Should -Be 'Ragnar left Valheim | ', 'Ivar left Valheim | '
+    }
+}
