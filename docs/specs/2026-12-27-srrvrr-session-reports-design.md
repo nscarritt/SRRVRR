@@ -1,7 +1,7 @@
 # Session reports: how a player's time on the server went (design)
 
-Status: **draft, 2026-12-27, waiting for the owner's approval.** Target: the first minor release after v1.6.0. It adds
-one setting and changes one Discord message; the web API is untouched. Builds on the Discord notices for Valheim
+Status: **approved by the owner on 2026-12-27** in conversation. Plan: `docs/plans/2026-12-27-srrvrr-session-reports-plan.md`.
+Target: the first minor release after v1.6.0. It adds one setting and changes one Discord message; the web API is untouched. Builds on the Discord notices for Valheim
 players (v1.1.0) and the alerting rules of #133; anything not said here stays as it is.
 
 ## Intent
@@ -118,8 +118,8 @@ The worst matching row wins, and the report's "Why" names it.
 Both were reproduced by running the current tracker on 2026-12-27.
 
 - **The wrong name.** If Ragnar dies while Ivar is loading in, Ivar is announced as Ragnar, no join is posted under
-  Ivar's name, and "Ragnar left" is posted when Ivar leaves. The character line carries a number for the player's connection: a
-  number already known is a respawn, `0:0` is a death, and only a new number names a waiting player.
+  Ivar's name, and "Ragnar left" is posted when Ivar leaves. The character line carries a number for the player's
+  connection: a number already known is a respawn, `0:0` is a death, and only a new number names a waiting player.
 - **Silence after a crash.** When Valheim restarts, the tracker forgets who was online without a word. Those sessions now
   close as "server went down".
 
