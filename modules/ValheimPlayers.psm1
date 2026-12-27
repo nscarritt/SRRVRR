@@ -217,21 +217,12 @@ function New-DiscordPayload {
     ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ username = 'SRRVRR'; avatar_url = $script:AvatarUrl; allowed_mentions = @{ parse = @() }; embeds = @($embed) })
 }
 
-# How long a session was, in plain units, rounded down.
-function Format-SessionLength([long]$Ms) {
-    $s = [Math]::Floor([Math]::Max([long]0, $Ms) / 1000)   # [long]: 0 alone picks the 32-bit Max, which ends at 24 days
-    if ($s -lt 60) { return "$s s" }
-    $m = [Math]::Floor($s / 60)
-    if ($m -lt 60) { return "$m min" }
-    $h = [Math]::Floor($m / 60); $m = $m % 60
-    if ($m) { "$h h $m min" } else { "$h h" }
-}
-
-# The one message for Valheim stopping with players online that nobody asked for: who was on and for how long. Red.
+# The one message for Valheim stopping with players online that nobody asked for: who was on (Players: @{ Name; Length },
+# Length as text) and for how long. Red.
 function New-DownPayload {
     param([Parameter(Mandatory)][object[]]$Players, [Parameter(Mandatory)][DateTimeOffset]$Time, [string]$ServerName = 'Valheim', [switch]$Rated)
     $n = $Players.Count
-    $text = @($Players | ForEach-Object { "$(Get-SafePlayerName $_.Name) ($(Format-SessionLength $_.LengthMs))" }) -join ', '
+    $text = @($Players | ForEach-Object { "$(Get-SafePlayerName $_.Name) ($($_.Length))" }) -join ', '
     $embed = [ordered]@{
         title       = "$ServerName went down with $n player$(if ($n -ne 1) { 's' }) online$(if ($Rated) { ': BAD' })"
         description = $(if ($text.Length -gt 4000) { $text.Substring(0, 4000) } else { $text })   # Discord takes 4096
@@ -302,4 +293,4 @@ function New-NoticePayload {
 }
 
 Export-ModuleMember -Function ConvertFrom-ValheimLogLine, Get-ValheimLogTimeMs, Get-ValheimLogPath, New-LogTail, New-PlayerTracker, Test-HostStopped,
-    New-PlayerWatch, Get-SafePlayerName, New-DiscordPayload, Format-SessionLength, New-DownPayload, Send-DiscordWebhook, Get-DiscordTaskProblem, Get-NoticeRoute, New-NoticePayload
+    New-PlayerWatch, Get-SafePlayerName, New-DiscordPayload, New-DownPayload, Send-DiscordWebhook, Get-DiscordTaskProblem, Get-NoticeRoute, New-NoticePayload

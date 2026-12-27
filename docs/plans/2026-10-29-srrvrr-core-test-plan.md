@@ -1330,7 +1330,8 @@ Files: `tests\Workstation.Tests.ps1`, `tests\fixtures\workstation\smi-lines.txt`
 
 ### 6.45 #181 Session reports
 
-Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`.
+Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`,
+`tests\Sessions.Tests.ps1`.
 
 | Id | Req | Lvl | Inputs | Expected | Asset |
 |---|---|---|---|---|---|
@@ -1345,11 +1346,24 @@ Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`.
 | T181-09 | SR3 | U | `Test-HostStopped` with Maintenance on; a stop 10 minutes old, a millisecond older, none, one from the future | Only the first two | - |
 | T181-10 | SR2 | U | `New-LogTail -FromStart` on a 1 MB file; on a file that appears later; a letter split over two reads | 262144 bytes a poll, then `CaughtUp`, then new lines; the later file read whole; the letter whole | - |
 | T181-11 | SR3 | U | `Format-SessionLength` at 45 s, 59 s, 40 min, 1 h, 1 h 2 min, 25 h, 30 days, a negative | Plain units, rounded down, never negative | - |
+| T181-12 | SR4 | U | `Get-SessionRating` for a one-hour session: clean, lost, down, stopped by the host (also with a return), 20 s and 30 s without a reply, a return 5 minutes after a quit, 3 deaths, no traffic measured, no replies; and sessions with many reasons at once | Good, Bad, Bad, Good, Good, Good, Bad, Rough, Good, NoProblems, NoProblems; the reasons of the winning rating only, in the order of the spec's D3 table | - |
+| T181-13 | SR4 | U | 18 and 19 of 360 replies at 251 ms; all at 250 ms; 2 of 10 at 251 ms | Good, Rough, Good, Good | - |
+| T181-14 | SR4 | U | Freezes of 2 s twice, 2 s three times, 10 s once, 30 s twice | Good, Rough, Rough, Bad | - |
+| T181-15 | SR4 | U | 29.999 s and 30 s of freezes in 10 minutes; 10 s in 2 minutes | Rough, Bad, Bad | - |
+| T181-16 | SR4 | U | Sessions of 299.999 s and 300 s; 299.999 s with a lost connection | TooShort, Good, Bad | - |
+| T181-17 | SR4 | U | A timeout line after, before and long before a leave; one line and two lines for two leavers | Lost, lost, a quit; neither lost, both lost; nothing is reported before 2 s | - |
+| T181-18 | SR4 | U | A return 40 s, 5 min 0.001 s and 1 s after leaving | One update, none, and part of the first report | - |
+| T181-19 | SR4 | U | A leave an hour before its join; a clock that steps back while a leave settles | Length 0 and too short; reported at once; no run without a reply | - |
+| T181-20 | SR4 | U | The server going down 60 s and 60.001 s after a leave; with three online or just leaving; stopped by the host with one connection lost before | One update, none; one item for all three; a report each, the lost one still lost; a second `Down` or a return adds nothing | - |
+| T181-21 | SR4 | S | `modules\Sessions.psm1` | No game's name in it | - |
 | T181-40 | SR1 | E | The recorder for 14 s beside a program named `valheim_server` that answers UDP, 40 packets with a 1.5 s silence, and a growing log | Exit code 0; one address with 40 packets in and 40 out and the silence; only the new log line, masked; no Steam ID and no address in the file | - |
 | T181-41 | SR2 | U | `New-PlayerWatch` on a log from before SRRVRR started, with one player still on; a line written since the start; that player leaving | Old lines are not live; the line since the start is; the leave has the right name | - |
 | T181-42 | SR3 | U | Valheim offline with two players on, one of whom just joined; then its restart; offline with nobody on, stopped by the host | One `down` after the last lines, with join times; nothing for the restart; a `down` with no players and `HostStopped` | - |
 | T181-43 | SR3 | U | The log starting over without Valheim ever being seen offline | One `down` before the new run's join, and only one | - |
 | T181-44 | SR3 | U | SRRVRR starting with Valheim not running and an old log; starting before it knows whether Valheim runs | The old players are forgotten without a message; nobody is forgotten while it isn't known | - |
+| T181-45 | SR4 | U | Replies and missed answers with a second player joining partway | Each session has the replies of its own time and the longest run between missed answers | - |
+| T181-46 | SR4 | U | Events from before SRRVRR started (`Live` false): two joins, a death, a leave, a timeout; then live joins and leaves | The player still on is measured from the start with their join time and death; the old leave is never reported and no quick return | - |
+| T181-47 | SR4 | U | Two saves and three deaths, one of nobody online, a player joining between the saves | Deaths to their own player; each session its own longest save | - |
 
 ## 7. Traceability
 
@@ -1642,8 +1656,9 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | SR1 | Session reports, D6 | A read-only recorder for one evening on the server, with players, names and addresses as numbers | T181-01 to T181-03, T181-40 |
 | SR2 | Session reports, D5 | Every player is announced under their own name: after a death, with a shared name, and after SRRVRR restarts | T181-04, T181-06, T181-07, T181-10, T181-41 |
 | SR3 | Session reports, D5 | Valheim going down with players online is one message, and a stop the host asked for is not a fault | T181-05, T181-08, T181-09, T181-11, T181-42 to T181-44 |
+| SR4 | Session reports, D3 | Each session is rated by one table of limits, says why, and changes only when something new is known | T181-12 to T181-21, T181-45 to T181-47 |
 
-**Coverage of this table:** 262 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0, 3 for session reports); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 263 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0, 4 for session reports); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

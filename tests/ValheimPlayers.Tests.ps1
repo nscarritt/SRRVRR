@@ -104,9 +104,6 @@ Describe 'Reading the log for reports' {
         Test-HostStopped -StopRequestedMs 0 -NowMs 1000000 -MaintenanceOn $false | Should -BeFalse
         Test-HostStopped -StopRequestedMs 1005000 -NowMs 1000000 -MaintenanceOn $false | Should -BeFalse -Because 'a stop from the future is a clock step, not a request'
     }
-    It 'T181-11 a session length reads in plain units' {
-        45000, 59999, 2400000, 3600000, 3720000, 90000000, 2592000000, -5 | ForEach-Object { Format-SessionLength $_ } | Should -Be '45 s', '59 s', '40 min', '1 h', '1 h 2 min', '25 h', '720 h', '0 s'
-    }
 }
 
 # What Invoke-PlayerWatch decides each second: Step(now, whether Valheim runs, whether the host stopped it).
@@ -228,7 +225,7 @@ Describe 'Discord message' {
         $o.embeds[0].title | Should -Be (('x' * 40) + ' left Valheim')
     }
     It 'T181-08 the down message lists everyone, cleans names and pings nobody' {
-        $two = @(@{ Name = '@everyone *Ragnar*'; LengthMs = 8040000 }, @{ Name = 'Ivar'; LengthMs = 2400000 })
+        $two = @(@{ Name = '@everyone *Ragnar*'; Length = '2 h 14 min' }, @{ Name = 'Ivar'; Length = '40 min' })
         $o = New-DownPayload -Players $two -Time ([DateTimeOffset]::UtcNow) | ConvertFrom-Json
         $o.embeds[0].title | Should -Be 'Valheim went down with 2 players online'
         $o.embeds[0].description | Should -Be '@everyone Ragnar (2 h 14 min), Ivar (40 min)'

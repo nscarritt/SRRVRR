@@ -360,6 +360,7 @@ function Invoke-ValheimRequest($Headers, [string]$Body, [string]$Address) {
 # second (the page's own join and leave banners come from the status query; this adds the Steam ID). At the start the log
 # is read from its beginning, silently, so SRRVRR knows who is already online.
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\ValheimPlayers.psm1') -Force
+Import-Module -Name (Join-Path $PSScriptRoot 'modules\Sessions.psm1') -Force
 $script:playerWatch = $null; $script:discordTasks = New-Object System.Collections.Generic.List[object]
 $script:discordProblemAt = [DateTime]::MinValue
 if ($settings.DiscordWebhookUrl) {
@@ -393,7 +394,7 @@ function Invoke-PlayerWatch {
             if ($e.Type -in 'join', 'leave') { Send-PlayerNotice (New-DiscordPayload -Type $e.Type -Name $e.Name -Id $e.Id -Time $now) }
             elseif ($e.Type -eq 'down' -and @($e.Players).Count) {
                 if ($e.HostStopped) { foreach ($p in $e.Players) { Send-PlayerNotice (New-DiscordPayload -Type leave -Name $p.Name -Id $p.Id -Time $now) } }
-                else { Send-PlayerNotice (New-DownPayload -Players @($e.Players | ForEach-Object { @{ Name = $_.Name; LengthMs = $_.AtMs - $_.JoinedMs } }) -Time $now) }
+                else { Send-PlayerNotice (New-DownPayload -Players @($e.Players | ForEach-Object { @{ Name = $_.Name; Length = (Format-SessionLength ($_.AtMs - $_.JoinedMs)) } }) -Time $now) }
             }
         }
     }
