@@ -355,17 +355,18 @@ function Invoke-ValheimRequest($Headers, [string]$Body, [string]$Address) {
     $r
 }
 
-# Discord notices for Valheim players joining and leaving (modules\ValheimPlayers.psm1): Server only, and only with
-# DiscordWebhookUrl set. Follows Valheim's console log once a second (the page's own join and leave banners come from the status query; this adds the Steam ID).
+# Discord notices for Valheim players joining and leaving, and for Valheim going down with players online
+# (modules\ValheimPlayers.psm1): Server only, and only with DiscordWebhookUrl set. Follows Valheim's console log once a
+# second (the page's own join and leave banners come from the status query; this adds the Steam ID). At the start the log
+# is read from its beginning, silently, so SRRVRR knows who is already online.
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\ValheimPlayers.psm1') -Force
-$script:playerTail = $null; $script:playerTracker = $null; $script:discordTasks = New-Object System.Collections.Generic.List[object]
+$script:playerWatch = $null; $script:discordTasks = New-Object System.Collections.Generic.List[object]
 $script:discordProblemAt = [DateTime]::MinValue
 if ($settings.DiscordWebhookUrl) {
     if ($rolePlan.Workstation) { Write-Status 'DiscordWebhookUrl is used only on a server; ignored.' }
     else {
-        $valheimLog = Join-Path (Join-Path $settings.ServerAppsFolder 'Logs') 'Valheim-console.log'
-        $script:playerTail = New-LogTail -Path $valheimLog
-        $script:playerTracker = New-PlayerTracker
+        $valheimLog = Get-ValheimLogPath $settings
+        $script:playerWatch = New-PlayerWatch -Path $valheimLog -StartMs ([DateTimeOffset]::Now.ToUnixTimeMilliseconds())
         Write-Status "Discord notices for Valheim players are on (watching $valheimLog)."
     }
 }
@@ -377,15 +378,22 @@ function Send-EventNotice($Event) {
     }
     catch { Write-SrrError 'discord' "couldn't send the Discord notice: $($_.Exception.Message)" }
 }
+function Send-PlayerNotice([string]$Json) {
+    try { $script:discordTasks.Add((Send-DiscordWebhook $settings.DiscordWebhookUrl $Json)) }
+    catch { Write-SrrError 'discord' "couldn't send the Discord message: $($_.Exception.Message)" }
+}
 function Invoke-PlayerWatch {
-    if ($script:playerTail) {
-        $lines = @($script:playerTail.Poll())
-        if ($script:playerTail.WasReset) { $script:playerTail.WasReset = $false; $script:playerTracker.Forget() }   # Valheim restarted
-        foreach ($line in $lines) {
-            foreach ($n in @($script:playerTracker.Apply((ConvertFrom-ValheimLogLine $line)))) {
-                $now = [DateTimeOffset]::Now
-                try { $script:discordTasks.Add((Send-DiscordWebhook $settings.DiscordWebhookUrl (New-DiscordPayload -Type $n.Type -Name $n.Name -Id $n.Id -Time $now))) }
-                catch { Write-SrrError 'discord' "couldn't send the Discord message: $($_.Exception.Message)" }
+    if ($script:playerWatch) {
+        $now = [DateTimeOffset]::Now; $nowMs = $now.ToUnixTimeMilliseconds()
+        $up = $null   # not known until the first reading, or with Valheim's row switched off
+        foreach ($s in $state.services) { if ($s -is [Collections.IDictionary] -and $s['name'] -eq 'Valheim') { $up = [bool]$s['online'] } }
+        $hostStopped = Test-HostStopped -StopRequestedMs ([long]$script:valheimStopAtMs) -NowMs $nowMs -MaintenanceOn ($maintenance.IsOn())
+        foreach ($e in @($script:playerWatch.Step($nowMs, $up, $hostStopped))) {
+            if (-not $e.Live) { continue }
+            if ($e.Type -in 'join', 'leave') { Send-PlayerNotice (New-DiscordPayload -Type $e.Type -Name $e.Name -Id $e.Id -Time $now) }
+            elseif ($e.Type -eq 'down' -and @($e.Players).Count) {
+                if ($e.HostStopped) { foreach ($p in $e.Players) { Send-PlayerNotice (New-DiscordPayload -Type leave -Name $p.Name -Id $p.Id -Time $now) } }
+                else { Send-PlayerNotice (New-DownPayload -Players @($e.Players | ForEach-Object { @{ Name = $_.Name; LengthMs = $_.AtMs - $_.JoinedMs } }) -Time $now) }
             }
         }
     }

@@ -9,6 +9,11 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Fixed
+- **Discord names the right player after a death.** When a player died while somebody else was loading in, the newcomer was announced under the dead player's name, and later left under it too. (#181)
+- **A message when Valheim goes down with players online.** After a crash or a restart, the players who had been online were dropped without a word. One message now lists them and how long each had played. When you stop Valheim with the page's button or during Maintenance, each gets the usual "left" message instead. (#181)
+- **SRRVRR restarting no longer loses track of who is online.** It reads Valheim's log again, without announcing anything old, so a player who joined before the restart still gets a "left" message. (#181)
+
 ## [1.6.0] - 2026-12-29
 
 ### Added

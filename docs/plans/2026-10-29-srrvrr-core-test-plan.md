@@ -954,7 +954,7 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 |---|---|---|---|---|---|
 | T110-01 | VP1 | U | `ConvertFrom-ValheimLogLine` for a connection, a character name and a leave line, then an unrelated and an empty line | Kind connect, name and leave with the Steam ID and name; the others give nothing | - |
 | T110-02 | VP1 | U | A connection, then a character name, then the socket closing | One join with the name and Steam ID when the name arrives, one leave with the same name | - |
-| T110-03 | VP1 | U | The character name line again after a join (a respawn) | Nothing announced | - |
+| T110-03 | VP1 | U | A death line, then the character name line again after a join (a respawn) | A `death` event; no join and no leave | - |
 | T110-04 | VP1 | U | A connection that closes without a character name | Nothing announced | - |
 | T110-05 | VP1 | U | Two connections, each followed by a name; then `Forget` | Each name goes to the newest unnamed connection; after `Forget` a leave announces nothing | - |
 | T110-06 | VP2 | U | `New-LogTail` on a file with old lines, then lines appended with a half line | The first poll gives nothing; later polls give whole new lines only, the half line when it is finished | - |
@@ -1330,14 +1330,26 @@ Files: `tests\Workstation.Tests.ps1`, `tests\fixtures\workstation\smi-lines.txt`
 
 ### 6.45 #181 Session reports
 
-Files: `tests\PlayerTrafficTool.Tests.ps1`.
+Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`.
 
 | Id | Req | Lvl | Inputs | Expected | Asset |
 |---|---|---|---|---|---|
 | T181-01 | SR1 | U | The recorder's `New-LineMasker` with connection, character, leave, timeout and disconnect lines, some repeating an ID, a name, a number or an address | Each becomes "player N", "name N", "number N", "address N", the same value always the same N; a death line keeps its `0:0` | - |
 | T181-02 | SR1 | UX | A line about a world and a password; an empty line | Nothing is written | - |
 | T181-03 | SR1 | U | `Get-GapBucket` at 249, 250, 999.9, 1000, 2000, 5000, 5001 ms; packets from two ports of one address with a 3 s silence; Valheim packets over IPv6 and on other ports | The five buckets at their edges; counts, one silence with its start, sent packets never ending it; one line saying where the other packets went | - |
+| T181-04 | SR2 | U | A player online dies and respawns while another loads in; a death line with only a newcomer there | The death is the first player's; the newcomer joins and leaves under their own name; a death line never names anybody | - |
+| T181-05 | SR3 | U | `Down` with one player online, then again | One leave with `Down` and `JoinedMs`; then nothing | - |
+| T181-06 | SR2 | U | Two players with the same character name; a death; one leaves | Each keeps their own Steam ID; the death counts for neither | - |
+| T181-07 | SR2 | U | A timeout line, a save line (also with a decimal comma), a line's own time, a bad date, the log's path | Read as such; no time for a line without a real one | - |
+| T181-08 | SR3 | U | `New-DownPayload` for two players and for one, a name with `@everyone` and asterisks, `-Rated` | The title counts them; each name cleaned, with the session's length; red; no mentions parsed; `: BAD` only with `-Rated` | - |
+| T181-09 | SR3 | U | `Test-HostStopped` with Maintenance on; a stop 10 minutes old, a millisecond older, none, one from the future | Only the first two | - |
+| T181-10 | SR2 | U | `New-LogTail -FromStart` on a 1 MB file; on a file that appears later; a letter split over two reads | 262144 bytes a poll, then `CaughtUp`, then new lines; the later file read whole; the letter whole | - |
+| T181-11 | SR3 | U | `Format-SessionLength` at 45 s, 59 s, 40 min, 1 h, 1 h 2 min, 25 h, 30 days, a negative | Plain units, rounded down, never negative | - |
 | T181-40 | SR1 | E | The recorder for 14 s beside a program named `valheim_server` that answers UDP, 40 packets with a 1.5 s silence, and a growing log | Exit code 0; one address with 40 packets in and 40 out and the silence; only the new log line, masked; no Steam ID and no address in the file | - |
+| T181-41 | SR2 | U | `New-PlayerWatch` on a log from before SRRVRR started, with one player still on; a line written since the start; that player leaving | Old lines are not live; the line since the start is; the leave has the right name | - |
+| T181-42 | SR3 | U | Valheim offline with two players on, one of whom just joined; then its restart; offline with nobody on, stopped by the host | One `down` after the last lines, with join times; nothing for the restart; a `down` with no players and `HostStopped` | - |
+| T181-43 | SR3 | U | The log starting over without Valheim ever being seen offline | One `down` before the new run's join, and only one | - |
+| T181-44 | SR3 | U | SRRVRR starting with Valheim not running and an old log; starting before it knows whether Valheim runs | The old players are forgotten without a message; nobody is forgotten while it isn't known | - |
 
 ## 7. Traceability
 
@@ -1628,8 +1640,10 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | GC2 | GPU clock colours (v1.6.0), D9 | Startup learns it in the Workstation nvidia-smi probe, logs it and publishes `gpuClockStock` | T176-03 |
 | VB1 | Memory busy (v1.6.0), D10 | The Workstation's nvidia-smi call reads the memory busy percent and the Video memory tile shows it after the shared memory | T91-05, T177-01 to T177-03 |
 | SR1 | Session reports, D6 | A read-only recorder for one evening on the server, with players, names and addresses as numbers | T181-01 to T181-03, T181-40 |
+| SR2 | Session reports, D5 | Every player is announced under their own name: after a death, with a shared name, and after SRRVRR restarts | T181-04, T181-06, T181-07, T181-10, T181-41 |
+| SR3 | Session reports, D5 | Valheim going down with players online is one message, and a stop the host asked for is not a fault | T181-05, T181-08, T181-09, T181-11, T181-42 to T181-44 |
 
-**Coverage of this table:** 260 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0, 1 for session reports); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 262 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0, 3 for session reports); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
