@@ -1365,6 +1365,8 @@ Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`,
 | T181-28 | SR5 | U | `PlayerReports` default, `$false` and `'yes'` | `$true`; accepted; refused naming the setting | - |
 | T181-29 | SR6 | U | Discord's answers with an id, a path as the id, no id, an error code, no JSON, a failed task; each rating's payload; a post, a post with `-Wait` and an edit against a real local listener | The id only for a good one; the colours, lines, profile link and no pings; `POST`, `POST ...?wait=true`, `PATCH .../messages/<id>` | - |
 | T181-30 | SR6 | S | `SRRVRR.ps1` and `modules\Sessions.psm1` | Only the notice sender and the player block talk to Discord; names are cleaned before the sessions see them; no address, network or file call in the module | - |
+| T181-38 | SR8 | MS | A test copy on the server with two players online (`docs\uat\181-session-reports.md`, step 9) | Within `budgets.psd1`; the table in the PR | NTB |
+| T181-39 | SR8 | A | After the UAT, the test copy's `logs` and `state` searched for each player's name (step 10) | Nothing found | NTB |
 | T181-40 | SR1 | E | The recorder for 14 s beside a program named `valheim_server` that answers UDP, 40 packets with a 1.5 s silence, and a growing log | Exit code 0; one address with 40 packets in and 40 out and the silence; only the new log line, masked; no Steam ID and no address in the file | - |
 | T181-41 | SR2 | U | `New-PlayerWatch` on a log from before SRRVRR started, with one player still on; a line written since the start; that player leaving | Old lines are not live; the line since the start is; the leave has the right name | - |
 | T181-42 | SR3 | U | Valheim offline with two players on, one of whom just joined; then its restart; offline with nobody on, stopped by the host | One `down` after the last lines, with join times; nothing for the restart; a `down` with no players and `HostStopped` | - |
@@ -1669,8 +1671,9 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | SR4 | Session reports, D3 | Each session is rated by one table of limits, says why, and changes only when something new is known | T181-12 to T181-21, T181-45 to T181-47 |
 | SR5 | Session reports, D4 | The report says the rating, why, and what was not measured, in the design's words, and can be turned off | T181-22 to T181-25, T181-28, T181-48 |
 | SR6 | Session reports, D4 | One message for each session, edited when something changes; a failed send edits nothing; nobody can be pinged | T181-26, T181-27, T181-29, T181-30 |
+| SR8 | Session reports, D2, D5 | The budgets hold with players online, and no player's name reaches a file | T181-38, T181-39 |
 
-**Coverage of this table:** 265 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0, 6 for session reports); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 266 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0, 7 for session reports); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
