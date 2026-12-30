@@ -45,7 +45,8 @@ function Format-RoleLines {
 function Get-SmiArguments {
     param([Parameter(Mandatory)][ValidateSet('clocks_event_reasons', 'clocks_throttle_reasons')][string]$Prefix)
     $query = '--query-gpu=name,temperature.gpu,power.draw,power.limit,clocks.sm,clocks.max.sm,fan.speed,pstate,' +
-        "$Prefix.sw_power_cap,$Prefix.hw_slowdown,$Prefix.sw_thermal_slowdown,$Prefix.hw_thermal_slowdown,$Prefix.hw_power_brake_slowdown"
+        "$Prefix.sw_power_cap,$Prefix.hw_slowdown,$Prefix.sw_thermal_slowdown,$Prefix.hw_thermal_slowdown,$Prefix.hw_power_brake_slowdown," +
+        'utilization.memory'   # #177: how busy the video memory is, last so the reasons keep their places
     [string[]]@($query, '--format=csv,noheader,nounits')
 }
 
@@ -118,8 +119,11 @@ function ConvertFrom-SmiDetail {
     if ((& $active 8) -or (& $active 12)) { $limits.Add('power') }
     if ((& $active 10) -or (& $active 11)) { $limits.Add('thermal') }
     if (& $active 9) { $limits.Add('slowed') }
+    # The memory busy percent (#177), only from a full line (all five reasons, then it) and only 0 to 100.
+    $busy = if ($f.Count -ge 14) { & $int 13 } else { $null }
+    if ($null -ne $busy -and ($busy -lt 0 -or $busy -gt 100)) { $busy = $null }
     @{ gpuTemp = (& $int 1); gpuPower = (& $int 2); gpuPowerLimit = (& $int 3); gpuClock = (& $int 4); gpuClockMax = (& $int 5)
-       gpuFan = (& $int 6); gpuPState = $(if ($state) { $state } else { $null }); gpuLimits = [string[]]$limits.ToArray() }
+       gpuFan = (& $int 6); gpuPState = $(if ($state) { $state } else { $null }); gpuLimits = [string[]]$limits.ToArray(); gpuMemBusy = $busy }
 }
 
 # The card's full video memory, asked once at startup. Windows' DedicatedVideoMemory leaves out a slice the driver
@@ -143,12 +147,12 @@ function ConvertFrom-SmiMemoryTotal {
     [double]$mib * 1MB
 }
 
-# Writes a reading into the shared state, or clears all eight detail keys when there is no reading (no card line,
+# Writes a reading into the shared state, or clears all nine detail keys when there is no reading (no card line,
 # or nvidia-smi failed): a stale Hot or Power limit badge must not outlive the reading it came from.
 function Set-GpuDetail {
     param([hashtable]$State, [AllowNull()][hashtable]$Detail)
     if ($Detail) { foreach ($k in $Detail.Keys) { $State[$k] = $Detail[$k] }; return }
-    foreach ($k in 'gpuTemp', 'gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan', 'gpuPState', 'gpuLimits') { $State[$k] = $null }
+    foreach ($k in 'gpuTemp', 'gpuPower', 'gpuPowerLimit', 'gpuClock', 'gpuClockMax', 'gpuFan', 'gpuPState', 'gpuLimits', 'gpuMemBusy') { $State[$k] = $null }
 }
 
 # Events from two detection readings (SRRVRR.ps1 adds each with Add-SrrEvent). The spill: gpuSpill changing; the AI
