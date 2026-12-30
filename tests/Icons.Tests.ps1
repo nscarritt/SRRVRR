@@ -18,6 +18,39 @@ BeforeAll {
     }
 }
 
+Describe 'T159 bookmarks keep the SRRVRR mark' {
+    It 'T159-01 the icons, /favicon.ico and the manifest are cached for a day, with nosniff' {
+        foreach ($p in '/img/srrvrr-32.png', '/img/plex.svg', '/favicon.ico', '/manifest.webmanifest') {
+            $r = Invoke-Route $p
+            $r.Status | Should -Be 200 -Because $p
+            $r.Headers['Cache-Control'] | Should -Be 'max-age=86400' -Because $p
+            $r.Headers['X-Content-Type-Options'] | Should -Be 'nosniff' -Because $p
+        }
+    }
+    It 'T159-02 the page, its code, the live data and misses stay no-store' {
+        foreach ($p in '/', '/app.js', '/style.css', '/stats', '/history', '/events', '/img/nope.png') {
+            $r = Invoke-Route $p
+            $r.Headers['Cache-Control'] | Should -Be 'no-store' -Because $p
+        }
+        (Invoke-Route '/img/nope.png').Status | Should -Be 404 -Because 'a missing image is not found, not a server error'
+        $ctx = @{ State = @{ ready = $true; hostName = 'ALEXANDRIA' }; WebRoot = (Join-Path $script:Root 'web'); Identity = $script:Identity; Port = 8091
+            BootTime = [DateTimeOffset]::UtcNow; Clock = { [DateTimeOffset]::UtcNow }; LogError = { param($m) } }
+        $post = Invoke-SrrRoute -Method POST -Path '/stats' -Query @{} -Headers @{ Host = 'localhost:8091' } -Body '' -RemoteAddress '127.0.0.1' -LocalPort 8091 -Context $ctx
+        $post.Headers['Cache-Control'] | Should -Be 'no-store'
+    }
+    It 'T159-03 the page head lists the PNG icon first, then /favicon.ico; favicon.ico holds 16, 32 and 48 pixel images' {
+        $html = Get-Content -Raw (Join-Path $script:Root 'web\index.html')
+        $iPng = $html.IndexOf('<link rel="icon" href="/img/srrvrr-32.png"')
+        $iIco = $html.IndexOf('<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">')
+        $iPng | Should -BeGreaterThan -1
+        $iIco | Should -BeGreaterThan $iPng
+        $b = [IO.File]::ReadAllBytes((Join-Path $script:Root 'web\favicon.ico'))
+        $n = [int]$b[4] + 256 * [int]$b[5]
+        $sizes = @(0..($n - 1) | ForEach-Object { $w = [int]$b[6 + 16 * $_]; if ($w -eq 0) { 256 } else { $w } } | Sort-Object)
+        ($sizes -join ',') | Should -Be '16,32,48'
+    }
+}
+
 Describe 'T114 the SRRVRR mark' {
     It 'T114-01 every PNG exists and is square at its stated size' {
         foreach ($n in @{ 'srrvrr-32.png' = 32; 'srrvrr-180.png' = 180; 'srrvrr-192.png' = 192; 'srrvrr-512.png' = 512; 'srrvrr-512-maskable.png' = 512 }.GetEnumerator()) {
@@ -68,11 +101,11 @@ Describe 'T114 the SRRVRR mark' {
         (New-WebManifest '' | ConvertFrom-Json).name | Should -Be 'SRRVRR'
         (New-WebManifest 'One' | ConvertFrom-Json).name | Should -Not -Be (New-WebManifest 'Two' | ConvertFrom-Json).name
     }
-    It 'T114-07 /manifest.webmanifest uses the page''s name, is never cached, and obeys the Host check' {
+    It 'T114-07 /manifest.webmanifest uses the page''s name, is cached for a day, and obeys the Host check' {
         $r = Invoke-Route '/manifest.webmanifest'
         $r.Status | Should -Be 200
         $r.ContentType | Should -Match '^application/manifest\+json'
-        $r.Headers['Cache-Control'] | Should -Be 'no-store'
+        $r.Headers['Cache-Control'] | Should -Be 'max-age=86400'
         ($r.Body | ConvertFrom-Json).name | Should -Be 'ALEXANDRIA'
         (Invoke-Route '/manifest.webmanifest' @{ Host = 'localhost:8091' } @{ ready = $true }).Status | Should -Be 200
         (Invoke-Route '/manifest.webmanifest' @{ Host = 'evil.example' }).Status | Should -Be 421

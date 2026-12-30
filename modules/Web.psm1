@@ -7,18 +7,20 @@
 # one message).
 
 # The only files ever served, by URL path. File paths are never built from more of the URL than a checked name.
+# Cache: 'no-store' for the page and its code (a cached app.js would mix versions after an update); 'max-age=86400' for
+# the mark (bookmarks store the page icon only when it is cacheable, v1.6.0 D3).
 $script:StaticTable = @{
-    '/'          = @{ File = 'index.html'; ContentType = 'text/html; charset=utf-8' }
-    '/app.js'    = @{ File = 'app.js'; ContentType = 'application/javascript' }
-    '/style.css' = @{ File = 'style.css'; ContentType = 'text/css' }
-    '/favicon.ico' = @{ File = 'favicon.ico'; ContentType = 'image/x-icon' }
+    '/'          = @{ File = 'index.html'; ContentType = 'text/html; charset=utf-8'; Cache = 'no-store' }
+    '/app.js'    = @{ File = 'app.js'; ContentType = 'application/javascript'; Cache = 'no-store' }
+    '/style.css' = @{ File = 'style.css'; ContentType = 'text/css'; Cache = 'no-store' }
+    '/favicon.ico' = @{ File = 'favicon.ico'; ContentType = 'image/x-icon'; Cache = 'max-age=86400' }
 }
 $script:ImageTypes = @{ svg = 'image/svg+xml'; png = 'image/png' }
 
 function Get-StaticRoute([string]$UrlPath) {
     if ($script:StaticTable.ContainsKey($UrlPath)) { return $script:StaticTable[$UrlPath] }
     if ($UrlPath -cmatch '^/img/([a-z0-9-]+)\.(svg|png)$' -and $UrlPath.Length -le 128) {
-        return @{ File = "img\$($matches[1]).$($matches[2])"; ContentType = $script:ImageTypes[$matches[2]] }
+        return @{ File = "img\$($matches[1]).$($matches[2])"; ContentType = $script:ImageTypes[$matches[2]]; Cache = 'max-age=86400' }
     }
     $null
 }
@@ -289,7 +291,7 @@ function Invoke-SrrRoute {
         if ($Method -ne 'GET') { return New-Result 405 'text/plain; charset=utf-8' 'Method not allowed' }
         if ($Path -eq '/manifest.webmanifest') {
             $mname = if ($Context.State -and $Context.State.ContainsKey('hostName')) { [string]$Context.State['hostName'] } else { 'SRRVRR' }
-            return New-Result 200 'application/manifest+json; charset=utf-8' (New-WebManifest $mname)
+            return New-Result 200 'application/manifest+json; charset=utf-8' (New-WebManifest $mname) @{ 'X-Content-Type-Options' = 'nosniff'; 'Cache-Control' = 'max-age=86400' }
         }
         if ($Path -eq '/stats') {
             $doc = New-StatsSnapshot -State $Context.State -BootTime $Context.BootTime -Now (& $Context.Clock)
@@ -306,12 +308,15 @@ function Invoke-SrrRoute {
         $route = Get-StaticRoute $Path
         if (-not $route) { return New-Result 404 'text/plain; charset=utf-8' 'Not found' }
         $file = Join-Path $Context.WebRoot $route.File
+        # An /img/ name no file has (an old link, a probe: the name comes from the URL) is a plain 404. A fixed page file
+        # that is missing (app.js, style.css) stays a 500 with an error-log line below: that is a broken install.
+        if ($route.File.StartsWith('img\') -and -not (Test-Path -LiteralPath $file -PathType Leaf)) { return New-Result 404 'text/plain; charset=utf-8' 'Not found' }
         try { $bytes = Read-StaticFile $file }
         catch {
             Write-RouteError $Context "Couldn't read the page file web\$($route.File): $($_.Exception.Message)"
             return New-Result 500 'text/plain; charset=utf-8' "SRRVRR couldn't read web\$($route.File). See the error log."
         }
-        New-Result 200 $route.ContentType $bytes
+        New-Result 200 $route.ContentType $bytes @{ 'X-Content-Type-Options' = 'nosniff'; 'Cache-Control' = $route.Cache }
     } catch {
         Write-RouteError $Context "Error answering $Method ${Path}: $($_.Exception.Message)"
         New-Result 500 'text/plain; charset=utf-8' 'SRRVRR had an error answering this request. See the error log.'
