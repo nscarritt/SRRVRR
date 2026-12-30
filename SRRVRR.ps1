@@ -239,6 +239,7 @@ Import-Module -Name (Join-Path $PSScriptRoot 'modules\Settings.psm1') -Force
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\Web.psm1') -Force
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\Counters.psm1') -Force   # Get-TracerLogEntry, for the watcher
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\Workstation.psm1') -Force   # the Workstation role (v0.10.0)
+Import-Module -Name (Join-Path $PSScriptRoot 'modules\GpuStock.psm1') -Force   # the GPU's stock top clock (v1.6.0, #176)
 $loaded = if ($PSBoundParameters.ContainsKey('Port')) { Import-SrrSettings -Folder $PSScriptRoot -Port $Port } else { Import-SrrSettings -Folder $PSScriptRoot }
 foreach ($n in $loaded.Notes) { if ($n.Level -eq 'Warning') { Write-Status -Warning $n.Text } else { Write-Status $n.Text } }
 $settings = $loaded.Settings
@@ -562,6 +563,7 @@ if ($gpuVendor -eq 'nvidia') {
 # fields clocks_event_reasons, older ones clocks_throttle_reasons: ask once, here, and tell the slow sampler which.
 $smiPrefix = 'none'
 $smiMemTotal = $null   # the card's memory in bytes from nvidia-smi, when the Workstation could read it
+$gpuClockStock = $null   # the card's stock top clock in MHz (#176): the page colours the clock against it
 if ($rolePlan.Workstation -and $smiPath) {
     # Bounded to about 10 s in all: a wedged driver must not hold startup up.
     $probeClock = [Diagnostics.Stopwatch]::StartNew()
@@ -576,6 +578,13 @@ if ($rolePlan.Workstation -and $smiPath) {
         $smiPrefix = 'none'
     } else {
         $smiPrefix = Select-SmiPrefix -Event $eventQuery -Throttle $throttleQuery
+        # The stock top clock (#176): the top clock this probe reported, kept the first time this card is seen.
+        $detailQuery = if ($smiPrefix -eq 'clocks_event_reasons') { $eventQuery } elseif ($smiPrefix -eq 'clocks_throttle_reasons') { $throttleQuery } else { $null }
+        $probeDetail = if ($detailQuery) { ConvertFrom-SmiDetail -Lines ([string[]]$detailQuery.Lines) -GpuName $gpuLabel } else { $null }
+        $stock = Resolve-GpuStockClock -StatePath (Join-Path $data.Path 'state') -GpuName $gpuLabel -MaxMhz $(if ($probeDetail) { $probeDetail.gpuClockMax } else { $null })
+        $gpuClockStock = $stock.Mhz
+        if ($stock.Error) { Write-SrrError 'startup' $stock.Error }
+        if ($gpuClockStock) { Write-Status ("GPU stock top clock: $gpuClockStock MHz (" + $(if ($stock.Source -eq 'new') { 'first seen now' } else { 'remembered' }) + ')') }
         # The card's full memory, in what is left of the same 10 s (Windows' figure is a little short).
         $memQuery = Invoke-SmiProbe -SmiPath $smiPath -Arguments @(Get-SmiMemoryArguments) -TimeoutMs ([int][Math]::Max(1, 10000 - $probeClock.ElapsedMilliseconds))
         if ($memQuery -and -not $memQuery.TimedOut -and $memQuery.ExitCode -eq 0) { $smiMemTotal = ConvertFrom-SmiMemoryTotal -Lines ([string[]]$memQuery.Lines) -GpuName $gpuLabel }
@@ -636,6 +645,7 @@ $state = [hashtable]::Synchronized(@{
 $gpuMemTotal = if (-not $gpu) { 0.0 } elseif ($smiMemTotal) { [double]$smiMemTotal } else { [double]$gpu.Dedicated }
 if ($rolePlan.Workstation) {
     $state.gpuMemTotal = $gpuMemTotal   # the picked GPU's dedicated size in bytes (0 without a GPU); the page scales the Video memory tile with it
+    $state.gpuClockStock = $gpuClockStock   # MHz or $null (#176)
     if ($gpu) {
         $gpuGb = $gpuMemTotal / 1GB
         $msg = [string]::Format([Globalization.CultureInfo]::InvariantCulture, 'Video memory: {0} {1} {2:0.#} GB, watching for spill (95% full and 1 GB shared)', $gpu.Name, [char]0x00B7, $gpuGb)

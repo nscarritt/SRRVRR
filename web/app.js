@@ -378,15 +378,39 @@ function vramTile(s) {
   return {value: gb(s.gpuMem || 0) + ' / ' + +(total / GiB).toFixed(1) + ' GB', sub: shared, spill: spill,
     title: spill ? 'Video memory is full and Windows is using shared (system) memory instead' : 'Dedicated video memory in use, of the card\'s total'};
 }
-// The GPU line's detail on a Workstation: "312 of 450 W . 2,610 MHz . fan 48%", leaving out what nvidia-smi did not give.
-function gpuDetailText(s) {
+// The clock against the card's stock top clock (#176, gpuClockStock: the top clock nvidia-smi reported the first time
+// SRRVRR saw the card): 'top' from 98% of it, 'over' above it (only possible overclocked), 'fire' from 5% above it,
+// else ''. Nothing without two usable numbers.
+function gpuClockLevel(clock, stock) {
+  if (typeof clock !== 'number' || typeof stock !== 'number' || !(clock > 0) || !(stock > 0) || !Number.isFinite(stock)) return '';
+  const r = clock / stock;
+  return r >= 1.05 ? 'fire' : r > 1 ? 'over' : r >= 0.98 ? 'top' : '';
+}
+const GPU_CLOCK_LEVELS = {top: {cls: 'warn', says: 'at 98% of it or more'}, over: {cls: 'bad', says: 'above it (overclocked)'}, fire: {cls: 'bad', says: '5% or more above it'}};
+// The GPU line's detail on a Workstation, in parts: power of its limit, the clock (with its colour class and hover,
+// #176) and the fan, leaving out what nvidia-smi did not give.
+function gpuDetailParts(s) {
   const has = v => v != null && !Number.isNaN(v), parts = [];
-  if (has(s.gpuPower)) parts.push(s.gpuPower + (has(s.gpuPowerLimit) ? ' of ' + s.gpuPowerLimit : '') + ' W');
+  if (has(s.gpuPower)) parts.push({text: s.gpuPower + (has(s.gpuPowerLimit) ? ' of ' + s.gpuPowerLimit : '') + ' W'});
   const mhz = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  // The clock of its max (#175): "705 / 3,105 MHz"; with no usable max, the clock alone.
-  if (has(s.gpuClock)) parts.push(mhz(s.gpuClock) + (typeof s.gpuClockMax === 'number' && s.gpuClockMax > 0 ? ' / ' + mhz(s.gpuClockMax) : '') + ' MHz');
-  if (has(s.gpuFan)) parts.push('fan ' + s.gpuFan + '%');
-  return parts.join(' ' + String.fromCharCode(183) + ' ');
+  if (has(s.gpuClock)) {
+    // The clock of its max (#175): "705 / 3,105 MHz"; with no usable max, the clock alone.
+    let text = mhz(s.gpuClock) + (typeof s.gpuClockMax === 'number' && s.gpuClockMax > 0 ? ' / ' + mhz(s.gpuClockMax) : '') + ' MHz';
+    const stock = s.gpuClockStock, known = typeof stock === 'number' && stock > 0 && Number.isFinite(stock);
+    const lv = GPU_CLOCK_LEVELS[gpuClockLevel(s.gpuClock, stock)];
+    if (gpuClockLevel(s.gpuClock, stock) === 'fire') text += ' ' + String.fromCodePoint(0x1F525);
+    parts.push({text, cls: lv ? lv.cls : '', title: known ? 'Stock top clock ' + mhz(stock) + ' MHz' + (lv ? ': ' + lv.says : '') : ''});
+  }
+  if (has(s.gpuFan)) parts.push({text: 'fan ' + s.gpuFan + '%'});
+  return parts;
+}
+// The detail as text: "312 of 450 W . 2,610 / 3,105 MHz . fan 48%".
+function gpuDetailText(s) { return gpuDetailParts(s).map(p => p.text).join(' ' + String.fromCharCode(183) + ' '); }
+// The detail as markup for the page: the clock in a span (class clk, plus warn or bad) with the stock top on hover.
+function gpuDetailHtml(s) {
+  return gpuDetailParts(s).map(p => (p.cls || p.title)
+    ? '<span class="clk' + (p.cls ? ' ' + p.cls : '') + '" title="' + esc(p.title) + '">' + esc(p.text) + '</span>'
+    : esc(p.text)).join(' ' + String.fromCharCode(183) + ' ');
 }
 // The GPU tile's text (#175). name: the first line; detail: the second line ('' = hidden); title: the first line's hover.
 // On a Workstation with power, clock and fan readings the first line is the card's name alone, the readings go on the
@@ -400,9 +424,10 @@ function gpuLines(s, workstation) {
   const usage = s.hasGpu ? (s.gpuEngine ? String(s.gpuEngine).toUpperCase() + ' engine' + dot : '') + gb(s.gpuMem) + ' GB dedicated memory' : '';
   const full = !s.hasGpu ? 'No GPU counters on this machine' : card ? card + dot + usage : usage;
   const detail = workstation ? gpuDetailText(s) : '';
-  if (!detail) return {name: full, detail: '', title: ''};
-  if (!s.hasGpu) return {name: label || full, detail, title: label ? full : ''};
-  return {name: card || usage, detail, title: full};
+  if (!detail) return {name: full, detail: '', detailHtml: '', title: ''};
+  const detailHtml = gpuDetailHtml(s);
+  if (!s.hasGpu) return {name: label || full, detail, detailHtml, title: label ? full : ''};
+  return {name: card || usage, detail, detailHtml, title: full};
 }
 // Why the card is held back: Hot first, then Power limit, then Slowed; nothing when it is not.
 function gpuBadge(limits) {
@@ -941,7 +966,7 @@ function renderStats(v, s) {
   // Workstation: the card's name, then power, clock and fan on a second line (#175); and why the card is held back.
   const gl = gpuLines(s, wk.vram), badge = wk.vram ? gpuBadge(s.gpuLimits) : '';
   $('gpuS').textContent = gl.name; $('gpuS').title = gl.title;
-  $('gpuD').textContent = gl.detail; $('gpuD').hidden = !gl.detail;
+  showKey($('gpuD'), gl.detailHtml);   // markup (the clock's colour, #176), set only when it changes so its hover stays
   $('gpuBadge').textContent = badge; $('gpuBadge').hidden = !badge;
   $('vramCard').hidden = !wk.vram;
   if (wk.vram) {
