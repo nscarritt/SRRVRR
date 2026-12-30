@@ -1091,7 +1091,7 @@ Design: `docs\specs\2026-12-13-srrvrr-side-by-side-design.md`. T128-01 to T128-0
 | T133-08 | AL2 | M | Cause a reading to fail (on a PC without the temperature driver) and a problem to end | The Discord notice names the reading and the cause; the end of a problem is a green OK in the right channel, with the SRRVRR logo as the avatar | - |
 | T133-09 | AL4 | U | `Resolve-ValheimOffline` for Valheim offline with no stop request, one 9 min 59 s and one 10 min 1 s old, one from the future, and for Plex, a back event and an event with no data | Error unless the Stop button ran in the last 10 minutes; anything else unchanged | - |
 | T133-10 | AL4 | U | `Get-ShutdownVerdict` before and after the boot time, with and without an unexpected-shutdown log | killed, power-loss or restart | - |
-| T133-11 | AL4 | U | The running marker: write, read, remove, a bad file, a bad folder | Round trip; never a throw | - |
+| T133-11 | AL4 | U | The running marker: write, read, remove, a bad file, a bad folder (one under a file, and one on a drive letter the machine is checked not to have) | Round trip; never a throw | - |
 | T133-12 | AL4 | U | `Get-EventTypes` for crashed, unclean-shutdown and valheim-offline-unexpected | Error (flag), bannered, logged | - |
 | T133-13 | AL4 | U | `bannerFor` for the three new types | Titles that say what happened, with the reason and exit code | - |
 | T133-14 | AL4 | M | Stop SRRVRR with its Stop shortcut; then end its process from Task Manager and start it again; then stop Valheim with the page's button and again from the game's console | The shortcut: a warning. The killed process: an Error on the next start, naming it. The button: a warning. The console: an Error, in the Valheim channel | - |
