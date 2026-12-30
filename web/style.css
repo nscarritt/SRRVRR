@@ -54,12 +54,13 @@ td.offline{text-align:left;color:var(--muted)}
 .gicon{width:32px;height:32px;border-radius:4px;display:block;background:center/contain no-repeat}
 /* Game graphs (#150): a tile per number, each with its label, value and a 60-second graph; FPS is a text line under them */
 /* The tiles and the FPS line are centred on the whole card: the negative margin takes them under the icon (32px + 12px gap) */
-.gtiles{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:6px 0 4px -44px}
+.gtiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:6px 0 4px -44px}
+.gnarrow .gtiles{grid-template-columns:repeat(2,minmax(0,1fr))}
 .gfps{text-align:center;margin-left:-44px}
-.gtile{border:1px solid var(--border);border-radius:6px;padding:4px 8px 3px;min-width:112px;cursor:default}
+.gtile{border:1px solid var(--border);border-radius:6px;padding:4px 8px 3px;cursor:default}
 .gl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .gv{font-weight:600}.gv .sub{font-weight:400}
-.spark{display:block;width:96px;height:22px;margin-top:2px;overflow:visible}
+.spark{display:block;width:100%;height:32px;margin-top:2px;overflow:visible}
 .spark-cpu{color:var(--cpu)}.spark-mem{color:var(--mem)}.spark-gpu,.spark-vram{color:var(--gpu)}.spark-fps{color:var(--rx)}
 .spark .ln{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
 .spark .ar{fill:currentColor;fill-opacity:.18;stroke:none}

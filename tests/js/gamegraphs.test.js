@@ -1,4 +1,4 @@
-// T150-08 to T150-14: the Game card's tiles and graphs in web/app.js, run under Node (node --test tests/js).
+// T150-08 to T150-14 and T157-01 to T157-03: the Game card's tiles and graphs in web/app.js, run under Node (node --test tests/js).
 // Loaded as game.test.js does: app.js runs its page code on load in a sandbox of harmless stand-ins.
 'use strict';
 const test = require('node:test');
@@ -63,17 +63,17 @@ const withTrend = (trend) => Object.assign({}, fixture.games[0], {trend});
 const trendOf = n => ({fps: new Array(n).fill(80), cpu: new Array(n).fill(4), gpu: new Array(n).fill(34), mem: new Array(n).fill(1e10), vram: new Array(n).fill(2e10)});
 const DOT = ' ' + String.fromCharCode(183) + ' ';
 
-test('T150-08 gameSpark of 60 values on cpu: M0,20 to 96,2, and 150 is drawn as 100', () => {
+test('T150-08 gameSpark of 60 values on cpu: M0,30 to 96,2, and 150 is drawn as 100', () => {
   const v = []; for (let i = 0; i < 60; i++) v.push(i * 100 / 59);
   const svg = page.gameSpark(v, 'cpu');
   const d = dOf(svg);
-  assert.ok(d.startsWith('M0,20'));
+  assert.ok(d.startsWith('M0,30'));
   assert.ok(/96,2$/.test(d));
   assert.deepStrictEqual(dotOf(svg), [96, 2]);
-  assert.deepStrictEqual(ys(dOf(page.gameSpark([0, 150], 'cpu'))), [20, 2]);
-  assert.ok(svg.startsWith('<svg class="spark spark-cpu" viewBox="0 0 96 22" width="96" height="22" aria-hidden="true">'));
-  assert.ok(svg.includes('<path class="ar" d="M0,22L'));
-  assert.ok(svg.includes('<line class="mk" x1="0" x2="0" y1="0" y2="22"/>'));
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([0, 150], 'cpu'))), [30, 2]);
+  assert.ok(svg.startsWith('<svg class="spark spark-cpu" viewBox="0 0 96 32" width="96" height="32" aria-hidden="true">'));
+  assert.ok(svg.includes('<path class="ar" d="M0,32L'));
+  assert.ok(svg.includes('<line class="mk" x1="0" x2="0" y1="0" y2="32"/>'));
 });
 
 test('T150-09 a short history fills from the right; 1 value or all null draws no line and keeps the size', () => {
@@ -99,16 +99,16 @@ test('T150-10 a null breaks the line and the fill: [5, 6, null, 7, 8] has exactl
 
 test('T150-11 the scales follow the data with a minimum span; the hover box text', () => {
   // A range wider than the minimum fills the graph.
-  assert.deepStrictEqual(ys(dOf(page.gameSpark([60, 90], 'fps'))), [20, 2]);
-  // CPU 3.2 to 9.4 spans 10 points around its middle (1.3 to 11.3).
-  assert.deepStrictEqual(ys(dOf(page.gameSpark([3.2, 9.4], 'cpu'))), [16.6, 5.4]);
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([60, 90], 'fps'))), [30, 2]);
+  // CPU 3.2 to 9.4 spans 10 points around its middle (1.3 to 11.3): y 30 - 28 * 0.19 and 30 - 28 * 0.81.
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([3.2, 9.4], 'cpu'))), [24.7, 7.3]);
   // Idle CPU stays at the bottom, a busy GPU at the top (the 10 points kept inside 0 to 100).
-  assert.deepStrictEqual(ys(dOf(page.gameSpark([0, 0, 0], 'cpu'))), [20, 20, 20]);
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([0, 0, 0], 'cpu'))), [30, 30, 30]);
   assert.deepStrictEqual(ys(dOf(page.gameSpark([100, 100], 'gpu'))), [2, 2]);
   // A steady memory reading is a steady line in the middle; a 0.1 GB change inside 0.5 GB moves it only a little.
-  assert.deepStrictEqual(ys(dOf(page.gameSpark([1e10, 1e10], 'mem'))), [11, 11]);
+  assert.deepStrictEqual(ys(dOf(page.gameSpark([1e10, 1e10], 'mem'))), [16, 16]);
   const v = ys(dOf(page.gameSpark([10e9, 10.1e9], 'vram')));
-  assert.ok(v[0] > v[1] && v[0] < 14 && v[1] > 8);
+  assert.ok(v[0] > v[1] && v[0] < 19.5 && v[1] > 12.5);
   // The hover box: the newest reading by default, one under the pointer otherwise, with the low and high of the last 60 s.
   const g = withTrend(Object.assign(trendOf(2), {cpu: [3.2, 9.4]}));
   const now = page.gameTipAt(g, 'cpu', null);
@@ -147,11 +147,11 @@ test('T150-12 hostile trend data never throws, becomes gaps, keeps the last 60 a
   assert.ok(!bad.innerHTML.includes('NaN'));
   // All-equal negative values are a flat line in the middle; a range too large to compute is flat too. Never NaN.
   const flatNeg = page.gameSpark([-5, -5, -5], 'fps');
-  assert.deepStrictEqual(ys(dOf(flatNeg)), [11, 11, 11]);
+  assert.deepStrictEqual(ys(dOf(flatNeg)), [16, 16, 16]);
   assert.ok(!flatNeg.includes('NaN'));
   const huge = page.gameSpark([-1e308, 1e308], 'mem');
   assert.ok(!huge.includes('NaN'));
-  assert.deepStrictEqual(ys(dOf(huge)), [11, 11]);
+  assert.deepStrictEqual(ys(dOf(huge)), [16, 16]);
   assert.deepStrictEqual(page.gameTrendOf(withTrend({fps: [1, '2', null, NaN, Infinity, {}, true]})).fps, [1, null, null, null, null, null, null]);
   assert.deepStrictEqual(page.gameTrendOf(withTrend({fps: many})).fps, many.slice(-60));
   // Array.from: an array app.js makes itself belongs to the sandbox's realm, which deepStrictEqual tells apart from [].
@@ -245,4 +245,120 @@ test('T150-14 c gameMorph keeps every element: text, attributes and path d chang
   const x = tnode('#frag', [tnode('line', [], {'class': 'mk on', x1: '40'})]);
   page.gameMorph(x, tnode('#frag', [tnode('line', [], {'class': 'mk'})]), doc);
   assert.deepStrictEqual(x.childNodes[0].attrs, {'class': 'mk'});
+});
+
+// T157: graphs as wide as their tiles. The helpers are called without a width as before (96), or with the tile's measured width.
+test('T157-01 gameW clamps and rounds; gameSpark draws at the given width and falls back to 96', () => {
+  assert.strictEqual(page.gameW(240), 240);
+  assert.strictEqual(page.gameW(47.4), 96);
+  assert.strictEqual(page.gameW(2000.4), 2000);
+  [0, -5, NaN, Infinity, '300', undefined].forEach(x => assert.strictEqual(page.gameW(x), 96));
+  const v = []; for (let i = 0; i < 60; i++) v.push(i * 100 / 59);
+  const svg = page.gameSpark(v, 'cpu', 240);
+  assert.ok(svg.includes('width="240"'));
+  assert.ok(svg.includes('viewBox="0 0 240 32"'));
+  assert.ok(/240,2$/.test(dOf(svg)));
+  const dot = dotOf(svg);
+  assert.strictEqual(dot[0], 240);
+  assert.ok(dot[1] >= 2 && dot[1] <= 30);
+  ys(dOf(svg)).forEach(y => assert.ok(y >= 2 && y <= 30));
+  const zero = page.gameSpark(v, 'cpu', 0);
+  assert.ok(zero.includes('width="96"'));
+  assert.ok(zero.includes('viewBox="0 0 96 32"'));
+});
+
+test('T157-02 gameTipAt follows the drawn width; gameTilesHtml takes a width per graph', () => {
+  const g = withTrend(trendOf(60));
+  assert.strictEqual(page.gameTipAt(g, 'cpu', null, 240).x, 240);
+  assert.strictEqual(page.gameTipAt(g, 'cpu', 0, 240).x, 0);
+  assert.strictEqual(page.gameTipAt(g, 'cpu', null).x, 96);
+  const html = page.gameTilesHtml(g, {cpu: 300, mem: 0});
+  const widthOfKind = k => new RegExp('<svg class="spark spark-' + k + '" viewBox="0 0 [0-9]+ 32" width="([0-9]+)"').exec(html)[1];
+  assert.strictEqual(widthOfKind('cpu'), '300');
+  assert.strictEqual(widthOfKind('mem'), '96');
+  assert.strictEqual(widthOfKind('gpu'), '96');
+  assert.strictEqual(widthOfKind('vram'), '96');
+});
+
+// A card whose rows' graphs report the width widthOf(kind). Writes of a body that holds graphs are counted in sets.n and the
+// last body is kept; the body's querySelectorAll answers with one stand-in per graph found in its html.
+function measuredCard(widthOf) {
+  const sets = {n: 0};
+  const doc = {createElement(tag) {
+    const el = fakeEl(tag);
+    if (tag === 'div') {
+      const d = Object.getOwnPropertyDescriptor(el, 'innerHTML');
+      Object.defineProperty(el, 'innerHTML', {configurable: true, get: d.get, set(v) { if (String(v).indexOf('<svg class="spark') >= 0) sets.n++; d.set.call(this, v); }});
+      el.querySelectorAll = function () {
+        const out = [], re = /<svg class="spark spark-([a-z]+)"/g;
+        let m;
+        while ((m = re.exec(this.innerHTML)) !== null) {
+          const k = m[1];
+          out.push({getAttribute: n => (n === 'class' ? 'spark spark-' + k : null), getBoundingClientRect: () => ({width: widthOf(k), left: 0, right: widthOf(k)})});
+        }
+        return out;
+      };
+    }
+    return el;
+  }};
+  const el = fakeEl('div'); el.hidden = true; el.ownerDocument = doc;
+  return {el, sets};
+}
+const widthsIn = html => (html.match(/<svg class="spark [^"]*" viewBox="0 0 \d+ 32" width="\d+"/g) || []).map(x => /width="(\d+)"/.exec(x)[1]);
+
+test('T157-03 a row is redrawn once at its measured width, not for a change under 2 px, and a width of 0 stays at 96', () => {
+  const stats = Object.assign({}, fixture, {games: [withTrend(trendOf(5))]});
+  // Tiles 250 wide: drawn at 96, measured, redrawn once at 250; the same row again changes nothing.
+  let w = 250;
+  const a = measuredCard(() => w);
+  page.renderGameCard(a.el, stats, '');
+  assert.strictEqual(a.sets.n, 2);
+  assert.deepStrictEqual(widthsIn(a.el.innerHTML), ['250', '250', '250', '250']);
+  page.renderGameCard(a.el, stats, '');
+  assert.strictEqual(a.sets.n, 2);
+  // 251 is 1 px from the drawn 250: no redraw. 253 is 3 px: one redraw, then it is steady.
+  w = 251;
+  page.renderGameCard(a.el, stats, '');
+  assert.strictEqual(a.sets.n, 2);
+  assert.deepStrictEqual(widthsIn(a.el.innerHTML), ['250', '250', '250', '250']);
+  w = 253;
+  page.renderGameCard(a.el, stats, '');
+  assert.strictEqual(a.sets.n, 3);
+  page.renderGameCard(a.el, stats, '');
+  assert.strictEqual(a.sets.n, 3);
+  assert.deepStrictEqual(widthsIn(a.el.innerHTML), ['253', '253', '253', '253']);
+  // A tile with no width (hidden, not laid out) draws at 96 and is not redrawn.
+  const z = measuredCard(() => 0);
+  page.renderGameCard(z.el, stats, '');
+  page.renderGameCard(z.el, stats, '');
+  assert.strictEqual(z.sets.n, 1);
+  assert.deepStrictEqual(widthsIn(z.el.innerHTML), ['96', '96', '96', '96']);
+  // A tile that later reports 0 keeps the width it had.
+  w = 250;
+  const b = measuredCard(() => w);
+  page.renderGameCard(b.el, stats, '');
+  w = 0;
+  page.renderGameCard(b.el, stats, '');
+  assert.strictEqual(b.sets.n, 2);
+  assert.deepStrictEqual(widthsIn(b.el.innerHTML), ['250', '250', '250', '250']);
+});
+
+test('T157-03 the resize watcher redraws a card on show at its new width, and leaves a card hidden from outside hidden', () => {
+  const watchers = [];
+  const sb = Object.assign({}, sandbox, {module: {exports: {}}, ResizeObserver: class { constructor(cb) { watchers.push(cb); } observe() {} }});
+  vm.runInNewContext(source, sb);
+  const stats = Object.assign({}, fixture, {games: [withTrend(trendOf(5))]});
+  let w = 250;
+  const c = measuredCard(() => w);
+  c.el.getBoundingClientRect = () => ({width: 1000});
+  sb.renderGameCard(c.el, stats, '');
+  assert.strictEqual(c.el.hidden, false);
+  assert.strictEqual(watchers.length, 1, 'one watcher per card');
+  // The window is resized: the card on show is redrawn at its new width.
+  w = 300; watchers[0]();
+  assert.deepStrictEqual(widthsIn(c.el.innerHTML), ['300', '300', '300', '300']);
+  // The page hides the card (the copy now reports another role): the watcher fires as the card shrinks, and it stays hidden.
+  c.el.hidden = true; const before = c.sets.n; watchers[0]();
+  assert.strictEqual(c.el.hidden, true);
+  assert.strictEqual(c.sets.n, before, 'nothing redrawn');
 });

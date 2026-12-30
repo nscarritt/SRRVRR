@@ -9,6 +9,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Changed
+- **Game graphs fill their tiles.** The Game card's four tiles share the card's width equally (2 by 2 on a phone), and each 60-second graph is as wide as its tile and taller, redrawn when the window is resized. (#157)
+
 ## [1.5.1] - 2026-12-16
 
 ### Fixed
