@@ -144,6 +144,10 @@ administrator too, since only administrator can signal it then. It runs `SRRVRR.
 can also run yourself. Closing the window is a hard stop: it skips the save, so up to 5 minutes of
 history and the last log line can be lost.
 
+Clicking in SRRVRR's window does nothing: SRRVRR turns off the console's click-to-select, because an open
+selection makes Windows pause SRRVRR and the page stops updating. To copy text from the window, use the window
+menu (click the icon at the top left, then Edit > Mark), and press Esc when done: SRRVRR is paused until then.
+
 ### CPU and memory temperatures
 
 Windows has no built-in way to read the processor's or memory's temperature, so SRRVRR uses two

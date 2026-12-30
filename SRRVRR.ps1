@@ -223,6 +223,14 @@ try {
     Write-SrrLog 'INFO' 'srrvrr' ('Window icon: ' + (Set-SrrWindowIcon -IconPath (Join-Path $PSScriptRoot 'SRRVRR.ico')))
 } catch { Write-SrrLog 'INFO' 'srrvrr' ('Window icon: failed: ' + $_.Exception.Message) }
 
+# --- Click-to-select off (v1.6.0, #173) ---------------------------------------
+# A click in this window would start a text selection, and Windows pauses SRRVRR until it is cleared, freezing the
+# page. Copying still works from the window menu (Edit > Mark). Never stops startup: the result is one log line.
+try {
+    Import-Module -Name (Join-Path $PSScriptRoot 'modules\ConsoleMode.psm1') -Force -ErrorAction Stop
+    Write-SrrLog 'INFO' 'srrvrr' ('Click-to-select: ' + (Disable-SrrQuickEdit))
+} catch { Write-SrrLog 'INFO' 'srrvrr' ('Click-to-select: failed: ' + $_.Exception.Message) }
+
 # --- Settings -----------------------------------------------------------------
 Set-Step 'Reading settings'
 # Defaults, replaced by anything set in SRRVRR.config.psd1. That file is not part of the code (see .gitignore),
