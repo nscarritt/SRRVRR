@@ -9,6 +9,8 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-29
+
 ### Added
 - **The SRRVRR mark on SRRVRR's window.** The console window SRRVRR runs in shows the SRRVRR mark on the taskbar and title bar instead of the console icon. A window hosted by Windows Terminal keeps the terminal's icon. (#158)
 - **SRRVRR Control.** A small window (`SRRVRR Control.ps1`, with a desktop shortcut) shows whether SRRVRR is running and has Start, Restart and Stop buttons, with progress and a log while each runs out of sight. On a Workstation, Start first installs the newest release from GitHub: the settings, history and logs are kept, the replaced files are backed up under `backup\` (the last 3 kept) and every copied file is checked by SHA-256. The README gains a Recovery section. (#160)
@@ -574,7 +576,8 @@ First version, as "System Monitor".
 - `-OpenFirewall` switch to add a Windows Firewall rule limited to the local network.
 - README with setup and troubleshooting.
 
-[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/nscarritt/SRRVRR/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/nscarritt/SRRVRR/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/nscarritt/SRRVRR/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/nscarritt/SRRVRR/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/nscarritt/SRRVRR/compare/v1.3.0...v1.4.0
