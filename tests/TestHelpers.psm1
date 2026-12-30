@@ -8,9 +8,14 @@ function Get-RepoRoot {
     $script:RepoRoot
 }
 
+# %TEMP%\srrvrr-tests in its long form. On some machines (GitHub's runners) TEMP is an 8.3 short name (a folder such as
+# PROGRA~1 instead of Program Files), while the code under test expands paths with GetFullPath, so paths the tests built
+# from the short form would never match.
+function Get-TestDataRoot { Join-Path ([IO.Path]::GetFullPath($env:TEMP)) 'srrvrr-tests' }
+
 # A fresh folder under %TEMP%\srrvrr-tests for one test; Remove-TestDataPath deletes only folders under it.
 function New-TestDataPath {
-    $root = Join-Path $env:TEMP 'srrvrr-tests'
+    $root = Get-TestDataRoot
     $path = Join-Path $root ([guid]::NewGuid().ToString('n'))
     New-Item -ItemType Directory -Force -Path (Join-Path $path 'state') | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $path 'logs') | Out-Null
@@ -18,7 +23,7 @@ function New-TestDataPath {
 }
 
 function Remove-TestDataPath([string]$Path) {
-    $root = Join-Path $env:TEMP 'srrvrr-tests'
+    $root = Get-TestDataRoot
     if ($Path -and $Path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $Path)) {
         Remove-Item -LiteralPath $Path -Recurse -Force
     }
