@@ -98,9 +98,10 @@ card's dedicated memory in use of its total (e.g. "17.8 / 24 GB"), the shared (s
 and a graph of both. When the dedicated memory has been 95% full for 10 seconds and 1 GB or more of shared memory
 is in use, the tile shows **Spilling into RAM** in amber: Windows has run out of video memory and is borrowing
 system memory, which makes work on the GPU slow. It clears when the dedicated memory has stayed below 90% (or
-shared memory below 0.5 GB) for 30 seconds. On an NVIDIA card the GPU line also shows power (of the card's limit),
-the clock and the fan, e.g. "312 of 450 W · 2,610 MHz · fan 48%", and an amber badge says why the card is being
-held back: **Hot**, **Power limit** or **Slowed**. These come from `nvidia-smi` every 5 seconds; a part the
+shared memory below 0.5 GB) for 30 seconds. On an NVIDIA card the GPU tile names the card on its first line
+(e.g. "NVIDIA GeForce RTX 4090"; hover for its engine and memory in use) and shows on a second line its power (of
+the card's limit), its clock (of its maximum) and the fan, e.g. "312 of 450 W · 2,610 / 3,105 MHz · fan 48%", and an
+amber badge says why the card is being held back: **Hot**, **Power limit** or **Slowed**. These come from `nvidia-smi` every 5 seconds; a part the
 driver doesn't report is left out. A PC with no GPU counters shows "n/a" for video memory.
 
 The page follows your system's light/dark theme and works on phones.
@@ -873,7 +874,7 @@ unknown" rather than "No alerts", and when the list was cut short by a flood of 
 restarts unknown". Every graph also shows the alerts in its range as small markers: amber for a
 warning, red for a flag and gray for information (Maintenance on and off, a restart); hover a marker for its text
 (markers a few pixels apart are one, and its text lists them all). The GPU graph gains a dashed temperature line and,
-on a Workstation, a dotted power line (as a percentage of the card's power limit), named in a note under the GPU tile.
+on a Workstation, a dotted power line (as a percentage of the card's power limit), named in a note under the GPU tile (on a Workstation, at the right of the power, clock and fan line).
 When Plex or Valheim is watched, an Activity graph shows Plex streams, Plex transcodes and Valheim players as step
 lines, with a key naming each.
 

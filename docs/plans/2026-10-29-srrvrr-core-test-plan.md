@@ -806,7 +806,7 @@ Files: `tests\Counters.Tests.ps1`, `tests\Workstation.Tests.ps1` (region 91), `t
 | T91-10 | AL1 | U | `Get-EventTypes` | `vram-spill` warn, banner, logged; `vram-spill-ended` info, no banner, logged | - |
 | T91-11 | AL1 | U | `Get-WorkstationEvents`: gpuSpill false to true (dedicated 23.1 GiB, shared 2.04 GiB); true to false; Old `$null`; unchanged; missing on either side | One `vram-spill`, Data dedicatedGb 23.1 and sharedGb 2.0, Key `vram-spill`; one `vram-spill-ended`; nothing for the other three | - |
 | T91-12 | VG4 | J | `vramTile` with 17.8 of 24 GiB and 0.1 GiB shared; spilling; `gpuMemTotal` 0 and missing | value `17.8 / 24 GB`, sub `shared 0.1 GB`, spill false; spill true with the badge text `Spilling into RAM`; value `n/a` | - |
-| T91-13 | VG4 | J | `gpuDetailText` with every field; without the limit; all missing; `gpuBadge` with `['power']`, `['power','thermal']`, `['slowed']`, `[]` | `312 of 450 W`, dot, `2,610 MHz`, dot, `fan 48%`; `312 W` first; `''`; `Power limit`, `Hot`, `Slowed`, `''` | - |
+| T91-13 | VG4 | J | `gpuDetailText` with every field; without the limit; without a usable max (#175); all missing; `gpuBadge` with `['power']`, `['power','thermal']`, `['slowed']`, `[]` | `312 of 450 W`, dot, `2,610 / 3,105 MHz` (`2,610 MHz` with no max), dot, `fan 48%`; `312 W` first; `''`; `Power limit`, `Hot`, `Slowed`, `''` | - |
 | T91-14 | AL3 | J | `bannerFor` for `vram-spill` and `vram-spill-ended` | Title `Video memory full: spilling into RAM` with line `Work on the GPU will be slow`; `Video memory no longer spilling` | - |
 | T91-15 | VG1 | J | `fillFromHistory` with the two lines; `pushReading` with and without `gpuShared` | Both lines filled; GiB values pushed; `null` for both when `gpuShared` is missing | - |
 | T91-16 | VG1, VG3, AD1 | K | A Workstation test build | `/stats` has `gpuMemTotal`, `gpuShared`, `gpuSpill`; with nvidia-smi present, the detail fields and the log line `nvidia-smi detail fields:`; the `Video memory:` line when there is a GPU | NTB |
@@ -1289,6 +1289,19 @@ Files: `tests\ConsoleMode.Tests.ps1`.
 | T173-03 | CS1 | I | A real minimized console window running a child script that imports the module and calls it | `off` or `already off`, and the window's input mode has 0x40 clear and 0x80 set; skipped on `no console` | - |
 | T173-04 | CS2 | S | `SRRVRR.ps1` | One call to `Disable-SrrQuickEdit`, inside a `try`, after the log module import and before `Set-Step 'Reading settings'`; its result logged; the `Steps` count still 8 | - |
 | T173-05 | CS1 | M | The test build started from SRRVRR Control on the dev PC; a click and a drag in SRRVRR's window | No selection, the title has no "Select", the page keeps updating; `Click-to-select: off` in the log | NTB |
+
+### 6.41 #175 The GPU tile names the card on a Workstation (v1.6.0)
+
+Files: `tests\js\workstation.test.js` (T91-13 changes with it).
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T175-01 | GN1 | J | `gpuLines` of a Workstation reading with an RTX 4090, power, clock, max and fan | Name `NVIDIA GeForce RTX 4090`; second line `45 of 450 W`, dot, `705 / 3,105 MHz`, dot, `fan 30%`; hover the full line with engine and memory | - |
+| T175-02 | GN1 | J | `gpuLines` of a Server reading; a Workstation reading drawn without Workstation cards; a Workstation with no `nvidia-smi` fields; no GPU; `nvidia-smi` readings with no Windows GPU counters, with and without a name | One line as before #175 and no second line in the first four; `No GPU counters on this machine`; with readings and no counters, the name (or the no-counters text) then the readings, the no-counters text on hover | - |
+| T175-03 | GN1 | J | `gpuLabel` missing, null, empty, blanks, a number, an object, an array; a PreferredGpu note; a name with spaces round it | The engine and memory line as the name; the note kept (`..., showing NVIDIA GeForce RTX 4090`); the name trimmed | - |
+| T175-04 | GN1 | S | `web\index.html`, `web\style.css`, `web\app.js` | Two text lines in the GPU tile: `gpuS`, then one line holding the hidden `gpuD` and the hidden `gpuKey`; the line gone when both are hidden; after readings, the key pushed right behind a 1 px border-colour rule; app.js writes `gpuD` | - |
+| T175-05 | GN1 | J | A view's `render` of a Workstation reading, then one without `nvidia-smi` fields; of a Server reading | `gpuS` the name with the full line as hover, `gpuD` the readings and shown; then one line, no hover, `gpuD` empty and hidden; the Server one line, `gpuD` hidden | - |
+| T175-06 | GN1 | M | The test build in the browser on the dev PC, at desktop and phone widths | The GPU tile reads the card's name, then the readings with the clock as now / max and the graph key at the right behind a rule, the tile as tall as the CPU tile, nothing cut off; the hover shows the full line | NTB |
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1573,8 +1586,9 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | GL1 | Stopped game (v1.6.0), D6 | A stopped game stays 75 s of the host's clock with its numbers at 0 and its graphs winding down, then goes; a restart, another host or an older reading drops it | T171-01 to T171-03 |
 | CS1 | Click-to-select (v1.6.0), D7 | SRRVRR turns QuickEdit off on its console input, keeping the other mode bits, and never throws | T173-01 to T173-03, T173-05 |
 | CS2 | Click-to-select (v1.6.0), D7 | One call at startup before the first step, logged, with no new step | T173-04 |
+| GN1 | GPU name (v1.6.0), D8 | A Workstation's GPU tile with readings shows the card's name, then the readings with the clock as now / max; otherwise one line as before | T91-13, T175-01 to T175-06 |
 
-**Coverage of this table:** 255 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 17 for v1.6.0); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 256 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 18 for v1.6.0); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 
