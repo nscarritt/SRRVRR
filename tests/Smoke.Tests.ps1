@@ -486,7 +486,7 @@ Describe 'T91 a Workstation test build' -Tag 'Smoke' {
         if ($elevated -and -not $env:GITHUB_ACTIONS) { throw 'Run the smoke tests without administrator: an elevated test copy would change the live SRRVRR''s firewall rule.' }
         function Get-Stats([int]$Port) { (Invoke-TestRequest -Url "http://localhost:$Port/stats").Body | ConvertFrom-Json }
     }
-    It 'T91-16 /stats has gpuMemTotal, gpuShared and gpuSpill; with nvidia-smi the detail fields and their log line; with a GPU the Video memory line' {
+    It 'T91-16 /stats has gpuMemTotal, gpuShared, gpuSpill and gamesOk; with nvidia-smi the detail fields and their log line; with a GPU the Video memory line' {
         $port = Get-FreeTestPort
         $folder = New-Build 'HEAD' $port
         [IO.File]::WriteAllText((Join-Path $folder 'SRRVRR.config.psd1'), "@{`r`n    Port = $port`r`n    Role = 'Workstation'`r`n}`r`n")
@@ -494,7 +494,7 @@ Describe 'T91 a Workstation test build' -Tag 'Smoke' {
         try {
             $s = Get-Stats $port
             $names = @($s.PSObject.Properties.Name)
-            foreach ($k in 'gpuMemTotal', 'gpuShared', 'gpuSpill') { $names | Should -Contain $k }
+            foreach ($k in 'gpuMemTotal', 'gpuShared', 'gpuSpill', 'gamesOk') { $names | Should -Contain $k }
             $s.role | Should -Be 'workstation' -Because 'the build runs the Workstation role (#90)'
             $s.gpuSpill | Should -BeOfType [bool]
             $s.gpuShared | Should -BeGreaterOrEqual 0

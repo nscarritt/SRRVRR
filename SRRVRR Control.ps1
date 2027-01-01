@@ -33,6 +33,7 @@ try {
     switch ($Action) {
         'start'   { $result = Invoke-SrrControlStart -Folder $Folder -Clock $clock -Log $log -Progress $progress }
         'restart' { $result = Invoke-SrrControlRestart -Folder $Folder -Clock $clock -Log $log -Progress $progress }
+        'autorestart' { $result = Invoke-SrrControlRestart -Folder $Folder -Clock $clock -Log $log -Progress $progress -Automatic }
         'stop'    { $result = Invoke-SrrControlStop -Folder $Folder -Log $log -Progress $progress }
         'status'  { $result = $null }
         'update'  { $result = $null }
@@ -42,10 +43,10 @@ try {
         $Queue.Enqueue(@{ Kind = 'update'; Checked = ($null -ne $check); Tag = $(if ($check) { $check.Tag }) })
     }
     else { $Queue.Enqueue(@{ Kind = 'status'; Status = (Get-SrrControlStatus -Folder $Folder) }) }
-    if ($Action -in 'start', 'restart', 'stop') { $Queue.Enqueue(@{ Kind = 'done'; Action = $Action; Result = $result }) }
+    if ($Action -in 'start', 'restart', 'autorestart', 'stop') { $Queue.Enqueue(@{ Kind = 'done'; Action = $Action; Result = $result }) }
 } catch {
     $Queue.Enqueue(@{ Kind = 'log'; Text = ('{0}  Failed: {1}' -f (Get-Date -Format 'HH:mm:ss'), $_.Exception.Message) })
-    if ($Action -in 'start', 'restart', 'stop') { $Queue.Enqueue(@{ Kind = 'done'; Action = $Action; Result = 'failed' }) }
+    if ($Action -in 'start', 'restart', 'autorestart', 'stop') { $Queue.Enqueue(@{ Kind = 'done'; Action = $Action; Result = 'failed' }) }
 }
 '@
 
@@ -70,7 +71,12 @@ function Stop-ControlJob($Job) {
 }
 
 # Builds the window and wires it up. Returns the form (not shown). RunStart: press Start as soon as it is shown.
-function New-ControlWindow([string]$Folder, [switch]$RunStart) {
+# Now: the window's clock in seconds (tests move it forward).
+function New-ControlWindow([string]$Folder, [switch]$RunStart, [scriptblock]$Now) {
+    if (-not $Now) {
+        $since = [Diagnostics.Stopwatch]::StartNew()
+        $Now = { $since.Elapsed.TotalSeconds }.GetNewClosure()
+    }
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     # For the window's own use of the update decision and the version line.
@@ -79,11 +85,13 @@ function New-ControlWindow([string]$Folder, [switch]$RunStart) {
     $queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[object]'
     # Handlers are closures, which can't see this script's functions, so they call these copies.
     $startJob = ${function:Start-ControlJob}; $stopJob = ${function:Stop-ControlJob}
-    # Status reads have their own queue, dropped when an action starts: an answer from before it must not be acted on.
-    # Newest and Checked: the release check's last answer. Tried: a tag not to install by itself again until the next
-    # 30-minute check; Hold: the next release check's tag is such a tag (a Start or Restart just ran).
-    $ui = @{ Busy = $false; Job = $null; StatusJob = $null; StatusQueue = $null; Ticks = 0; UpdateJob = $null; UpdateWatch = $null
-        Status = $null; Newest = $null; Checked = $false; Tried = $null; Hold = $false }
+    # Status reads and release checks have their own queues, dropped when an action starts: an answer from before it
+    # must not be acted on. Newest and Checked: the release check's last answer. Readings: Update-SrrControlReadings.
+    # Auto: the tag an automatic restart is installing; Failed: the tags one did not install (never tried again while
+    # the window is open). Tried: a tag a Start or Restart just did not install, left alone until the next 30-minute
+    # check; Hold: the next release check's tag is such a tag.
+    $ui = @{ Busy = $false; Job = $null; StatusJob = $null; StatusQueue = $null; Ticks = 0; UpdateJob = $null; UpdateQueue = $null; UpdateWatch = $null
+        Status = $null; Readings = $null; Newest = $null; Checked = $false; Tried = $null; Hold = $false; Auto = $null; Failed = @{} }
 
     $form = New-Object Windows.Forms.Form
     $form.Text = 'SRRVRR Control'
@@ -131,14 +139,17 @@ function New-ControlWindow([string]$Folder, [switch]$RunStart) {
     $getAction = {
         $s = $ui.Status
         if (-not $s) { return 'none' }
-        Get-SrrControlUpdateAction -Role $s.Role -State $s.State -Installed $s.Installed -Newest $ui.Newest -Games $s.Games -Tried $ui.Tried
+        $seen = $ui.Readings
+        Get-SrrControlUpdateAction -Role $s.Role -State $s.State -Installed $s.Installed -Newest $ui.Newest -Games $s.Games `
+            -Tried (@($ui.Tried) + @($ui.Failed.Keys)) -AnsweringSec $(if ($seen) { $seen.AnsweringSec } else { 0 }) `
+            -QuietReads $(if ($seen) { $seen.QuietReads } else { 0 })
     }.GetNewClosure()
     $showVersion = {
         $s = $ui.Status
         if (-not $s) { return }
-        $note.Text = Get-SrrControlVersionLine -Installed $s.Installed -Newest $ui.Newest -Checked $ui.Checked -Action (& $getAction)
-        $newer = $ui.Newest -and $note.Text.StartsWith($ui.Newest + ' is out')
-        $note.ForeColor = if ($newer) { [Drawing.Color]::DarkGoldenrod } else { [Drawing.Color]::DimGray }
+        $note.Text = Get-SrrControlVersionLine -Installed $s.Installed -Newest $ui.Newest -Checked $ui.Checked -Action (& $getAction) `
+            -Failed $ui.Failed.ContainsKey([string]$ui.Newest)
+        $note.ForeColor = if ($note.Text -match ' is out| be installed ') { [Drawing.Color]::DarkGoldenrod } else { [Drawing.Color]::DimGray }
     }.GetNewClosure()
 
     $showStatus = {
@@ -153,8 +164,12 @@ function New-ControlWindow([string]$Folder, [switch]$RunStart) {
         if ($ui.Busy) { return }
         & $setBusy $true
         $ui.StatusQueue = $null
+        $ui.Readings = $null
+        # A release check still running answers for before this action: drop it, and check again afterwards.
+        if ($ui.UpdateQueue -and ($ui.UpdateJob -or -not $ui.UpdateQueue.IsEmpty)) { $ui.UpdateWatch = $null }
+        $ui.UpdateQueue = $null
         $bar.Value = 0
-        & $addLog ('{0}  {1}' -f (Get-Date -Format 'HH:mm:ss'), "--- $action ---")
+        & $addLog ('{0}  {1}' -f (Get-Date -Format 'HH:mm:ss'), "--- $($action -replace '^auto') ---")
         $ui.Job = & $startJob $action $Folder $queue
     }.GetNewClosure()
     foreach ($b in $btn.Values) { $b.Add_Click({ param($sender, $e) try { & $runAction $sender.Tag } catch { & $addLog ('Failed: ' + $_.Exception.Message); & $setBusy $false } }.GetNewClosure()) }
@@ -164,11 +179,20 @@ function New-ControlWindow([string]$Folder, [switch]$RunStart) {
     $timer.Add_Tick({
       # An error here must never reach Windows Forms (it would show a crash dialog): it goes to the log instead.
       try {
+        # Looked at before the queues are emptied, so a finished job's messages are all handled first.
+        $finished = @{}
+        foreach ($slot in 'Job', 'StatusJob', 'UpdateJob') { $finished[$slot] = [bool]($ui[$slot] -and $ui[$slot].Handle.IsCompleted) }
         $items = New-Object System.Collections.Generic.List[object]
         $item = $null
         while ($queue.TryDequeue([ref]$item)) { $items.Add($item) }
         $read = $false
-        if ($ui.StatusQueue) { while ($ui.StatusQueue.TryDequeue([ref]$item)) { $items.Add($item); if ($item.Kind -eq 'status') { $read = $true } } }
+        if ($ui.StatusQueue) {
+            while ($ui.StatusQueue.TryDequeue([ref]$item)) {
+                $items.Add($item)
+                if ($item.Kind -eq 'status') { $read = $true; $ui.Readings = Update-SrrControlReadings -Previous $ui.Readings -Status $item.Status -Now (& $Now) }
+            }
+        }
+        if ($ui.UpdateQueue) { while ($ui.UpdateQueue.TryDequeue([ref]$item)) { $items.Add($item) } }
         foreach ($item in $items) {
             switch ($item.Kind) {
                 'log'      { & $addLog $item.Text }
@@ -181,24 +205,30 @@ function New-ControlWindow([string]$Folder, [switch]$RunStart) {
                 }
                 'done'     {
                     & $addLog ('{0}  Result: {1}' -f (Get-Date -Format 'HH:mm:ss'), $item.Result); $bar.Value = 100
-                    # Start may have installed the newer release: check again as soon as the window is idle (also replacing
-                    # a check that was already running during the install and answered for the old version).
-                    if ($item.Action -in 'start', 'restart') {
+                    # Start may have installed the newer release: check again as soon as the window is idle.
+                    if ($item.Action -in 'start', 'restart', 'autorestart') {
                         $ui.UpdateWatch = $null
+                        if ($item.Action -eq 'autorestart') {
+                            # The action's own status read came just before: it says what the folder holds now.
+                            if ($ui.Auto -and -not (Test-SrrControlInstalled -Result $item.Result -Installed $ui.Status.Installed -Tag $ui.Auto)) { $ui.Failed[$ui.Auto] = $true }
+                            $ui.Auto = $null
+                        }
                         # The release check was part of it, so a release that is still not installed is not retried at once.
-                        if ($item.Result -notin 'already running', 'other copy') { $ui.Tried = $ui.Newest; $ui.Hold = $true }
+                        elseif ($item.Result -notin 'already running', 'other copy') { $ui.Tried = $ui.Newest; $ui.Hold = $true }
+                        & $showVersion
                     }
                 }
             }
         }
         # A finished action job frees the buttons (also when it died without reporting).
-        if ($ui.Job -and $ui.Job.Handle.IsCompleted) {
+        if ($finished.Job) {
             try { [void]$ui.Job.PS.EndInvoke($ui.Job.Handle) } catch { & $addLog ('Failed: ' + $_.Exception.Message) }
             & $stopJob $ui.Job; $ui.Job = $null
+            if ($ui.Auto) { $ui.Failed[$ui.Auto] = $true; $ui.Auto = $null }
             & $setBusy $false
         }
         foreach ($slot in 'StatusJob', 'UpdateJob') {
-            if ($ui[$slot] -and $ui[$slot].Handle.IsCompleted) { & $stopJob $ui[$slot]; $ui[$slot] = $null }
+            if ($finished[$slot]) { & $stopJob $ui[$slot]; $ui[$slot] = $null }
         }
         # Idle: the status every 3 seconds, the release check when opened and every 30 minutes.
         $ui.Ticks++
@@ -206,17 +236,18 @@ function New-ControlWindow([string]$Folder, [switch]$RunStart) {
             $ui.StatusQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[object]'
             $ui.StatusJob = & $startJob 'status' $Folder $ui.StatusQueue
         }
-        if (-not $ui.Busy -and -not $ui.UpdateJob -and (-not $ui.UpdateWatch -or $ui.UpdateWatch.Elapsed.TotalMinutes -ge 30)) {
-            # The 30-minute check (not the one after a button) allows another try.
-            if ($ui.UpdateWatch) { $ui.Tried = $null; $ui.Hold = $false }
-            $ui.UpdateWatch = [Diagnostics.Stopwatch]::StartNew()
-            $ui.UpdateJob = & $startJob 'update' $Folder $queue
+        if (-not $ui.Busy -and -not $ui.UpdateJob -and ($null -eq $ui.UpdateWatch -or ((& $Now) - $ui.UpdateWatch) -ge 1800)) {
+            # The 30-minute check (not the one after a button) allows another try after a button's failed one.
+            if ($null -ne $ui.UpdateWatch) { $ui.Tried = $null; $ui.Hold = $false }
+            $ui.UpdateWatch = & $Now
+            $ui.UpdateQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[object]'
+            $ui.UpdateJob = & $startJob 'update' $Folder $ui.UpdateQueue
         }
         # Install by itself, decided only on a status read that has just arrived.
         if ($read -and -not $ui.Busy -and (& $getAction) -eq 'install') {
             & $addLog ('{0}  {1} is out: installing it and restarting SRRVRR (no game is running).' -f (Get-Date -Format 'HH:mm:ss'), $ui.Newest)
-            $ui.Tried = $ui.Newest
-            & $runAction 'restart'
+            $ui.Auto = $ui.Newest
+            & $runAction 'autorestart'
         }
       } catch { try { & $addLog ('Failed: ' + $_.Exception.Message) } catch { $null = $_ } }
     }.GetNewClosure())

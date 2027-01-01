@@ -351,6 +351,45 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
         Get-GameGpuPercent -Pids @(100) -GpuByProcess $null | Should -Be 0
         Get-GameGpuPercent -Pids @(100, 101, 200) -GpuByProcess $by | Should -Be 100 -Because 'capped at 100'
     }
+    It 'T183-10 gamesOk is true only after a good game pass, and false when a pass or a folder lookup fails' {
+        $marked = @{ Running = 0; Path = 'C:\Steam'; Fail = $false }
+        $readers = @{
+            SteamPath = { $marked.Path }.GetNewClosure()
+            SteamApps = { if ($marked.Fail) { throw 'denied' }; @{ AppId = 892970; Name = 'Valheim'; Running = $marked.Running } }.GetNewClosure()
+            ReadText = { param($p) $null }; GameProcesses = { @() }; GameThreads = { param($p) @{} }
+            Counters = { $null }; WslProcess = { $null }; WslConfig = { $null }
+        }
+        $link = [hashtable]::Synchronized(@{ Games = @(); Gpu5 = @{ Sum = 0.0; N = 0 }; Seen = [hashtable]::Synchronized(@{}); Ok = $false })
+        $ctx = New-WorkstationContext -GpuLuid 'x_y' -Cores 4 -TotalRam ([double]8GB) -Readers $readers -GameLink $link
+        $state = @{}
+        $tick = { Invoke-GameFastTick -State $state -Link $link -GpuByProcess @{} -Fps @{} -FpsReader { $null } -NowMs 1 }
+        & $tick
+        $state.gamesOk | Should -BeExactly $false -Because 'no game pass has run yet'
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 1000
+        & $tick
+        $state.gamesOk | Should -BeExactly $true
+        $marked.Fail = $true
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 6000
+        $link.Ok | Should -BeExactly $false
+        & $tick
+        $state.gamesOk | Should -BeExactly $false
+        $marked.Fail = $false
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 11000
+        & $tick
+        $state.gamesOk | Should -BeExactly $true
+        # Steam marks an app but its folder can't be looked up (no Steam path): whether it runs is not known.
+        $marked.Running = 1; $marked.Path = ''
+        Invoke-WorkstationTick -State $state -Context $ctx -NowMs 16000
+        & $tick
+        $state.gamesOk | Should -BeExactly $false
+    }
+    It 'T183-11 SRRVRR starts with gamesOk false on a Workstation, and both samplers'' catches set it false' {
+        $main = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'SRRVRR.ps1'))
+        $main | Should -Match '\$state\.gamesOk = \$false'
+        $counters = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'modules\Counters.psm1'))
+        $counters | Should -Match '(?s)catch \{\s*\$State\.gamesOk = \$false\s*\$State\.games = @\(\)'
+        $counters | Should -Match '\$State\.error = \$_\.Exception\.Message\s+if \(\$Context\.GameLink\) \{ \$State\.gamesOk = \$false \}'
+    }
     It 'T140-11 Invoke-GameFastTick publishes the link''s rows with gpu and the FPS fields, without pids' {
         Mock -ModuleName Workstation Update-GameFps { @{ fpsState = 'ok'; fps = 82.04; frameMs = 12.071; low1 = 68.0; resX = 3440; resY = 1440; api = 'D3D11' } }
         $row = @{ appId = 892970; name = 'Valheim'; startedTs = [long]1765795680000; pids = [int[]]@(100, 101)

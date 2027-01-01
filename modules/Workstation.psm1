@@ -371,7 +371,7 @@ function Invoke-WorkstationTick {
         # A failed pass writes nothing, so the old rows would keep a closed game on the page (and game-stop never fire)
         # for as long as the failure lasts. Deliberate choice: show no game until a pass succeeds. The text of the error
         # is not logged, because it can hold a game's install folder.
-        try { $Context.GameLink.Games = @() } catch { $null = $_ }
+        try { $Context.GameLink.Ok = $false; $Context.GameLink.Games = @() } catch { $null = $_ }
         $labels.Add('game readings unavailable'); $details.Add('game readings unavailable')
     }
 
@@ -828,7 +828,8 @@ function New-GameWatch {
 # StartedTs is the earliest process start seen when it began, and stays. Each app's folder is resolved once and kept
 # (a clean "no manifest" too), but never an error or an empty SteamPath: those are tried again on the next pass. NowMs is only the start time to use when no process has a readable start time.
 function Update-GameSessions {
-    param([hashtable]$Watch, [object[]]$Running, [string]$SteamPath, [scriptblock]$ReadText, [object[]]$Processes, [long]$NowMs = 0)
+    # Report.Unknown is set when a marked app's folder couldn't be looked up: whether that game runs is not known.
+    param([hashtable]$Watch, [object[]]$Running, [string]$SteamPath, [scriptblock]$ReadText, [object[]]$Processes, [long]$NowMs = 0, [hashtable]$Report = $null)
     $live = @{}
     foreach ($app in @($Running)) {
         if ($null -eq $app) { continue }
@@ -836,7 +837,10 @@ function Update-GameSessions {
         if (-not $Watch.Folders.ContainsKey($id)) {
             $outcome = @{}
             $resolved = Resolve-SteamGameFolder -AppId $id -SteamPath $SteamPath -ReadText $ReadText -Outcome $outcome
-            if ($outcome.Error) { continue }   # could not tell (a locked file, no Steam path yet): not cached, asked again next pass
+            if ($outcome.Error) {   # could not tell (a locked file, no Steam path yet): not cached, asked again next pass
+                if ($null -ne $Report) { $Report.Unknown = $true }
+                continue
+            }
             $Watch.Folders[$id] = $resolved
         }
         $folder = $Watch.Folders[$id]
@@ -940,7 +944,8 @@ function Update-WorkstationGames {
         $steamPath = [string](& $readers.SteamPath)
         $procs = @(& $readers.GameProcesses)
     }
-    $sessions = @(Update-GameSessions -Watch $Context.GameWatch -Running $running -SteamPath $steamPath -ReadText $readers.ReadText -Processes $procs -NowMs $NowMs)
+    $report = @{ Unknown = $false }
+    $sessions = @(Update-GameSessions -Watch $Context.GameWatch -Running $running -SteamPath $steamPath -ReadText $readers.ReadText -Processes $procs -NowMs $NowMs -Report $report)
 
     $rows = New-Object System.Collections.Generic.List[object]
     $live = @{}
@@ -968,7 +973,10 @@ function Update-WorkstationGames {
         $link.Seen[[string]$s.AppId] = $true
     }
     foreach ($id in @($Context.HeldBack.Keys)) { if (-not $live.ContainsKey($id)) { $Context.HeldBack.Remove($id) } }
+    # Ok is /stats' gamesOk (the fast sampler publishes it). False is written before the rows and true after them.
+    if ($report.Unknown) { $link.Ok = $false }
     $link.Games = $rows.ToArray()   # a new array each pass: the fast sampler reads it whole
+    $link.Ok = -not $report.Unknown
 }
 
 # The fast sampler's pass for games: adds each game's GPU % and FPS to the link's rows and publishes $State.games.
@@ -983,6 +991,7 @@ function Invoke-GameFastTick {
     } finally { [System.Threading.Monitor]::Exit($Link.SyncRoot) }
     $out = New-Object System.Collections.Generic.List[object]
     $apps = @{}
+    $ok = [bool]$Link['Ok']   # read before the rows, and again after them: the slow sampler may write in between
     foreach ($row in @($Link.Games)) {
         if ($null -eq $row) { continue }
         $apps[[int]$row.appId] = $true
@@ -1008,7 +1017,10 @@ function Invoke-GameFastTick {
             $Trend.Clear()
         }
     }
+    $ok = $ok -and [bool]$Link['Ok']
+    if (-not $ok) { $State.gamesOk = $false }
     $State.games = $out.ToArray()
+    $State.gamesOk = $ok   # true: the games were read, so an empty list means no game runs
 }
 
 # game-start and game-stop between two detection readings, keyed by startedTs. No name or Steam app number in Data.

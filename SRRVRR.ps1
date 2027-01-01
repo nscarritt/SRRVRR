@@ -646,6 +646,7 @@ $gpuMemTotal = if (-not $gpu) { 0.0 } elseif ($smiMemTotal) { [double]$smiMemTot
 if ($rolePlan.Workstation) {
     $state.gpuMemTotal = $gpuMemTotal   # the picked GPU's dedicated size in bytes (0 without a GPU); the page scales the Video memory tile with it
     $state.gpuClockStock = $gpuClockStock   # MHz or $null (#176)
+    $state.gamesOk = $false   # true once the games have been read (#183): until then an empty games list means nothing
     if ($gpu) {
         $gpuGb = $gpuMemTotal / 1GB
         $msg = [string]::Format([Globalization.CultureInfo]::InvariantCulture, 'Video memory: {0} {1} {2:0.#} GB, watching for spill (95% full and 1 GB shared)', $gpu.Name, [char]0x00B7, $gpuGb)
@@ -657,7 +658,7 @@ if ($rolePlan.Workstation) {
 # the fast sampler adds to Gpu5, reads Games and publishes $state.games. Null on a Server.
 $gameLink = $null
 if ($rolePlan.Workstation) {
-    $gameLink = [hashtable]::Synchronized(@{ Games = @(); Gpu5 = @{ Sum = 0.0; N = 0 }; Seen = [hashtable]::Synchronized(@{}) })
+    $gameLink = [hashtable]::Synchronized(@{ Games = @(); Ok = $false; Gpu5 = @{ Sum = 0.0; N = 0 }; Seen = [hashtable]::Synchronized(@{}) })
     $steamPath = $null
     try { $steamPath = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath } catch { $steamPath = $null }
     $line = Get-SteamStartupLine -SteamPath ([string]$steamPath)
@@ -1098,6 +1099,7 @@ public static class SrrvrrSensorLoader {
             try { Invoke-WorkstationTick -State $state -Context $wsCtx -NowMs $wsClock.ElapsedMilliseconds -NowEpochMs ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) }
             catch {
                 $state.workstationError = 'workstation readings unavailable'
+                if ($workstation.GameLink) { $workstation.GameLink.Ok = $false }
                 if ($workstation.ErrorLog) { $workstation.ErrorLog.Enqueue("workstation: $($_.Exception.Message)") }
             }
         }

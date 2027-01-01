@@ -328,13 +328,12 @@ Describe 'T160-06 Start' {
         $sw.Elapsed.TotalSeconds | Should -BeLessThan 6
         ($Calls -join ',') | Should -Be 'launch'
     }
-    It 'T160-06 an install that fails part way stops Start, with the backup path in the message' {
+    It 'T160-06 an install that fails part way is logged with the backup path, and Start goes on' {
         # The folder's modules path is a file, so copying modules\X.psm1 fails after the backup was made.
         Write-Text (Join-Path $F 'modules') 'a file where a folder belongs'
-        $r = Invoke-SrrControlStart -Folder $F -Release $Rel @Common
-        $r | Should -Match '^failed: '
-        $r | Should -Match 'backup'
-        ($Calls -join ',') | Should -Be 'latest,download'
+        Invoke-SrrControlStart -Folder $F -Release $Rel @Common | Should -Be 'started'
+        ($Log -join "`n") | Should -Match 'update failed: .*backup'
+        ($Calls -join ',') | Should -Be 'latest,download,launch'
     }
     It 'T160-06 a launch that throws is a failure, not an exception' {
         $boom = $Common.Clone(); $boom.Launch = { throw 'no such file' }
@@ -393,7 +392,7 @@ Describe 'T160-07 Stop and Restart' {
         $rel = @{ Latest = { $Calls.Add('latest'); @{ Tag = 'v1.5.1'; ZipUrl = 'x' } }.GetNewClosure(); Download = { $Calls.Add('download') }.GetNewClosure() }
         $r = Invoke-SrrControlRestart -Folder $F -Clock $Clock -Run $RunB -Launch $launch -Http $http -Processes $proc -Release $rel -Log $LogB -StartTimeoutSec 3
         $r | Should -Be 'started'
-        ($Calls -join ',') | Should -Be 'stop,latest,launch'
+        ($Calls -join ',') | Should -Be 'latest,stop,launch'
     }
     It 'T160-07 Restart returns Stop''s result when Stop times out, and does not start' {
         $stays = { @([pscustomobject]@{ ProcessId = 1; CommandLine = 'x' }) }
@@ -464,16 +463,19 @@ Describe 'T183-01 the status' {
         $s.Text | Should -Be 'Stopped'
         $s.Installed | Should -BeNullOrEmpty
     }
-    It 'T183-01 the status counts the running games from /stats, and gives $null when it cannot tell' {
+    It 'T183-01 the status counts the running games from /stats, and says no game only when the games were read' {
         $script:F = New-Install
-        $two = { param($p) [pscustomobject]@{ version = 'v1.5.1'; ready = $true; games = @([pscustomobject]@{ appId = 1 }, [pscustomobject]@{ appId = 2 }) } }
-        $none = { param($p) [pscustomobject]@{ version = 'v1.5.1'; ready = $true; games = @() } }
-        $noKey = { param($p) [pscustomobject]@{ version = 'v1.5.1'; ready = $true } }
-        $early = { param($p) [pscustomobject]@{ version = 'v1.5.1'; ready = $false } }
-        (Get-SrrControlStatus -Folder $F -Http $two -Processes $Mine).Games | Should -Be 2
-        (Get-SrrControlStatus -Folder $F -Http $none -Processes $Mine).Games | Should -Be 0
-        (Get-SrrControlStatus -Folder $F -Http $noKey -Processes $Mine).Games | Should -Be 0
-        (Get-SrrControlStatus -Folder $F -Http $early -Processes $Mine).Games | Should -BeNullOrEmpty
+        $stats = { param($more) $o = @{ version = 'v1.5.1'; ready = $true }; foreach ($k in $more.Keys) { $o[$k] = $more[$k] }; $doc = [pscustomobject]$o; { param($p) $doc }.GetNewClosure() }
+        $game = [pscustomobject]@{ appId = 1 }
+        $games = { param($more) (Get-SrrControlStatus -Folder $F -Http (& $stats $more) -Processes $Mine).Games }
+        & $games @{ games = @($game, $game); gamesOk = $true } | Should -Be 2
+        & $games @{ games = @($game); gamesOk = $false } | Should -Be 1 -Because 'a listed game is running whatever the flag says'
+        & $games @{ games = @(); gamesOk = $true } | Should -Be 0
+        & $games @{ gamesOk = $true } | Should -Be 0
+        & $games @{ games = @(); gamesOk = $false } | Should -BeNullOrEmpty -Because 'a failed or not yet run game pass'
+        & $games @{ games = @() } | Should -BeNullOrEmpty -Because 'a copy with no gamesOk cannot be trusted'
+        & $games @{ games = @(); gamesOk = 'false' } | Should -BeNullOrEmpty
+        & $games @{ ready = $false; gamesOk = $true } | Should -BeNullOrEmpty
         (Get-SrrControlStatus -Folder $F -Http $NoAnswer -Processes $Mine).Games | Should -BeNullOrEmpty
     }
 }
@@ -488,6 +490,10 @@ Describe 'T183-02 the version line' {
         Get-SrrControlVersionLine -Installed 'v1.6.0' -Newest $null -Checked $true -Action 'none' | Should -Be "Couldn't check GitHub for a newer release"
         Get-SrrControlVersionLine -Installed 'v1.6.0' -Newest $null -Checked $false -Action 'none' | Should -Be ''
         Get-SrrControlVersionLine -Installed $null -Newest 'v1.6.1' -Checked $true -Action 'none' | Should -Be ''
+    }
+    It 'T183-02 says a release could not be installed automatically, until it is installed' {
+        Get-SrrControlVersionLine -Installed 'v1.6.0' -Newest 'v1.6.1' -Checked $true -Action 'none' -Failed $true | Should -Be "v1.6.1 couldn't be installed automatically: press Restart to try again"
+        Get-SrrControlVersionLine -Installed 'v1.6.1' -Newest 'v1.6.1' -Checked $true -Action 'none' -Failed $true | Should -Be 'v1.6.1 is the newest release'
     }
 }
 
@@ -526,10 +532,10 @@ Describe 'T183-04 Restart installs a newer release' {
         }
     }
     AfterEach { Remove-TestDataPath $script:F; Remove-TestDataPath (Split-Path -Parent $Zip) }
-    It 'T183-04 a Workstation stops, installs the newer release, then starts' {
+    It 'T183-04 a Workstation downloads and checks the newer release, then stops, installs it and starts' {
         $script:F = New-Install
         Invoke-SrrControlRestart -Folder $F @Fakes | Should -Be 'started'
-        ($Calls -join ',') | Should -Be 'stop,latest,download,launch'
+        ($Calls -join ',') | Should -Be 'latest,download,stop,launch'
         Get-SrrInstalledVersion -Folder $F | Should -Be 'v1.9.0'
     }
     It 'T183-04 a Server restarts without looking for a release' {
@@ -538,13 +544,140 @@ Describe 'T183-04 Restart installs a newer release' {
         ($Calls -join ',') | Should -Be 'stop,launch'
         Get-SrrInstalledVersion -Folder $F | Should -Be 'v1.5.1'
     }
+    It 'T183-12 an automatic restart whose check or download fails, or that finds nothing newer, never stops SRRVRR' {
+        $script:F = New-Install
+        $log = New-Object System.Collections.Generic.List[string]
+        $Fakes.Log = { param($l) $log.Add($l) }.GetNewClosure()
+        $same = @{ Latest = { $Calls.Add('latest'); @{ Tag = 'v1.5.1'; ZipUrl = 'x' } }.GetNewClosure() }
+        foreach ($c in @(
+                @{ Release = @{ Latest = { $Calls.Add('latest'); throw 'offline' }.GetNewClosure() }; Expect = 'latest'; Why = 'offline' },
+                @{ Release = @{ Latest = $Rel.Latest; Download = { $Calls.Add('download'); throw 'reset' }.GetNewClosure() }; Expect = 'latest,download'; Why = 'reset' },
+                @{ Release = $same; Expect = 'latest'; Why = 'newest release' })) {
+            $Calls.Clear(); $log.Clear(); $Fakes.Release = $c.Release
+            Invoke-SrrControlRestart -Folder $F -Automatic @Fakes | Should -Be 'not updated' -Because $c.Why
+            ($Calls -join ',') | Should -Be $c.Expect
+            ($log -join "`n") | Should -Match $c.Why
+            ($log -join "`n") | Should -Match 'was not stopped'
+        }
+    }
+    It 'T183-12 an automatic restart installs and starts a running copy, and leaves a stopped one alone' {
+        $script:F = New-Install
+        $Up.Value = $false
+        Invoke-SrrControlRestart -Folder $F -Automatic @Fakes | Should -Be 'not updated'
+        $Calls.Count | Should -Be 0
+        $Up.Value = $true
+        Invoke-SrrControlRestart -Folder $F -Automatic @Fakes | Should -Be 'started'
+        ($Calls -join ',') | Should -Be 'latest,download,stop,launch'
+        Get-SrrInstalledVersion -Folder $F | Should -Be 'v1.9.0'
+    }
+    It 'T183-12 the button restarts with the installed version when the download fails, and logs why' {
+        $script:F = New-Install
+        $log = New-Object System.Collections.Generic.List[string]
+        $Fakes.Log = { param($l) $log.Add($l) }.GetNewClosure()
+        $Fakes.Release = @{ Latest = $Rel.Latest; Download = { $Calls.Add('download'); throw 'reset' }.GetNewClosure() }
+        Invoke-SrrControlRestart -Folder $F @Fakes | Should -Be 'started'
+        ($Calls -join ',') | Should -Be 'latest,download,stop,launch'
+        ($log -join "`n") | Should -Match 'update was skipped: .*reset'
+        Get-SrrInstalledVersion -Folder $F | Should -Be 'v1.5.1'
+    }
+    It 'T183-12 a Stop that fails after the download leaves no temporary folder and starts nothing' {
+        $script:F = New-Install
+        $temp = [IO.Path]::GetTempPath()
+        $before = @(Get-ChildItem -LiteralPath $temp -Directory -Filter 'srrvrr-update-*').Count
+        $Fakes.Run = { throw 'denied' }
+        Invoke-SrrControlRestart -Folder $F @Fakes | Should -Be 'failed: denied'
+        $Calls -notcontains 'launch' | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $temp -Directory -Filter 'srrvrr-update-*').Count | Should -Be $before
+        Get-SrrInstalledVersion -Folder $F | Should -Be 'v1.5.1'
+    }
+    It 'T183-13 an install that fails part way puts the replaced files back and starts the old version' {
+        foreach ($how in 'restart', 'automatic', 'start') {
+            $script:F = New-Install
+            $log = New-Object System.Collections.Generic.List[string]
+            $a = $Fakes.Clone(); $a.Log = { param($l) $log.Add($l) }.GetNewClosure()
+            $Calls.Clear(); $Up.Value = $how -ne 'start'
+            # VERSION can be read but not written, so the copy fails after SRRVRR.ps1 was replaced.
+            $held = [IO.File]::Open((Join-Path $F 'VERSION'), 'Open', 'Read', 'Read')
+            try {
+                $r = switch ($how) {
+                    'restart' { Invoke-SrrControlRestart -Folder $F @a }
+                    'automatic' { Invoke-SrrControlRestart -Folder $F -Automatic @a }
+                    'start' { $a.Remove('Run'); $a.Remove('StartTimeoutSec'); Invoke-SrrControlStart -Folder $F -TimeoutSec 3 @a }
+                }
+            } finally { $held.Dispose() }
+            $r | Should -Be 'started' -Because $how
+            $Calls[-1] | Should -Be 'launch' -Because $how
+            [IO.File]::ReadAllText((Join-Path $F 'SRRVRR.ps1')) | Should -Be '# old script' -Because $how
+            Get-SrrInstalledVersion -Folder $F | Should -Be 'v1.5.1' -Because $how
+            ($log -join "`n") | Should -Match 'update failed: ' -Because $how
+            ($log -join "`n") | Should -Match 'previous files were put back .*SHA-256' -Because $how
+            if ($how -ne 'start') { Remove-TestDataPath $F }
+        }
+    }
+    It 'T183-13 when the files cannot be put back it says so, and still starts SRRVRR' {
+        $script:F = New-Install
+        $log = New-Object System.Collections.Generic.List[string]
+        $Fakes.Log = { param($l) $log.Add($l) }.GetNewClosure()
+        Write-Text (Join-Path $F 'modules') 'a file where a folder belongs'
+        Mock -ModuleName ControlApp Restore-SrrRelease { throw "Couldn't put back SRRVRR.ps1" }
+        Invoke-SrrControlRestart -Folder $F @Fakes | Should -Be 'started'
+        ($log -join "`n") | Should -Match "Couldn't put back SRRVRR\.ps1"
+        $Calls[-1] | Should -Be 'launch'
+    }
+}
+
+Describe 'T183-15 whether an automatic restart installed the release' {
+    It 'T183-15 needs both a started result and the tag, or newer, installed' {
+        Test-SrrControlInstalled -Result 'started' -Installed 'v1.6.1' -Tag 'v1.6.1' | Should -BeTrue
+        Test-SrrControlInstalled -Result 'started' -Installed 'v1.6.2' -Tag 'v1.6.1' | Should -BeTrue
+        Test-SrrControlInstalled -Result 'started' -Installed 'v1.6.0' -Tag 'v1.6.1' | Should -BeFalse
+        Test-SrrControlInstalled -Result 'timed out' -Installed 'v1.6.1' -Tag 'v1.6.1' | Should -BeFalse
+        Test-SrrControlInstalled -Result 'not updated' -Installed 'v1.6.0' -Tag 'v1.6.1' | Should -BeFalse
+        Test-SrrControlInstalled -Result 'started' -Installed $null -Tag 'v1.6.1' | Should -BeFalse
+    }
+}
+
+Describe 'T183-14 putting the files back' {
+    BeforeEach {
+        $script:T = New-TestDataPath
+        $script:Back = Join-Path $T 'backup'
+        $script:Dst = Join-Path $T 'app'
+        Write-Text (Join-Path $Back 'SRRVRR.ps1') '# old script'
+        Write-Text (Join-Path $Back 'modules\X.psm1') '# old module'
+        Write-Text (Join-Path $Dst 'SRRVRR.ps1') '# half new'
+        Write-Text (Join-Path $Dst 'modules\X.psm1') '# new module'
+    }
+    AfterEach { Remove-TestDataPath $script:T }
+    It 'T183-14 copies every backed-up file over the folder and checks its SHA-256' {
+        Restore-SrrRelease -Backup $Back -Folder $Dst | Should -Be 2
+        foreach ($rel in 'SRRVRR.ps1', 'modules\X.psm1') { Get-Hash (Join-Path $Dst $rel) | Should -Be (Get-Hash (Join-Path $Back $rel)) }
+    }
+    It 'T183-14 a file whose hash differs is named in the error, after the others were put back' {
+        $dstRoot = $Dst
+        $bad = { param($p) if ($p.StartsWith($dstRoot) -and $p -like '*X.psm1') { 'CORRUPT' } else { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } }.GetNewClosure()
+        { Restore-SrrRelease -Backup $Back -Folder $Dst -HashFile $bad } | Should -Throw '*modules\X.psm1*'
+        [IO.File]::ReadAllText((Join-Path $Dst 'SRRVRR.ps1')) | Should -Be '# old script'
+    }
+    It 'T183-14 a file that already matches is not written, so a locked unchanged file is no failure' {
+        Write-Text (Join-Path $Dst 'SRRVRR.ps1') '# old script'
+        $held = [IO.File]::Open((Join-Path $Dst 'SRRVRR.ps1'), 'Open', 'Read', 'Read')
+        try { Restore-SrrRelease -Backup $Back -Folder $Dst | Should -Be 2 } finally { $held.Dispose() }
+    }
+    It 'T183-14 an old backup that cannot be removed does not make a good install fail' {
+        $src = Join-Path $T 'src'
+        Write-Text (Join-Path $src 'SRRVRR.ps1') '# new script'
+        Write-Text (Join-Path $src 'VERSION') 'v1.9.0'
+        foreach ($n in 'v1.0.0-20260101-000000', 'v1.1.0-20260201-000000', 'v1.2.0-20260301-000000') { Write-Text (Join-Path $Dst "backup\$n\SRRVRR.ps1") $n }
+        $held = [IO.File]::Open((Join-Path $Dst 'backup\v1.0.0-20260101-000000\SRRVRR.ps1'), 'Open', 'Read', 'Read')
+        try { (Install-SrrRelease -Source $src -Folder $Dst -Clock $Clock).Version | Should -Be 'v1.9.0' } finally { $held.Dispose() }
+    }
 }
 
 Describe 'T183-05 install by itself: the decision' {
     BeforeAll {
         $script:Ask = {
             param($Change)
-            $a = @{ Role = 'Workstation'; State = 'running'; Installed = 'v1.6.0'; Newest = 'v1.6.1'; Games = 0 }
+            $a = @{ Role = 'Workstation'; State = 'running'; Installed = 'v1.6.0'; Newest = 'v1.6.1'; Games = 0; AnsweringSec = 120; QuietReads = 3 }
             foreach ($k in $Change.Keys) { $a[$k] = $Change[$k] }
             Get-SrrControlUpdateAction @a
         }
@@ -560,8 +693,29 @@ Describe 'T183-05 install by itself: the decision' {
     It 'T183-05 does nothing for a Server, a stopped or other copy, unknown games, no newer release or a tag already tried' {
         foreach ($c in @{ Role = 'Server' }, @{ Role = $null }, @{ State = 'stopped' }, @{ State = 'other' }, @{ Games = $null },
             @{ Installed = $null }, @{ Newest = $null }, @{ Newest = 'v1.6.0' }, @{ Newest = 'v1.5.0' }, @{ Newest = 'x' },
-            @{ Tried = 'v1.6.1' }, @{ Tried = 'v1.6.1'; Games = 1 }) {
+            @{ Tried = 'v1.6.1' }, @{ Tried = 'v1.6.1'; Games = 1 }, @{ Tried = @('v1.6.1', 'v1.7.0') },
+            @{ AnsweringSec = 119 }, @{ AnsweringSec = 0 }, @{ QuietReads = 2 }, @{ QuietReads = 0 }) {
             & $Ask $c | Should -Be 'none' -Because (($c.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+        }
+        & $Ask @{ Games = 1; AnsweringSec = 0; QuietReads = 0 } | Should -Be 'wait for game' -Because 'a listed game needs no waiting to be believed'
+        & $Ask @{ Tried = @('v1.6.0', $null) } | Should -Be 'install'
+    }
+    It 'T183-05 counts how long the copy has answered and how many reads in a row showed no game' {
+        $quiet = @{ State = 'running'; Answering = $true; Games = 0 }
+        $r = Update-SrrControlReadings -Previous $null -Status $quiet -Now 100
+        $r.AnsweringSec | Should -Be 0; $r.QuietReads | Should -Be 1
+        $r = Update-SrrControlReadings -Previous $r -Status $quiet -Now 103
+        $r = Update-SrrControlReadings -Previous $r -Status $quiet -Now 221
+        $r.AnsweringSec | Should -Be 121; $r.QuietReads | Should -Be 3
+        foreach ($games in 1, $null) {
+            $n = Update-SrrControlReadings -Previous $r -Status @{ State = 'running'; Answering = $true; Games = $games } -Now 224
+            $n.QuietReads | Should -Be 0 -Because "games=$games"
+            $n.AnsweringSec | Should -Be 124
+        }
+        foreach ($s in @{ State = 'running'; Answering = $false; Games = $null }, @{ State = 'stopped'; Answering = $false }, @{ State = 'other'; Answering = $true; Games = 0 }) {
+            $n = Update-SrrControlReadings -Previous $r -Status $s -Now 224
+            $n.AnsweringSec | Should -Be 0; $n.QuietReads | Should -Be 0
+            (Update-SrrControlReadings -Previous $n -Status $quiet -Now 500).AnsweringSec | Should -Be 0 -Because 'the count starts again'
         }
     }
 }
@@ -576,16 +730,22 @@ Describe 'T183 the window' {
         function Start-ControlJob([string]$Action, [string]$Folder, $Queue) {
             $w = $global:SrrFakeWindow
             $w.Actions.Add($Action)
-            $status = @{ State = $w.State; Role = $w.Role; Installed = $w.Installed; Games = $w.Games; Text = 'fake' }
-            if ($Action -eq 'update') { $Queue.Enqueue(@{ Kind = 'update'; Checked = $true; Tag = $w.Newest }) }
+            $isAction = $Action -in 'start', 'restart', 'autorestart', 'stop'
+            if ($isAction -and $w.Installs) { $w.Installed = $w.Newest }
+            $status = @{ State = $w.State; Role = $w.Role; Installed = $w.Installed; Games = $w.Games; Answering = ($w.State -ne 'stopped'); Text = 'fake' }
+            $handle = [pscustomobject]@{ IsCompleted = $true }
+            if ($Action -eq 'update' -and $w.HoldUpdate) { $w.Held = @{ Queue = $Queue; Handle = $handle }; $w.HoldUpdate = $false; $handle.IsCompleted = $false }
+            elseif ($Action -eq 'update') { $Queue.Enqueue(@{ Kind = 'update'; Checked = $true; Tag = $w.Newest }) }
             else { $Queue.Enqueue(@{ Kind = 'status'; Status = $status }) }
-            if ($Action -in 'start', 'restart', 'stop') { $Queue.Enqueue(@{ Kind = 'done'; Action = $Action; Result = $w.Result }) }
+            if ($isAction) { $Queue.Enqueue(@{ Kind = 'done'; Action = $Action; Result = $w.Result }) }
             $ps = [pscustomobject]@{}
             $ps | Add-Member -MemberType ScriptMethod -Name EndInvoke -Value { param($h) }
-            [pscustomobject]@{ PS = $ps; Runspace = $null; Handle = [pscustomobject]@{ IsCompleted = $true } }
+            [pscustomobject]@{ PS = $ps; Runspace = $null; Handle = $handle }
         }
         function Open-FakeWindow([switch]$RunStart) {
-            $form = New-ControlWindow -Folder $script:F -RunStart:$RunStart
+            # The window's clock: real seconds plus what a test adds.
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $form = New-ControlWindow -Folder $script:F -RunStart:$RunStart -Now { $watch.Elapsed.TotalSeconds + $global:SrrFakeWindow.Skip }.GetNewClosure()
             [void]$form.Handle
             $flags = [Reflection.BindingFlags]'Instance, NonPublic'
             [void][Windows.Forms.Form].GetMethod('OnShown', $flags).Invoke($form, @([EventArgs]::Empty))
@@ -597,12 +757,18 @@ Describe 'T183 the window' {
             while ($sw.Elapsed.TotalSeconds -lt $Seconds) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }
         }
         function Get-WindowText($Form, [type]$Type) { @($Form.Controls | Where-Object { $_ -is $Type } | ForEach-Object { $_.Text }) -join "`n" }
-        function Measure-Restarts { @($global:SrrFakeWindow.Actions | Where-Object { $_ -eq 'restart' }).Count }
+        function Measure-Restarts { @($global:SrrFakeWindow.Actions | Where-Object { $_ -eq 'autorestart' }).Count }
+        # Lets the window see the copy, jumps past the 2 minutes, and gives it its reads.
+        function Step-Settled([double]$Seconds = 8) { Step-Window 1; $global:SrrFakeWindow.Skip += 130; Step-Window $Seconds }
+        function Push-Restart($Form) {
+            $button = @($Form.Controls | Where-Object { $_ -is [Windows.Forms.FlowLayoutPanel] })[0].Controls | Where-Object { $_.Text -eq 'Restart' }
+            [void][Windows.Forms.Button].GetMethod('OnClick', [Reflection.BindingFlags]'Instance, NonPublic').Invoke($button, @([EventArgs]::Empty))
+        }
     }
     BeforeEach {
         $script:F = New-Install -Version 'v1.6.0'
         $global:SrrFakeWindow = @{ Actions = (New-Object System.Collections.Generic.List[string]); State = 'running'; Role = 'Workstation'
-            Installed = 'v1.6.0'; Games = 0; Newest = 'v1.6.1'; Result = 'started' }
+            Installed = 'v1.6.0'; Games = 0; Newest = 'v1.6.1'; Result = 'started'; Skip = 0; Installs = $false; HoldUpdate = $false; Held = $null }
         $script:Form = $null
     }
     AfterEach {
@@ -629,44 +795,84 @@ Describe 'T183 the window' {
         $relaunch = [regex]::Match($text, '(?s)# --- Administrator.*?Start-Process.*?\r?\n\s+\} catch').Value
         $relaunch | Should -Match "if \(\`$Start\) \{[^}]*' -Start'"
     }
-    It 'T183-07 a newer release with no game is installed by a restart, and not tried again when it did not install' {
+    It 'T183-07 a newer release with no game is installed by an automatic restart, only after 2 minutes of answering' {
         $script:Form = Open-FakeWindow
         Step-Window 8
+        Measure-Restarts | Should -Be 0 -Because 'the copy has not answered for 2 minutes yet'
+        $global:SrrFakeWindow.Installs = $true
+        $global:SrrFakeWindow.Skip += 130
+        Step-Window 4
         Measure-Restarts | Should -Be 1
         Get-WindowText $script:Form ([Windows.Forms.TextBox]) | Should -Match ([regex]::Escape('v1.6.1 is out: installing it and restarting SRRVRR (no game is running).'))
-        Get-WindowText $script:Form ([Windows.Forms.Label]) | Should -Match ([regex]::Escape('v1.6.1 is out (installed v1.6.0)'))
+        Get-WindowText $script:Form ([Windows.Forms.Label]) | Should -Match ([regex]::Escape('v1.6.1 is the newest release'))
     }
-    It 'T183-07 while a game runs it says so and waits, then installs when the game has closed' {
+    It 'T183-07 while a game runs it says so and waits, then installs after 3 reads with no game' {
         $global:SrrFakeWindow.Games = 1
         $script:Form = Open-FakeWindow
-        Step-Window 4.5
+        Step-Settled 4
         Measure-Restarts | Should -Be 0
         Get-WindowText $script:Form ([Windows.Forms.Label]) | Should -Match ([regex]::Escape('v1.6.1 is out: it installs when your game has closed'))
         $global:SrrFakeWindow.Games = 0
         Step-Window 4
+        Measure-Restarts | Should -Be 0 -Because 'one or two reads are not enough'
+        Step-Window 7
         Measure-Restarts | Should -Be 1
     }
     It 'T183-07 a stopped copy, another copy and a Server are left alone, and show the version' {
         foreach ($c in @{ State = 'stopped'; Role = 'Workstation' }, @{ State = 'other'; Role = 'Workstation' }, @{ State = 'running'; Role = 'Server' }) {
             $global:SrrFakeWindow.State = $c.State; $global:SrrFakeWindow.Role = $c.Role; $global:SrrFakeWindow.Actions.Clear()
             $script:Form = Open-FakeWindow
-            Step-Window 4.5
+            Step-Settled
             Measure-Restarts | Should -Be 0 -Because "$($c.State) $($c.Role)"
             Get-WindowText $script:Form ([Windows.Forms.Label]) | Should -Match ([regex]::Escape('v1.6.1 is out (installed v1.6.0)'))
             $script:Form.Close(); $script:Form.Dispose(); $script:Form = $null
         }
     }
     It 'T183-07 a Start that did not install the release is not followed by an automatic restart' {
-        $global:SrrFakeWindow.Result = 'started'
         $script:Form = Open-FakeWindow -RunStart
-        Step-Window 8
+        Step-Settled
         Measure-Restarts | Should -Be 0
     }
     It 'T183-07 -Start on a copy that was already running still installs the newer release' {
         $global:SrrFakeWindow.Result = 'already running'
         $script:Form = Open-FakeWindow -RunStart
-        Step-Window 5
+        Step-Settled
         Measure-Restarts | Should -Be 1
+    }
+    It 'T183-15 a release an automatic restart did not install is never tried again; a newer one is tried once; the button may always try' {
+        foreach ($result in 'started', 'not updated') {
+            $global:SrrFakeWindow.Result = $result; $global:SrrFakeWindow.Newest = 'v1.6.1'; $global:SrrFakeWindow.Actions.Clear()
+            $script:Form = Open-FakeWindow
+            Step-Settled
+            Measure-Restarts | Should -Be 1 -Because $result
+            foreach ($check in 1..3) { $global:SrrFakeWindow.Skip += 1800; Step-Settled }
+            @($global:SrrFakeWindow.Actions | Where-Object { $_ -eq 'update' }).Count | Should -BeGreaterThan 3 -Because 'the 30-minute checks ran'
+            Measure-Restarts | Should -Be 1 -Because $result
+            Get-WindowText $script:Form ([Windows.Forms.Label]) | Should -Match ([regex]::Escape("v1.6.1 couldn't be installed automatically: press Restart to try again"))
+            if ($result -eq 'started') {
+                Push-Restart $script:Form; Step-Window 1
+                @($global:SrrFakeWindow.Actions | Where-Object { $_ -eq 'restart' }).Count | Should -Be 1
+                $global:SrrFakeWindow.Newest = 'v1.6.2'
+                foreach ($check in 1..2) { $global:SrrFakeWindow.Skip += 1800; Step-Settled }
+                Measure-Restarts | Should -Be 2
+                Get-WindowText $script:Form ([Windows.Forms.Label]) | Should -Match ([regex]::Escape("v1.6.2 couldn't be installed automatically"))
+            }
+            $script:Form.Close(); $script:Form.Dispose(); $script:Form = $null
+        }
+    }
+    It 'T183-16 a release check that was already running when an action started is ignored' {
+        $global:SrrFakeWindow.HoldUpdate = $true
+        $script:Form = Open-FakeWindow
+        Step-Window 1
+        Push-Restart $script:Form
+        Step-Window 1
+        # The old check answers now, with what GitHub said before the action.
+        $held = $global:SrrFakeWindow.Held
+        $held.Queue.Enqueue(@{ Kind = 'update'; Checked = $true; Tag = 'v1.6.0' })
+        $held.Handle.IsCompleted = $true
+        Step-Settled
+        Measure-Restarts | Should -Be 0 -Because 'the release the button just did not install is still held'
+        Get-WindowText $script:Form ([Windows.Forms.Label]) | Should -Match ([regex]::Escape('v1.6.1 is out (installed v1.6.0)'))
     }
 }
 
