@@ -210,7 +210,7 @@ function New-ControlWindow([string]$Folder, [switch]$RunStart, [scriptblock]$Now
                         $ui.UpdateWatch = $null
                         if ($item.Action -eq 'autorestart') {
                             # The action's own status read came just before: it says what the folder holds now.
-                            if ($ui.Auto -and -not (Test-SrrControlInstalled -Result $item.Result -Installed $ui.Status.Installed -Tag $ui.Auto)) { $ui.Failed[$ui.Auto] = $true }
+                            if ($ui.Auto -and (Test-SrrControlAutoFailed -Result $item.Result -Installed $ui.Status.Installed -Tag $ui.Auto)) { $ui.Failed[$ui.Auto] = $true }
                             $ui.Auto = $null
                         }
                         # The release check was part of it, so a release that is still not installed is not retried at once.

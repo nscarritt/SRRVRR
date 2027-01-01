@@ -828,7 +828,8 @@ function New-GameWatch {
 # StartedTs is the earliest process start seen when it began, and stays. Each app's folder is resolved once and kept
 # (a clean "no manifest" too), but never an error or an empty SteamPath: those are tried again on the next pass. NowMs is only the start time to use when no process has a readable start time.
 function Update-GameSessions {
-    # Report.Unknown is set when a marked app's folder couldn't be looked up: whether that game runs is not known.
+    # Report.Unknown is set when Steam marks an app running but no session can be made for it: its folder couldn't be
+    # looked up, it has no folder, or nothing runs from its folder yet (still launching). Whether a game runs is not known.
     param([hashtable]$Watch, [object[]]$Running, [string]$SteamPath, [scriptblock]$ReadText, [object[]]$Processes, [long]$NowMs = 0, [hashtable]$Report = $null)
     $live = @{}
     foreach ($app in @($Running)) {
@@ -844,9 +845,9 @@ function Update-GameSessions {
             $Watch.Folders[$id] = $resolved
         }
         $folder = $Watch.Folders[$id]
-        if (-not $folder) { continue }
+        if (-not $folder) { if ($null -ne $Report) { $Report.Unknown = $true }; continue }
         $procs = @(Select-GameProcesses -Folder $folder -Processes $Processes)
-        if ($procs.Count -eq 0) { continue }
+        if ($procs.Count -eq 0) { if ($null -ne $Report) { $Report.Unknown = $true }; continue }
         if (-not $Watch.Sessions.ContainsKey($id)) {
             $starts = @($procs | Where-Object { $_.StartMs -gt 0 } | ForEach-Object { $_.StartMs })
             $Watch.Sessions[$id] = @{ StartedTs = $(if ($starts.Count) { [long]($starts | Measure-Object -Minimum).Minimum } else { [long]$NowMs }) }

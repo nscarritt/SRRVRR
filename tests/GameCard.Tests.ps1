@@ -127,6 +127,18 @@ Describe 'T140-03 to T140-13 Steam, sessions and the game''s numbers (Tasks 2 an
         $r[1].Name | Should -BeNullOrEmpty
         @(Select-RunningSteamApps -Apps $null).Count | Should -Be 0
     }
+    It 'T183-18 Update-GameSessions: an app Steam marks running with no process in its folder yet, or no folder, leaves the games unknown' {
+        $read = { param($p) if ($p -like '*appmanifest_10.acf') { '"AppState" { "appid" "10" "installdir" "Game" }' } else { $null } }
+        $report = @{ Unknown = $false }
+        @(Update-GameSessions -Watch (New-GameWatch) -Running @(@{ AppId = 10; Name = 'G' }) -SteamPath 'C:\Steam' -ReadText $read -Processes @() -Report $report).Count | Should -Be 0
+        $report.Unknown | Should -BeTrue -Because 'Steam says it runs but nothing runs from its folder yet (still launching)'
+        $report = @{ Unknown = $false }
+        @(Update-GameSessions -Watch (New-GameWatch) -Running @(@{ AppId = 20; Name = 'H' }) -SteamPath 'C:\Steam' -ReadText $read -Processes @() -Report $report).Count | Should -Be 0
+        $report.Unknown | Should -BeTrue -Because 'an app with no manifest has no folder to look in'
+        $report = @{ Unknown = $false }
+        @(Update-GameSessions -Watch (New-GameWatch) -Running @() -SteamPath 'C:\Steam' -ReadText $read -Processes @() -Report $report).Count | Should -Be 0
+        $report.Unknown | Should -BeFalse -Because 'nothing marked running is a real "no game"'
+    }
     It 'T140-07 Update-GameSessions: launcher and game start, launcher exits, game exits' {
         $files = @{
             'C:\Steam\steamapps\libraryfolders.vdf' = (Get-Content -LiteralPath (Join-Path $script:Fixtures 'libraryfolders.vdf') -Raw)

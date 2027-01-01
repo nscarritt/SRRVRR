@@ -527,11 +527,31 @@ Describe 'T183-04 Restart installs a newer release' {
             Clock = $Clock; Release = $Rel; StartTimeoutSec = 3
             Run = { $Calls.Add('stop'); $Up.Value = $false }.GetNewClosure()
             Launch = { $Calls.Add('launch'); $Up.Value = $true }.GetNewClosure()
-            Http = { param($p) if ($Up.Value) { [pscustomobject]@{ version = 'v1.9.0' } } }.GetNewClosure()
+            Http = { param($p) if ($Up.Value) { [pscustomobject]@{ version = 'v1.9.0'; ready = $true; gamesOk = $true; games = @() } } }.GetNewClosure()
             Processes = { if ($Up.Value) { @([pscustomobject]@{ ProcessId = 1; CommandLine = 'x' }) } else { @() } }.GetNewClosure()
         }
     }
     AfterEach { Remove-TestDataPath $script:F; Remove-TestDataPath (Split-Path -Parent $Zip) }
+    It 'T183-17 an automatic restart looks for a game again after the download, and stops nothing if one started or the games are unknown' {
+        $script:F = New-Install
+        $log = New-Object System.Collections.Generic.List[string]
+        $Fakes.Log = { param($l) $log.Add($l) }.GetNewClosure()
+        $Downloaded = @{ Value = $false }
+        $Fakes.Release = @{ Latest = $Rel.Latest; Download = { param($url, $path) $Calls.Add('download'); $Downloaded.Value = $true; Copy-Item -LiteralPath $Zip -Destination $path }.GetNewClosure() }
+        foreach ($after in @(
+                [pscustomobject]@{ version = 'v1.5.1'; ready = $true; gamesOk = $true; games = @(@{ name = 'Valheim' }) },
+                [pscustomobject]@{ version = 'v1.5.1'; ready = $true; gamesOk = $false; games = @() })) {
+            $Calls.Clear(); $log.Clear(); $Downloaded.Value = $false
+            $Fakes.Http = { param($p) if ($Downloaded.Value) { $after } else { [pscustomobject]@{ version = 'v1.5.1'; ready = $true; gamesOk = $true; games = @() } } }.GetNewClosure()
+            Invoke-SrrControlRestart -Folder $F -Automatic @Fakes | Should -Be 'waiting for game'
+            ($Calls -join ',') | Should -Be 'latest,download'
+            ($log -join "`n") | Should -Match 'was not stopped'
+            Get-SrrInstalledVersion -Folder $F | Should -Be 'v1.5.1'
+        }
+        Test-SrrControlAutoFailed -Result 'waiting for game' -Installed 'v1.5.1' -Tag 'v1.9.0' | Should -BeFalse
+        Test-SrrControlAutoFailed -Result 'not updated' -Installed 'v1.5.1' -Tag 'v1.9.0' | Should -BeTrue
+        Test-SrrControlAutoFailed -Result 'started' -Installed 'v1.9.0' -Tag 'v1.9.0' | Should -BeFalse
+    }
     It 'T183-04 a Workstation downloads and checks the newer release, then stops, installs it and starts' {
         $script:F = New-Install
         Invoke-SrrControlRestart -Folder $F @Fakes | Should -Be 'started'

@@ -247,6 +247,14 @@ function Invoke-SrrControlRestart {
             Write-Line $Log "The update was skipped: $($_.Exception.Message)"
         }
         if ($Automatic -and -not $package) { Write-Line $Log 'SRRVRR was not stopped.'; return 'not updated' }
+        if ($Automatic) {
+            # The download took a while: a game may have started since the window decided. Look again before the stop.
+            $again = Get-SrrControlStatus @probe
+            if ($again.State -ne 'running' -or $again.Games -ne 0) {
+                Write-Line $Log 'A game may have started while the release was downloading, so SRRVRR was not stopped. It installs once no game is running.'
+                return 'waiting for game'
+            }
+        }
 
         $stopped = Invoke-SrrControlStop @stopArgs
         if ($stopped -notin 'stopped', 'not running') { return $stopped }
@@ -314,6 +322,13 @@ function Test-SrrControlInstalled {
     $Result -eq 'started' -and $null -ne $compare -and $compare -ge 0
 }
 
+# Whether an automatic restart's result means Tag could not be installed (so it is not tried by itself again). A
+# restart that held off because a game may have started is not a failure: it is tried again once no game runs.
+function Test-SrrControlAutoFailed {
+    param([string]$Result, [string]$Installed, [string]$Tag)
+    $Result -ne 'waiting for game' -and -not (Test-SrrControlInstalled -Result $Result -Installed $Installed -Tag $Tag)
+}
+
 # The line under the status: whether the installed version is the newest. Empty when the folder has no release version
 # or nothing has been checked yet. Action is Get-SrrControlUpdateAction's answer; Failed: an automatic restart did not
 # install Newest.
@@ -327,4 +342,4 @@ function Get-SrrControlVersionLine {
     "$Newest is out (installed $Installed)"
 }
 
-Export-ModuleMember -Function Get-SrrControlStatus, Invoke-SrrControlStart, Invoke-SrrControlStop, Invoke-SrrControlRestart, Get-SrrControlUpdate, Get-SrrControlRelease, Get-SrrControlUpdateAction, Get-SrrControlVersionLine, Update-SrrControlReadings, Test-SrrControlInstalled
+Export-ModuleMember -Function Get-SrrControlStatus, Invoke-SrrControlStart, Invoke-SrrControlStop, Invoke-SrrControlRestart, Get-SrrControlUpdate, Get-SrrControlRelease, Get-SrrControlUpdateAction, Get-SrrControlVersionLine, Update-SrrControlReadings, Test-SrrControlInstalled, Test-SrrControlAutoFailed

@@ -772,8 +772,8 @@ The route `GET /game-art?app=<n>` returns the game's icon as `image/jpeg` (cache
 Server's `/stats` is unchanged.
 
 Also on a Workstation, `gamesOk` is `true` when the games were read, so an empty `games` means that no game runs. It is
-`false` until the first game reading after start, and after a reading that failed (or a game Steam marks as running
-whose folder couldn't be looked up): a game may be running then.
+`false` until the first game reading after start, after a reading that failed, and while Steam marks a game as running
+that SRRVRR can't see yet (still launching, or its folder can't be found): a game may be running then.
 
 ## SRRVRR Control
 
@@ -799,7 +799,8 @@ closes. For tests, `-NoElevate` skips that.
   installed without a click: Control restarts SRRVRR and installs it by itself, but only when no game is running. It
   waits until it is sure: the copy has answered for at least 2 minutes, and the last 3 status reads (about 9 seconds)
   all showed no game with `/stats` `gamesOk` true. Anything else counts as "a game may be running" (including a copy too
-  old to report `gamesOk`: press Restart for that one). A game stays on the Game card for 75 seconds after it stops.
+  old to report `gamesOk`: press Restart for that one). After the download it looks once more, and if a game has started
+  meanwhile it doesn't stop SRRVRR and tries again later. A game stays on the Game card for 75 seconds after it stops.
   With a game running the version line reads "v1.6.1 is out: it installs when your game has closed". A stopped copy is
   never started this way. With the window closed nothing is installed until the next Start or Restart. Control itself
   changes only when you close it and open it again.

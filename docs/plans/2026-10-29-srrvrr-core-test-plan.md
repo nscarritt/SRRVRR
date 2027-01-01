@@ -1350,6 +1350,8 @@ Files: `tests\SrrvrrControl.Tests.ps1` (T160-05, T160-07 and T160-09 change with
 | T183-14 | SU6 | U | `Restore-SrrRelease`: a backup over half-new files; a hash that differs; a locked file that already matches; an old backup that can't be removed after a good install | Files copied and checked; the bad file named after the others; no failure; the install succeeds | - |
 | T183-15 | SU7 | U | `Test-SrrControlInstalled`; the window after an automatic restart that did not install (`started` and `not updated`), several 30-minute checks, the Restart button, a newer tag | One automatic restart per tag, the couldn't-be-installed line; the button restarts; the newer tag is tried once | - |
 | T183-16 | SU7 | U | The window: a release check still running when Restart is pressed, answering afterwards with an older tag | It is ignored; the release the button did not install stays held | - |
+| T183-17 | SU3, SU7 | U | Restart with `-Automatic` when, after the download, `/stats` lists a game or has `gamesOk` false; `Test-SrrControlAutoFailed` on `waiting for game`, `not updated`, `started` | `waiting for game`: checked and downloaded, never stopped, nothing installed; not a failure, a failure, not a failure | - |
+| T183-18 | SU3 | U | `Update-GameSessions` with an app Steam marks running and nothing in its folder yet; with an app with no manifest; with nothing marked | `Report.Unknown` true, true, false | - |
 
 ## 7. Traceability
 
@@ -1632,11 +1634,11 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | SC6 | SRRVRR Control (v1.6.0), D4 | It ships with a shortcut and the README's SRRVRR Control and Recovery sections | T160-09 |
 | SU1 | Self-updating (#183), D4 | The status and a version line always say which version is installed and whether it is the newest, on both roles | T183-01 to T183-03, T183-09 |
 | SU2 | Self-updating (#183), D4 | Restart installs a newer release on a Workstation, never on a Server | T183-04, T183-09 |
-| SU3 | Self-updating (#183), D4 | An open window installs a newer release by itself on a running Workstation copy only when it is sure no game runs, and never starts a stopped copy | T183-01, T183-05, T183-07, T183-09 to T183-11 |
+| SU3 | Self-updating (#183), D4 | An open window installs a newer release by itself on a running Workstation copy only when it is sure no game runs, and never starts a stopped copy | T183-01, T183-05, T183-07, T183-09 to T183-11, T183-17, T183-18 |
 | SU4 | Self-updating (#183), D4 | The SRRVRR shortcut opens the window and presses Start | T183-06, T183-08, T183-09 |
 | SU5 | Self-updating (#183), D4 | The README describes it | T183-08 |
 | SU6 | Self-updating (#183), D4 | A Restart never leaves SRRVRR down: the release is checked before the stop, and a failed install is undone and SRRVRR started | T183-09, T183-12 to T183-14 |
-| SU7 | Self-updating (#183), D4 | No restart loop: a release an automatic restart did not install is not tried by itself again | T183-09, T183-15, T183-16 |
+| SU7 | Self-updating (#183), D4 | No restart loop: a release an automatic restart did not install is not tried by itself again | T183-09, T183-15 to T183-17 |
 | BN1 | Banners (v1.6.0), D5 | A banner closes 15 minutes by the clock after it was first shown, or 60 minutes after it arrived; a pushed-out banner stops its timer | T162-01, T162-02, T162-04, T162-05 |
 | BN2 | Banners (v1.6.0), D5 | A Clear all button while 2 or more banners show | T162-03, T162-05 |
 | GL1 | Stopped game (v1.6.0), D6 | A stopped game stays 75 s of the host's clock with its numbers at 0 and its graphs winding down, then goes; a restart, another host or an older reading drops it | T171-01 to T171-03 |
