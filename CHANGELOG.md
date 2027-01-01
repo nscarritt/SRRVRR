@@ -9,6 +9,9 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Changed
+- **SRRVRR Control keeps a Workstation on the newest release.** The installed version is always shown, also when SRRVRR is stopped, with a line saying whether it is the newest release. Restart now installs a newer release, as Start does, and the **SRRVRR** desktop shortcut opens Control and presses Start (run `Create-Shortcuts.ps1` again to update it). While Control is open it installs a new release by itself and restarts SRRVRR, waiting until no game is running. The Server is still updated only through server-autostart releases. (#183)
+
 ## [1.6.0] - 2026-12-29
 
 ### Added

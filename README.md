@@ -456,7 +456,8 @@ final logo, `tools\icon\srrvrr-master.png` (the mark on a transparent background
   [Tailscale setup](#remote-access-with-tailscale) gives; over plain http only the bookmark and its icon work.
 - **Windows:** run `Create-Shortcuts.ps1` in the SRRVRR folder. It asks first, then makes **SRRVRR**, **Stop SRRVRR** and
   **SRRVRR Control** shortcuts with the icon on the Desktop and in the Start menu; use `-Desktop` or `-StartMenu` to pick one, and `-WhatIf`
-  to see what it would do. It writes nothing else and can be run again.
+  to see what it would do. It writes nothing else and can be run again. **SRRVRR** opens [SRRVRR Control](#srrvrr-control)
+  and presses Start, so a Workstation gets the newest release first; run it again to update an older SRRVRR shortcut.
 
 ## Processes table
 
@@ -773,19 +774,29 @@ Server's `/stats` is unchanged.
 ## SRRVRR Control
 
 `SRRVRR Control.ps1` (the **SRRVRR Control** shortcut from `Create-Shortcuts.ps1`) is a small window that starts,
-restarts and stops the SRRVRR in its own folder, so you don't have to find the right batch file. It asks for
+restarts and stops the SRRVRR in its own folder, so you don't have to find the right batch file. The **SRRVRR** shortcut
+opens the same window and presses Start at once (`-Start`). It asks for
 administrator once when it opens (SRRVRR runs as administrator, and only an administrator can stop it); say No and it
 closes. For tests, `-NoElevate` skips that.
 
-- **Status line:** "Running v1.5.1 (Workstation) on port 8099", "Stopped", or "Another SRRVRR copy answers on port
-  8099" (something answers there that is not this folder's SRRVRR). A second line says "Update available" when a newer
-  release is out (Workstation only). The status refreshes every 3 seconds.
+- **Status line:** "Running v1.6.0 (Workstation) on port 8099", "Stopped (v1.6.0 installed)", or "Another SRRVRR copy
+  answers on port 8099" (something answers there that is not this folder's SRRVRR). The status refreshes every 3 seconds.
+- **Version line:** under the status, whether the installed version is the newest release on GitHub: "v1.6.0 is the
+  newest release", "v1.6.1 is out (installed v1.6.0)", or "Couldn't check GitHub for a newer release". It is checked when
+  the window opens, after Start or Restart, and every 30 minutes, on both roles. A folder with no release version (a
+  checkout or a test copy) shows no line.
 - **Start:** says so and does nothing when this folder's copy is already running, and refuses to start a second copy
   when another one already answers on the port. On a **Workstation** it then looks at GitHub's newest release; when
   that is newer than the folder's `VERSION` it downloads the release's source zip, checks it holds `SRRVRR.ps1` and a
   `VERSION` equal to the tag, and installs it. A failed check or download is logged and Start goes on with the version
   you have. Then it runs `Start SRRVRR.bat` (SRRVRR's own window opens) and waits up to 2 minutes for it to answer.
-  The **Server** role never checks for or installs a release: server-autostart owns that version.
+  The **Server** role never checks for or installs a release here: server-autostart owns that version.
+- **Updates by itself (Workstation):** while the window is open and this folder's copy is running, a newer release is
+  installed without a click: Control restarts SRRVRR and installs it by itself, but only when no game is running (no
+  game on the Game card, which keeps a stopped game for 75 seconds). With a game running the version line reads "v1.6.1
+  is out: it installs when your game has closed". A stopped copy is never started this way, and if an install does not
+  go through it is not tried again until the next 30-minute check. With the window closed nothing is installed until
+  the next Start or Restart. Control itself changes only when you close it and open it again.
 - **Install:** every file of the release is copied over the folder except `SRRVRR.config.psd1`,
   `SystemMonitor.config.psd1`, `state\`, `logs\`, `lib\` and `backup\`, which are never written. Files it replaces are
   first copied to `backup\<old version>-<date and time>\` (the 3 newest backups are kept), and every copied file's
@@ -793,7 +804,7 @@ closes. For tests, `-NoElevate` skips that.
   Files that only your folder has are left alone.
 - **Stop:** runs `SRRVRR.ps1 -Stop` (SRRVRR saves and closes, and is ended after 10 seconds if it doesn't), shows its
   output, and waits up to 30 seconds for the process to go.
-- **Restart:** Stop, then Start without the release check.
+- **Restart:** Stop, then Start, so a Workstation installs a newer release on the way.
 
 The window never freezes (the work runs in the background), shows each step with its time, and closing it does not
 stop SRRVRR. It controls only the copy in its own folder and never touches the settings file, the history or the logs.
@@ -806,7 +817,7 @@ If a PC is lost, getting SRRVRR back is a download and a few clicks:
 2. Put your backed-up `SRRVRR.config.psd1` in that folder. The settings file is private and is never in the
    repository, so **keep a copy of it somewhere safe**; without it SRRVRR starts with the defaults (the Server role).
 3. Run `Create-Shortcuts.ps1` in that folder (see [Icons and adding SRRVRR to a phone](#icons-and-adding-srrvrr-to-a-phone)).
-4. Open **SRRVRR Control** and press **Start**.
+4. Open **SRRVRR Control** and press **Start** (or use the **SRRVRR** shortcut, which does both).
 
 Browser bookmarks: Firefox private windows never store page icons, whatever SRRVRR sends. After an update, open each
 SRRVRR bookmark once in a normal (not private) window; the bookmark then keeps the SRRVRR mark, in private windows too.
