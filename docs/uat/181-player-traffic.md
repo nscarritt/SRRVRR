@@ -2,7 +2,8 @@
 
 One evening on the server, with you and one other player: about 45 minutes of your attention, the rest is normal play.
 It decides whether the reports can say anything about a player's connection (spec D6). It is one script, it only reads,
-and the live SRRVRR and Valheim keep running. Nothing is installed.
+and the live SRRVRR and Valheim keep running. Nothing is installed. It runs on the server (Server role), and the script
+comes from the `feature/181-player-reports` branch; it needs no test build of SRRVRR.
 
 You need: the server, two players on their own PCs (one of them on a network cable), and a clock.
 
@@ -11,7 +12,7 @@ You need: the server, two players on their own PCs (one of them on a network cab
 
    ```powershell
    cd $env:TEMP
-   Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/nscarritt/SRRVRR/vibe/gallant-johnson-eex3gp/tools/Measure-PlayerTraffic.ps1 -OutFile Measure-PlayerTraffic.ps1
+   Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/nscarritt/SRRVRR/feature/181-player-reports/tools/Measure-PlayerTraffic.ps1 -OutFile Measure-PlayerTraffic.ps1
    ```
 2. Start it **before** anyone joins, so it can match each player from the start. Change the two values if yours differ:
    the port is the one in Valheim's start command, and the log is `Logs\Valheim-console.log` in your server apps folder.

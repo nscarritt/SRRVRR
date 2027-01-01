@@ -1,6 +1,8 @@
 # UAT: player reports in Discord (#181)
 
-About 45 minutes on the server, with one other player. You test; nothing merges until you say so. The automated tests
+About 45 minutes on the server, with one other player, with a test build of `feature/181-player-reports` (on top of
+v1.6.0). The test copy runs **on the server, with the Server role** (the default: its config needs no `Role` line); player
+reports do nothing on a Workstation. You test; nothing merges until you say so. The automated tests
 already cover the rating's limits, the wording, the edits and the failures, so these steps are only what needs a real
 Valheim and a real Discord. Each player's own connection is not in this build: the reports say "Connection: not measured".
 
@@ -8,8 +10,8 @@ You need: the server, two players on their own PCs (one on a network cable), and
 webhook. The live SRRVRR keeps posting to the usual channel.
 
 ## Setup
-1. Build a test copy of the branch in its own folder, outside the live install:
-   `.\tools\New-TestBuild.ps1 -Ref origin/vibe/gallant-johnson-eex3gp -Destination <test folder>`
+1. Stage a test build of the branch for the server, in its own folder, outside the live install:
+   `.\tools\New-TestBuild.ps1 -Ref origin/feature/181-player-reports -Destination <test folder>`
    Note the commit it prints for the Results line.
 2. Edit `<test folder>\SRRVRR.config.psd1`: it holds `Port = 8199`; add `DiscordWebhookUrl` with the private channel's
    address. Copy `ServerAppsFolder` from the live config if you set it
