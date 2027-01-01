@@ -44,25 +44,25 @@ Describe 'The recorder' {
     }
 }
 
-# The whole evening in 20 seconds, on the CI runner: a program called valheim_server that listens on a port, packets with
-# a silence in them, a log that grows, and the real script beside it.
+# The whole evening in 20 seconds, on the CI runner: a stand-in server (a plain PowerShell script that echoes on a port,
+# followed with -ProcessId; never a renamed copy of powershell.exe, which antivirus rightly treats as malware), packets
+# with a silence in them, a log that grows, and the real script beside it.
 Describe 'The recorder on Windows' -Tag 'Elevated' {
     It 'T181-40 records a player''s packets, a silence and the log, end to end' {
         $dir = Join-Path $TestDrive 'evening'
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        $exe = Join-Path $dir 'valheim_server.exe'
-        Copy-Item (Join-Path $PSHOME 'powershell.exe') $exe
         $log = Join-Path $dir 'console.log'; $out = Join-Path $dir 'traffic.txt'
         Set-Content -LiteralPath $log -Value '12/27/2026 19:00:00: Got connection SteamID 76561198000000009'
         $port = 24560
-        $server = "`$u = New-Object Net.Sockets.UdpClient $port; `$from = New-Object Net.IPEndPoint ([Net.IPAddress]::Any), 0; while (`$true) { `$b = `$u.Receive([ref]`$from); [void]`$u.Send(`$b, `$b.Length, `$from) }"
+        $echo = Join-Path $dir 'echo-server.ps1'
+        Set-Content -LiteralPath $echo -Value "`$u = New-Object Net.Sockets.UdpClient $port; `$from = New-Object Net.IPEndPoint ([Net.IPAddress]::Any), 0; while (`$true) { `$b = `$u.Receive([ref]`$from); [void]`$u.Send(`$b, `$b.Length, `$from) }"
         $client = $null
-        $fake = Start-Process $exe -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($server))) -PassThru -WindowStyle Hidden
+        $fake = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$echo`"" -PassThru -WindowStyle Hidden
         try {
             $deadline = [DateTime]::UtcNow.AddSeconds(20)
             while (@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveUdpListeners() | Where-Object Port -eq $port).Count -eq 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
             $script = Join-Path (Get-RepoRoot) 'tools\Measure-PlayerTraffic.ps1'
-            $rec = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-LogFile', "`"$log`"", '-Port', $port, '-Hours', '0.004', '-OutFile', "`"$out`"" -PassThru -WindowStyle Hidden
+            $rec = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-LogFile', "`"$log`"", '-Port', $port, '-Hours', '0.004', '-OutFile', "`"$out`"", '-ProcessId', $fake.Id -PassThru -WindowStyle Hidden
             $null = $rec.Handle
             $deadline = [DateTime]::UtcNow.AddSeconds(30)
             while (-not (Test-Path -LiteralPath $out) -and -not $rec.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }

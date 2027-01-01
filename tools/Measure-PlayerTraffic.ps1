@@ -4,11 +4,13 @@
 # writes one text file with counts, silences and the log lines that matter, with every Steam ID, name and address
 # replaced by a number. Self-contained, so this one file can be copied to the server.
 # Needs administrator. Stop it with Ctrl+C; the file is written then, and once a minute before that.
+# -ProcessId is for the tests only: follow that process instead of looking for valheim_server by name.
 param(
     [string]$LogFile = 'C:\ServerApps\Logs\Valheim-console.log',
     [int]$Port = 2456,
     [double]$Hours = 4,
     [string]$OutFile = '.\player-traffic.txt',
+    [int]$ProcessId = 0,
     [switch]$LoadOnly
 )
 
@@ -246,7 +248,7 @@ try {
     while ([DateTimeOffset]::Now -lt $started.AddHours($Hours)) {
         if ([DateTimeOffset]::Now -ge $nextPid) {
             $nextPid = [DateTimeOffset]::Now.AddSeconds(10)
-            $v = @(Get-Process -Name 'valheim_server' -ErrorAction SilentlyContinue | Select-Object -First 1)
+            $v = if ($ProcessId -gt 0) { @(Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) } else { @(Get-Process -Name 'valheim_server' -ErrorAction SilentlyContinue | Select-Object -First 1) }
             [SrrTrafficProbe]::Pid = $(if ($v.Count) { $v[0].Id } else { 0 })
             if ($v.Count) { $seenValheim = $true }
         }
