@@ -1,6 +1,6 @@
 # UAT: #183 SRRVRR Control shows the version and updates itself
 
-About 20 minutes, on the gaming PC (Workstation role). You test; nothing merges until you say so.
+About 30 minutes, on the gaming PC (Workstation role). You test; nothing merges until you say so.
 
 Already done by the lead, so you don't need to:
 - every automated check (Pester, the static checks and the JavaScript tests);
@@ -37,7 +37,14 @@ Commands used below:
 | 4 | Press **Restart** | It downloads and installs v1.6.0 and starts; the settings are kept and `C:\SRRVRR-test\183\backup` has the old files |
 | 5 | Close Control, run **Fresh**, run **Older**, then run `powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\SRRVRR-test\183\SRRVRR Control.ps1' -Start` (what the new **SRRVRR** shortcut runs) | One administrator prompt; Control opens, Start runs by itself and installs v1.6.0 |
 | 6 | Close Control, run **Fresh**, **Open**, press **Start**, start a game and wait for the Game card; close Control, run **Older**, **Open** | "v1.6.0 is out: it installs when your game has closed"; SRRVRR keeps running |
-| 7 | Close the game and wait (the Game card keeps it 75 seconds) | The log says "v1.6.0 is out: installing it and restarting SRRVRR (no game is running).", it installs and restarts once, and does not restart again |
+| 7 | Close the game and wait (the Game card keeps it 75 seconds; Control also wants the copy to have answered for 2 minutes since it was opened) | The log says "v1.6.0 is out: installing it and restarting SRRVRR (no game is running).", it installs and restarts once, and does not restart again |
+| 8 | A failed install. Close Control, run **Fresh**, **Open**, press **Start**, close Control, run **Older**. In a second PowerShell window run **Lock** (below). **Open** and wait about 3 minutes | It downloads, stops SRRVRR, the log says "The update failed" (README.md) and "The previous files were put back from ...", SRRVRR starts again as before, and the version line says "v1.6.0 couldn't be installed automatically: press Restart to try again". It does not restart again |
+| 9 | When the **Lock** window has finished (5 minutes), press **Restart** | It installs v1.6.0 and starts |
+
+**Lock** (keeps one file of the test copy from being written for 5 minutes; it changes nothing):
+`$f = [IO.File]::Open('C:\SRRVRR-test\183\README.md', 'Open', 'Read', 'Read'); Start-Sleep -Seconds 300; $f.Close()`
+
+A failed download that must not stop SRRVRR is covered by tests (T183-12), not by a step here.
 
 After the release (not in this UAT): run `Create-Shortcuts.ps1` in the live folder, then check that the **SRRVRR**
 shortcut opens Control and presses Start.
@@ -46,7 +53,7 @@ shortcut opens Control and presses Start.
 Paste into the PR:
 
 ```
-Story #183 UAT on <date>: steps 1-7 pass / step <x> failed: <what happened>
+Story #183 UAT on <date>: steps 1-9 pass / step <x> failed: <what happened>
 ```
 
 ## Clean up

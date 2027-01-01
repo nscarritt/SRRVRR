@@ -771,6 +771,10 @@ v1.5.1; before that it was added at the end); use Edit layout to move or hide it
 The route `GET /game-art?app=<n>` returns the game's icon as `image/jpeg` (cached by the browser for a day) or a 404. A
 Server's `/stats` is unchanged.
 
+Also on a Workstation, `gamesOk` is `true` when the games were read, so an empty `games` means that no game runs. It is
+`false` until the first game reading after start, and after a reading that failed (or a game Steam marks as running
+whose folder couldn't be looked up): a game may be running then.
+
 ## SRRVRR Control
 
 `SRRVRR Control.ps1` (the **SRRVRR Control** shortcut from `Create-Shortcuts.ps1`) is a small window that starts,
@@ -792,19 +796,30 @@ closes. For tests, `-NoElevate` skips that.
   you have. Then it runs `Start SRRVRR.bat` (SRRVRR's own window opens) and waits up to 2 minutes for it to answer.
   The **Server** role never checks for or installs a release here: server-autostart owns that version.
 - **Updates by itself (Workstation):** while the window is open and this folder's copy is running, a newer release is
-  installed without a click: Control restarts SRRVRR and installs it by itself, but only when no game is running (no
-  game on the Game card, which keeps a stopped game for 75 seconds). With a game running the version line reads "v1.6.1
-  is out: it installs when your game has closed". A stopped copy is never started this way, and if an install does not
-  go through it is not tried again until the next 30-minute check. With the window closed nothing is installed until
-  the next Start or Restart. Control itself changes only when you close it and open it again.
+  installed without a click: Control restarts SRRVRR and installs it by itself, but only when no game is running. It
+  waits until it is sure: the copy has answered for at least 2 minutes, and the last 3 status reads (about 9 seconds)
+  all showed no game with `/stats` `gamesOk` true. Anything else counts as "a game may be running" (including a copy too
+  old to report `gamesOk`: press Restart for that one). A game stays on the Game card for 75 seconds after it stops.
+  With a game running the version line reads "v1.6.1 is out: it installs when your game has closed". A stopped copy is
+  never started this way. With the window closed nothing is installed until the next Start or Restart. Control itself
+  changes only when you close it and open it again.
+- **When an update by itself doesn't go through:** the release is downloaded and checked before SRRVRR is stopped, so a
+  failed check or download does not stop it. If the release does not end up installed and started, the version line
+  reads "v1.6.1 couldn't be installed automatically: press Restart to try again", and that release is not tried by
+  itself again while the window stays open. A newer release is tried once. Start and Restart can always try. After a
+  Start or Restart that did not install the newest release, the window waits for its next 30-minute check before trying
+  by itself.
 - **Install:** every file of the release is copied over the folder except `SRRVRR.config.psd1`,
   `SystemMonitor.config.psd1`, `state\`, `logs\`, `lib\` and `backup\`, which are never written. Files it replaces are
   first copied to `backup\<old version>-<date and time>\` (the 3 newest backups are kept), and every copied file's
-  SHA-256 hash must equal the release's; a mismatch stops the install and the log names the file and the backup.
-  Files that only your folder has are left alone.
+  SHA-256 hash must equal the release's; a mismatch or a file that can't be written stops the install and the log names
+  the file and the backup. Control then puts the replaced files back from that backup (checked by SHA-256), logs it, and
+  starts SRRVRR with the version you had. Files that only your folder has are left alone (also any new file the failed
+  install had already added).
 - **Stop:** runs `SRRVRR.ps1 -Stop` (SRRVRR saves and closes, and is ended after 10 seconds if it doesn't), shows its
   output, and waits up to 30 seconds for the process to go.
-- **Restart:** Stop, then Start, so a Workstation installs a newer release on the way.
+- **Restart:** on a Workstation, first downloads and checks a newer release (SRRVRR keeps running meanwhile), then Stop,
+  install and Start. If the release can't be had, the log says why and SRRVRR restarts with the version you have.
 
 The window never freezes (the work runs in the background), shows each step with its time, and closing it does not
 stop SRRVRR. It controls only the copy in its own folder and never touches the settings file, the history or the logs.
@@ -818,6 +833,9 @@ If a PC is lost, getting SRRVRR back is a download and a few clicks:
    repository, so **keep a copy of it somewhere safe**; without it SRRVRR starts with the defaults (the Server role).
 3. Run `Create-Shortcuts.ps1` in that folder (see [Icons and adding SRRVRR to a phone](#icons-and-adding-srrvrr-to-a-phone)).
 4. Open **SRRVRR Control** and press **Start** (or use the **SRRVRR** shortcut, which does both).
+
+If an update failed and the log says the folder may be half updated, copy the files from the newest folder under
+`backup\` over the SRRVRR folder, or start again from step 1.
 
 Browser bookmarks: Firefox private windows never store page icons, whatever SRRVRR sends. After an update, open each
 SRRVRR bookmark once in a normal (not private) window; the bookmark then keeps the SRRVRR mark, in private windows too.
