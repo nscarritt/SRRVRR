@@ -23,6 +23,9 @@ webhook. The live SRRVRR keeps posting to the usual channel.
 Join **one at a time**, waiting for each "joined" message. Two players loading in together can be mixed up: the message then
 says "not sure" or "may be the other player's session", which is expected.
 
+A report is edited, not posted again, if the player comes back within 5 minutes, or if Valheim goes down within a minute of
+them leaving.
+
 | # | Do | Expect in the private channel |
 |---|---|---|
 | 1 | Player A joins. Once A is announced, player B joins, and while B is loading in, player A dies | "`<A>` joined Valheim", then "`<B>` joined Valheim" under B's own name. No message about the death |

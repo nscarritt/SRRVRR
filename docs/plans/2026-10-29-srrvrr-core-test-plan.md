@@ -1367,7 +1367,7 @@ Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`,
 | T181-30 | SR6 | S | `SRRVRR.ps1` and `modules\Sessions.psm1` | Only the notice sender and the player block talk to Discord; names are cleaned before the sessions see them; no address, network or file call in the module | - |
 | T181-38 | SR8 | MS | A test copy on the server with two players online (`docs\uat\181-session-reports.md`, step 9) | Within `budgets.psd1`; the table in the PR | NTB |
 | T181-39 | SR8 | A | After the UAT, the test copy's `logs` and `state` searched for each player's name (step 10) | Nothing found | NTB |
-| T181-40 | SR1 | E | The recorder for 14 s beside a program named `valheim_server` that answers UDP, 40 packets with a 1.5 s silence, and a growing log | Exit code 0; one address with 40 packets in and 40 out and the silence; only the new log line, masked; no Steam ID and no address in the file | - |
+| T181-40 | SR1 | E | The recorder for 14 s beside a plain PowerShell script that echoes on a UDP port, followed with the test-only `-ProcessId`; 40 packets with a 1.5 s silence, and a growing log | Exit code 0; one address with 40 packets in and 40 out and the silence; only the new log line, masked; no Steam ID and no address in the file | - |
 | T181-41 | SR2 | U | `New-PlayerWatch` on a log from before SRRVRR started, with one player still on; a line written since the start; that player leaving | Old lines are not live; the line since the start is; the leave has the right name | - |
 | T181-42 | SR3 | U | Valheim offline with two players on, one of whom just joined; then its restart; offline with nobody on, stopped by the host | One `down` after the last lines, with join times; nothing for the restart; a `down` with no players and `HostStopped` | - |
 | T181-43 | SR3 | U | The log starting over without Valheim ever being seen offline | One `down` before the new run's join, and only one | - |
@@ -1379,6 +1379,8 @@ Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`,
 | T181-49 | SR2 | U | Two connections waiting for a name, never seen before; the same two after a crash; the messages for an unsure match | Both marked unsure, no Steam ID or profile, and the report says so; the right pairs from before, not unsure | - |
 | T181-50 | SR2 | U | A player reconnecting before the old socket closes, with the new character after and before that close | One leave and one join; the old socket's close is not a second leave | - |
 | T181-51 | SR3 | U | The player block with a log of a Valheim that isn't running, then a start and a crash; a crash 20 s after a player came back | Nobody from the old run in any message; the first visit's report unchanged | - |
+| T181-52 | SR1 | U | The recorder's `Get-RecordedProcess` with no process ID and with one, `Get-Process` faked | Without one, the first process named `valheim_server`; with one, that process, not looked for by name | - |
+| T181-53 | SR3 | U | The page's Valheim Stop and then Start through `SRRVRR.ps1`'s own request handler, then Valheim going offline with two players on | One "went down" message, not a report for each as stopped by the host | - |
 
 ## 7. Traceability
 
@@ -1668,9 +1670,9 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | GC1 | GPU clock colours (v1.6.0), D9 | The stock top clock is learned once per card and kept; the clock is yellow from 98% of it, red above it, with a fire emoji from 105%, the stock top on hover; nothing without it | T176-01, T176-02, T176-04 to T176-08 |
 | GC2 | GPU clock colours (v1.6.0), D9 | Startup learns it in the Workstation nvidia-smi probe, logs it and publishes `gpuClockStock` | T176-03 |
 | VB1 | Memory busy (v1.6.0), D10 | The Workstation's nvidia-smi call reads the memory busy percent and the Video memory tile shows it after the shared memory | T91-05, T177-01 to T177-03 |
-| SR1 | Session reports, D6 | A read-only recorder for one evening on the server, with players, names and addresses as numbers | T181-01 to T181-03, T181-40 |
+| SR1 | Session reports, D6 | A read-only recorder for one evening on the server, with players, names and addresses as numbers | T181-01 to T181-03, T181-40, T181-52 |
 | SR2 | Session reports, D5 | Every player is announced under their own name: after a death, with a shared name, and after SRRVRR restarts | T181-04, T181-06, T181-07, T181-10, T181-41, T181-49, T181-50 |
-| SR3 | Session reports, D5 | Valheim going down with players online is one message, and a stop the host asked for is not a fault | T181-05, T181-08, T181-09, T181-11, T181-42 to T181-44, T181-51 |
+| SR3 | Session reports, D5 | Valheim going down with players online is one message, and a stop the host asked for is not a fault | T181-05, T181-08, T181-09, T181-11, T181-42 to T181-44, T181-51, T181-53 |
 | SR4 | Session reports, D3 | Each session is rated by one table of limits, says why, and changes only when something new is known | T181-12 to T181-21, T181-45 to T181-47 |
 | SR5 | Session reports, D4 | The report says the rating, why, and what was not measured, in the design's words, and can be turned off | T181-22 to T181-25, T181-28, T181-48 |
 | SR6 | Session reports, D4 | One message for each session, edited when something changes; a failed send edits nothing; nobody can be pinged | T181-26, T181-27, T181-29, T181-30 |

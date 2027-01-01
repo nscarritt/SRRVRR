@@ -557,10 +557,10 @@ Deaths: 3
   Low FPS or a crash on a player's PC looks like a normal leave or a lost connection.
 - **Two players joining at the same moment:** Valheim's log doesn't say which character belongs to which connection. SRRVRR goes
   by the pairs it has seen since it started. If it has to guess, the message says so and has no Steam profile link.
-- **It can change for 5 minutes.** If the player comes back, or Valheim turns out to have gone down, SRRVRR edits the message
-  it posted and doesn't post another.
+- **It can change after it's posted.** It's edited if the player comes back within 5 minutes, or if Valheim goes down
+  within a minute of them leaving. SRRVRR edits the message it posted and doesn't post another.
 - **Valheim going down** with players online is one message that lists them all. A stop you asked for (the page's Stop
-  button in the last 10 minutes, or Maintenance) is not held against the session; the report says the host stopped it.
+  button in the last 10 minutes with no Start since, or Maintenance) is not held against the session; the report says the host stopped it.
 - **After SRRVRR restarts** the report of a player who was already on says from when it was measured.
 - **Nothing is saved.** Names and sessions stay in memory and in the Discord message.
 

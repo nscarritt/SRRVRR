@@ -101,12 +101,12 @@ The worst matching row wins, and the report's "Why" names it.
 - 250 ms is the page's existing amber limit for Valheim's reply. The other numbers are starting points. They live in one
   table in the code, to be tuned after two weeks of real sessions.
 - **A stop the host asked for is not held against the session:** the page's Stop button within 10 minutes (the #133
-  rule), or Maintenance on. The report adds "the host stopped the server", and earlier problems still count.
+  rule) with no Start since, or Maintenance on. The report adds "the host stopped the server", and earlier problems still count.
 
 ### D4. Sending
 
-- The report posts at logout, so it is never late. SRRVRR keeps the message's id and watches for 5 minutes. If the player
-  returns, or the server turns out to have gone down, it edits that message instead of posting another.
+- The report posts at logout, so it is never late. SRRVRR keeps the message's id and edits that message, instead of
+  posting another, if the player comes back within 5 minutes, or if Valheim goes down within a minute of them leaving.
 - Server down with players online is one message listing them all. The existing "offline" error is unchanged.
 - Everything already true of the sender stays: nobody can be pinged, the address is never logged, a failed send is
   logged at most once a minute, and nothing blocks the page.
