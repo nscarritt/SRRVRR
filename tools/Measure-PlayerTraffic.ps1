@@ -207,6 +207,12 @@ function New-LineMasker {
     $m
 }
 
+# The process to follow: Valheim's server by its name; the tests give a process ID instead.
+function Get-RecordedProcess([int]$Id) {
+    if ($Id -gt 0) { Get-Process -Id $Id -ErrorAction SilentlyContinue }
+    else { Get-Process -Name 'valheim_server' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+}
+
 if ($LoadOnly) { return }
 
 function Format-Clock([long]$Ms) { [DateTimeOffset]::FromUnixTimeMilliseconds($Ms).ToLocalTime().ToString('HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) }
@@ -248,7 +254,7 @@ try {
     while ([DateTimeOffset]::Now -lt $started.AddHours($Hours)) {
         if ([DateTimeOffset]::Now -ge $nextPid) {
             $nextPid = [DateTimeOffset]::Now.AddSeconds(10)
-            $v = if ($ProcessId -gt 0) { @(Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) } else { @(Get-Process -Name 'valheim_server' -ErrorAction SilentlyContinue | Select-Object -First 1) }
+            $v = @(Get-RecordedProcess $ProcessId)
             [SrrTrafficProbe]::Pid = $(if ($v.Count) { $v[0].Id } else { 0 })
             if ($v.Count) { $seenValheim = $true }
         }

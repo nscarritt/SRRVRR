@@ -258,7 +258,7 @@ Describe 'The player block of SRRVRR.ps1' {
         Import-Module (Join-Path (Get-RepoRoot) 'modules\ValheimPlayers.psm1') -Force
         Add-Type -AssemblyName System.Net.Http
         $ast = Get-ScriptAst (Join-Path (Get-RepoRoot) 'SRRVRR.ps1')
-        foreach ($name in 'Start-PlayerWatch', 'Send-PlayerNotice', 'Send-PlayerReport', 'Invoke-PlayerWatch') {
+        foreach ($name in 'Invoke-ValheimRequest', 'Start-PlayerWatch', 'Send-PlayerNotice', 'Send-PlayerReport', 'Invoke-PlayerWatch') {
             $f = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
             . ([scriptblock]::Create(($f.Extent.Text -replace "^function $name", "function script:$name")))
         }
@@ -327,6 +327,14 @@ Describe 'The player block of SRRVRR.ps1' {
         Line 'Got connection SteamID 76561198000000003'; Line 'Got connection SteamID 76561198000000004'
         Line 'Got character ZDOID from Bjorn : 444:1'; Line 'Closing socket 76561198000000004'; Invoke-PlayerWatch; Settle
         $Sent.Count | Should -Be 2; $Sent[1] | Should -BeLike '+Bjorn left Valheim:*Joined at the same time as someone else*'
+    }
+    It 'T181-53 a crash after Stop and then Start is Valheim going down, not a stop the host asked for' {
+        NewBlock $true
+        function script:Invoke-ValheimControl { @{ Run = @{ action = $script:Action; address = 'a' } } }   # the request is accepted
+        function script:Add-SrrEvent { }
+        foreach ($action in 'stop', 'start') { $script:Action = $action; $null = Invoke-ValheimRequest @{} '' 'a' }
+        $script:Sent = @(); Valheim $false; Invoke-PlayerWatch
+        $Sent.Count | Should -Be 1; $Sent[0] | Should -BeLike 'Valheim went down with 2 players online: BAD | *'
     }
     It 'T181-48 with PlayerReports off the messages are the plain ones' {
         NewBlock $false; Line 'Closing socket 76561198000000002'; Invoke-PlayerWatch

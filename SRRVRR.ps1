@@ -75,7 +75,7 @@ function Write-SrrLog([string]$Level, [string]$Source, [string]$Message, [switch
 # The data folder (modules\DataFolder.psm1) is set up after the settings; until then logs wait in memory.
 $dataFolder = $null
 $script:runMarkerPath = $null   # the running marker (#133), set once the data folder is known
-$script:valheimStopAtMs = 0   # when the page's Stop button last ran (#133)
+$script:valheimStopAtMs = 0   # when the page's Stop button last ran (#133); 0 again after its Start
 function Switch-DataToFallback([string]$Why) {
     $script:dataFolder.Path = $PSScriptRoot; $script:dataFolder.IsFallback = $true
     if ($script:dataDrives) { $script:dataDrives.Paths = @($settings.DataPath, $PSScriptRoot) | Where-Object { $_ } }
@@ -351,6 +351,7 @@ function Invoke-ValheimRequest($Headers, [string]$Body, [string]$Address) {
         $type = if ($r.Run.action -eq 'refused') { 'valheim-control-refused' } else { "valheim-$($r.Run.action)" }
         Add-SrrEvent $type @{ address = $r.Run.address } "$type|$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())"
         if ($r.Run.action -eq 'stop') { $script:valheimStopAtMs = [DateTimeOffset]::Now.ToUnixTimeMilliseconds() }   # so Valheim going offline now is a warning, not an error
+        if ($r.Run.action -eq 'start') { $script:valheimStopAtMs = 0 }   # a crash from here on was not asked for (#181)
     }
     $r
 }

@@ -38,6 +38,13 @@ Describe 'The recorder' {
         $a.Silences[0] | Should -Be ($t + 100), 3000
         $b.Address | Should -Be $a.Address
     }
+    It 'T181-52 looks for valheim_server by name unless the tests give a process ID' {
+        Mock Get-Process { if ($Name) { [pscustomobject]@{ Id = 11 }; [pscustomobject]@{ Id = 12 } } else { [pscustomobject]@{ Id = $Id[0] } } }
+        @(Get-RecordedProcess 0).Id | Should -Be 11
+        Should -Invoke Get-Process -Times 1 -Exactly -ParameterFilter { $Name -eq 'valheim_server' }
+        @(Get-RecordedProcess 77).Id | Should -Be 77
+        Should -Invoke Get-Process -Times 1 -Exactly -ParameterFilter { $Name }
+    }
     It 'T181-03 says what it saw when no address turns up on the game port' {
         [SrrTrafficProbe]::Elsewhere(59, 0); [SrrTrafficProbe]::Elsewhere(43, 50123); [SrrTrafficProbe]::Elsewhere(43, 50123); [SrrTrafficProbe]::Elsewhere(42, 50200)
         [SrrTrafficProbe]::ElsewhereText() | Should -Be 'Valheim packets not on the game port: 1 over IPv6, 3 over IPv4 (its busiest other ports: 50123 with 2, 50200 with 1).'
