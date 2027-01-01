@@ -217,6 +217,7 @@ function Invoke-FastTick {
                     # The message is dropped, not kept in State.error: it can hold a game's install folder.
                     try { Invoke-GameFastTick -State $State -Link $Context.GameLink -GpuByProcess $gpu.ByProcess -Fps $Context.Fps -FpsReader $Context.FpsReader -NowMs $Now.ToUnixTimeMilliseconds() -Trend $Context.Trend }
                     catch {
+                        $State.gamesOk = $false
                         $State.games = @()
                         # No rows, so no rings either: a game that comes back must not continue an old line.
                         try { if ($Context.Trend) { $Context.Trend.Clear() } } catch { $null = $_ }
@@ -241,6 +242,7 @@ function Invoke-FastTick {
         return $cur
     } catch {
         $State.error = $_.Exception.Message
+        if ($Context.GameLink) { $State.gamesOk = $false }   # the games on the page are now old
         return $Previous
     }
 }

@@ -1252,9 +1252,9 @@ Files: `tests\SrrvrrControl.Tests.ps1`, `tests\Icons.Tests.ps1` (T114-08).
 | T160-04 | SC4 | U | `Install-SrrRelease` over a folder with `SRRVRR.config.psd1`, `state\`, `logs\`, `lib\`, `backup\` (4 old backups), an extra file and an old `SRRVRR.ps1`; then a source whose copy is corrupted after copying (fake hash) | Kept items byte-identical (SHA-256); the old `SRRVRR.ps1` in the new backup; new files present and hash-equal; the extra file kept; 3 backups left; the corrupted case throws naming the file and the backup | - |
 | T160-05 | SC2 | U | `Get-SrrControlStatus` with: no answer and no process; an answer and a process from the folder; an answer but no process from the folder; a Server role settings file; the address the status reads | `stopped`; `running` with the version, role and port in the text; `other` naming the port; role `Server`; `http://localhost:<port>/stats` (an unelevated SRRVRR refuses 127.0.0.1) | - |
 | T160-06 | SC1, SC3 | U | `Invoke-SrrControlStart` on Workstation with a newer release, the same release, a failing check; on Server with a newer release; already running; another copy on the port; a launch that never answers (timeout 1 s) | Install then launch; launch only; a logged failure then launch; the release check never called on Server; `already running` with no launch; `other copy` with no launch; `timed out` | - |
-| T160-07 | SC1, SC5 | U | `Invoke-SrrControlStop` with a running copy that goes away, one that never does (timeout 1 s), none; `Invoke-SrrControlRestart` | `stopped`, `timed out`, `not running`; restart calls stop then start with `-NoUpdate` | - |
+| T160-07 | SC1, SC5 | U | `Invoke-SrrControlStop` with a running copy that goes away, one that never does (timeout 1 s), none; `Invoke-SrrControlRestart` | `stopped`, `timed out`, `not running`; restart calls stop then start, through the release check (#183) | - |
 | T160-08 | SC1 to SC5 | M | A test copy on port 8091 with a Workstation settings file, SRRVRR Control opened against it: Start (with an update from a local release zip), Restart, Stop, and Start while another copy answers on 8091 | Each button's log and status as specified; the update installed and hash-checked; settings, history and logs untouched; no second copy started | NTB |
-| T160-09 | SC6 | S | `SRRVRR Control.ps1`, `README.md`, `Create-Shortcuts.ps1 -Desktop -WhatIf` | The script parses and imports only `modules\`; after Start or Restart it clears the "Update available" note and checks again; the README has "SRRVRR Control" and "Recovery" sections naming `Create-Shortcuts.ps1` and the settings-file backup; 3 shortcuts listed, "SRRVRR Control" among them | - |
+| T160-09 | SC6 | S | `SRRVRR Control.ps1`, `README.md`, `Create-Shortcuts.ps1 -Desktop -WhatIf` | The script parses and imports only `modules\`; after Start or Restart it checks the release again; the README has "SRRVRR Control" and "Recovery" sections naming `Create-Shortcuts.ps1` and the settings-file backup; 3 shortcuts listed, "SRRVRR Control" among them | - |
 
 ### 6.38 #162 Banners close by the clock, and Clear all (v1.6.0)
 
@@ -1327,6 +1327,32 @@ Files: `tests\Workstation.Tests.ps1`, `tests\fixtures\workstation\smi-lines.txt`
 | T177-01 | VB1 | U | `ConvertFrom-SmiDetail` on 14-field lines ending 37, 0, `[N/A]`, 140; a 13-field line; a 9-field line; the same reading with and without the figure | `gpuMemBusy` 37 and 0 as int, else null; every other key unchanged | - |
 | T177-02 | VB1 | J | `vramTile` with busy 10, 0, 100, none; no shared figure; no size known; null, NaN, -1, 101, text, markup, an object, Infinity; 37.6 | `shared 0.1 GB`, dot, `bandwidth 10%` (and 0%, 100%); as before with none; `bandwidth 10%` alone; left out when not a 0 to 100 number; 38% | - |
 | T177-03 | VB1 | M | The test build on the dev PC, idle and in a game | The Video memory tile reads `shared ... GB · bandwidth N%`, the percent rising in a game | NTB |
+
+### 6.44 #183 SRRVRR Control shows the version and updates a Workstation by itself
+
+Files: `tests\SrrvrrControl.Tests.ps1` (T160-05, T160-07 and T160-09 change with it; T160-06's update-notice test stays, for a v1.6.0 window still open after it installed the update). The T183-06 and T183-07 window tests build the real window, never show it, replace its background jobs with fakes and pump its timer.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T183-01 | SU1, SU3 | U | `Get-SrrControlStatus` stopped with and without `VERSION`; `/stats` with games listed, none with `gamesOk` true, false, missing or not a boolean, `ready` false; no answer | `Stopped (v1.6.0 installed)`, `Stopped`, `Installed`; `Games` is the count when games are listed, 0 only with `gamesOk` true, else `$null` | - |
+| T183-02 | SU1 | U | `Get-SrrControlVersionLine`: same, newer installed, newer release with each action, an automatic install that failed, a failed check, not checked yet, no installed version | The newest, out, waiting-for-game, couldn't-be-installed and couldn't-check texts; empty for the last two | - |
+| T183-03 | SU1 | U | `Get-SrrControlRelease` on a Workstation, a Server, a failing check, a folder with no `VERSION` | The newest tag on both roles; `Tag` `$null` on failure; `$null` and no check without a version | - |
+| T183-04 | SU2 | U | `Invoke-SrrControlRestart` with a newer release on a Workstation and on a Server | Check, download, stop, install, launch, the new version installed; on a Server stop then launch | - |
+| T183-05 | SU3 | U | `Get-SrrControlUpdateAction`: running Workstation, newer, no game, 2 minutes and 3 reads; games running; Server; stopped; other; unknown games; no version; no tag, same, older, bad tag; tags already tried; 119 s; 2 reads. `Update-SrrControlReadings` over reads with no game, a game, unknown games, no answer, stopped, other | `install`; `wait for game`; `none` for every other case; the time and the count grow, and start again as they should | - |
+| T183-06 | SU4 | U S | The window opened with and without `-Start`; the administrator relaunch line | Start runs once with `-Start` and not without; the relaunch passes `-Start` on | - |
+| T183-07 | SU3 | U | The window with fake jobs and its clock moved forward: a newer release and no game; a game that then closes; a stopped copy, another copy, a Server; a `-Start` that did not install; a `-Start` on a running copy | No restart before 2 minutes, then one and its log line; the waiting line, then one restart after 3 reads; none; none; one | - |
+| T183-08 | SU4, SU5 | S | `Create-Shortcuts.ps1 -Desktop -WhatIf`; the README's SRRVRR Control section | SRRVRR runs `SRRVRR Control.ps1 -Start` hidden with the mark; the other two unchanged; the section says it installs by itself when no game is running | - |
+| T183-09 | SU1 to SU4, SU6, SU7 | M | The owner's steps in `docs\uat\183-control-latest.md` on the gaming PC | The version line, Restart installing an update, the SRRVRR shortcut, the automatic install waiting for a game, a failed install undone | NTB |
+| T183-10 | SU3 | U | Game passes before the first one, good, failing, and with an app Steam marks whose folder can't be looked up; `Invoke-GameFastTick` after each | `gamesOk` false, true, false, true, false | - |
+| T183-11 | SU3 | S | `SRRVRR.ps1` and `modules\Counters.psm1` | `gamesOk` starts false on a Workstation; both fast-sampler catches set it false | - |
+| T183-12 | SU6 | U | Restart with `-Automatic` on a failed check, a failed download, nothing newer, a stopped and a running copy; the button with a failed download; a Stop that fails after the download | `not updated` and no stop; a stopped copy untouched; the button restarts the installed version and logs why; no temporary folder left, nothing launched | - |
+| T183-13 | SU6 | U | Restart, automatic restart and Start with `VERSION` locked so the install fails after `SRRVRR.ps1` was replaced; a restore that throws | The old files are back, SHA-256 checked and logged, and SRRVRR is started; it is started even when the restore fails | - |
+| T183-14 | SU6 | U | `Restore-SrrRelease`: a backup over half-new files; a hash that differs; a locked file that already matches; an old backup that can't be removed after a good install | Files copied and checked; the bad file named after the others; no failure; the install succeeds | - |
+| T183-15 | SU7 | U | `Test-SrrControlInstalled`; the window after an automatic restart that did not install (`started` and `not updated`), several 30-minute checks, the Restart button, a newer tag | One automatic restart per tag, the couldn't-be-installed line; the button restarts; the newer tag is tried once | - |
+| T183-16 | SU7 | U | The window: a release check still running when Restart is pressed, answering afterwards with an older tag | It is ignored; the release the button did not install stays held | - |
+| T183-17 | SU3, SU7 | U | Restart with `-Automatic` when, after the download, `/stats` lists a game or has `gamesOk` false; `Test-SrrControlAutoFailed` on `waiting for game`, `not updated`, `started` | `waiting for game`: checked and downloaded, never stopped, nothing installed; not a failure, a failure, not a failure | - |
+| T183-18 | SU3 | U | `Update-GameSessions` with an app Steam marks running and nothing in its folder yet; with an app with no manifest; with nothing marked | `Report.Unknown` true, true, false | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1606,6 +1632,13 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | SC4 | SRRVRR Control (v1.6.0), D4 | An install keeps the settings, history, logs and sensor files, backs up what it replaces, keeps 3 backups and checks every file's SHA-256 | T160-03, T160-04, T160-08 |
 | SC5 | SRRVRR Control (v1.6.0), D4 | Stop uses SRRVRR's own clean stop and waits for the copy to end | T160-07, T160-08 |
 | SC6 | SRRVRR Control (v1.6.0), D4 | It ships with a shortcut and the README's SRRVRR Control and Recovery sections | T160-09 |
+| SU1 | Self-updating (#183), D4 | The status and a version line always say which version is installed and whether it is the newest, on both roles | T183-01 to T183-03, T183-09 |
+| SU2 | Self-updating (#183), D4 | Restart installs a newer release on a Workstation, never on a Server | T183-04, T183-09 |
+| SU3 | Self-updating (#183), D4 | An open window installs a newer release by itself on a running Workstation copy only when it is sure no game runs, and never starts a stopped copy | T183-01, T183-05, T183-07, T183-09 to T183-11, T183-17, T183-18 |
+| SU4 | Self-updating (#183), D4 | The SRRVRR shortcut opens the window and presses Start | T183-06, T183-08, T183-09 |
+| SU5 | Self-updating (#183), D4 | The README describes it | T183-08 |
+| SU6 | Self-updating (#183), D4 | A Restart never leaves SRRVRR down: the release is checked before the stop, and a failed install is undone and SRRVRR started | T183-09, T183-12 to T183-14 |
+| SU7 | Self-updating (#183), D4 | No restart loop: a release an automatic restart did not install is not tried by itself again | T183-09, T183-15 to T183-17 |
 | BN1 | Banners (v1.6.0), D5 | A banner closes 15 minutes by the clock after it was first shown, or 60 minutes after it arrived; a pushed-out banner stops its timer | T162-01, T162-02, T162-04, T162-05 |
 | BN2 | Banners (v1.6.0), D5 | A Clear all button while 2 or more banners show | T162-03, T162-05 |
 | GL1 | Stopped game (v1.6.0), D6 | A stopped game stays 75 s of the host's clock with its numbers at 0 and its graphs winding down, then goes; a restart, another host or an older reading drops it | T171-01 to T171-03 |
@@ -1616,7 +1649,7 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | GC2 | GPU clock colours (v1.6.0), D9 | Startup learns it in the Workstation nvidia-smi probe, logs it and publishes `gpuClockStock` | T176-03 |
 | VB1 | Memory busy (v1.6.0), D10 | The Workstation's nvidia-smi call reads the memory busy percent and the Video memory tile shows it after the shared memory | T91-05, T177-01 to T177-03 |
 
-**Coverage of this table:** 259 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 266 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0, 7 for self-updating, #183); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

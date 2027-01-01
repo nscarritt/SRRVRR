@@ -172,7 +172,7 @@ Describe 'T150-07 the plumbing' {
         $tries = @($cast.FindAll({ param($n)
             $n -is [Management.Automation.Language.TryStatementAst] -and
             @($n.Body.FindAll({ param($c) $c -is [Management.Automation.Language.CommandAst] -and $c.GetCommandName() -eq 'Invoke-GameFastTick' }, $true)).Count -gt 0
-        }, $true) | Where-Object { $_.CatchClauses[0].Body.Extent.Text -match '\$State\.games' })
+        }, $true) | Where-Object { $_.CatchClauses[0].Body.Extent.Text -match '\$State\.games\b' })
         $tries.Count | Should -Be 1
         $catchText = $tries[0].CatchClauses[0].Body.Extent.Text
         $catchText | Should -Match '\$State\.games\s*=\s*@\(\)'

@@ -120,8 +120,9 @@ function Test-KeptItem([string]$Relative) {
 
 # Copies every file of the unpacked release Source over Folder, except the kept items (never written). Files that
 # already exist are first copied to backup\<old version>-<yyyyMMdd-HHmmss>\, and only the 3 newest backups stay.
-# Every copied file's SHA-256 must equal its source's, or this throws naming the file and the backup. HashFile (path
-# -> hash text) and Clock are replaceable. Returns @{ Version; Copied; Backup }.
+# Every copied file's SHA-256 must equal its source's, or this throws naming the file and the backup; the exception's
+# Data['Backup'] then holds the backup folder, for Restore-SrrRelease. HashFile (path -> hash text) and Clock are
+# replaceable. Returns @{ Version; Copied; Backup }.
 function Install-SrrRelease {
     param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][scriptblock]$Clock, [scriptblock]$HashFile)
     if (-not $HashFile) { $HashFile = { param($path) (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } }
@@ -148,21 +149,57 @@ function Install-SrrRelease {
     }
     $where = if ($backup) { "The previous files are in $backup." } else { 'Nothing needed a backup.' }
     $copied = 0
-    foreach ($rel in $files) {
-        $from = Join-Path $src $rel
-        $to = Join-Path $dst $rel
-        try {
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
-            Copy-Item -LiteralPath $from -Destination $to -Force
-        } catch { throw "Couldn't copy $rel ($($_.Exception.Message)). $where" }
-        if ((& $HashFile $from) -ne (& $HashFile $to)) { throw "The copy of $rel does not match the release (SHA-256 differs), so the install stopped. $where" }
-        $copied++
+    try {
+        foreach ($rel in $files) {
+            $from = Join-Path $src $rel
+            $to = Join-Path $dst $rel
+            try {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+                Copy-Item -LiteralPath $from -Destination $to -Force
+            } catch { throw "Couldn't copy $rel ($($_.Exception.Message)). $where" }
+            if ((& $HashFile $from) -ne (& $HashFile $to)) { throw "The copy of $rel does not match the release (SHA-256 differs), so the install stopped. $where" }
+            $copied++
+        }
+    } catch {
+        $failure = New-Object InvalidOperationException ($_.Exception.Message)
+        $failure.Data['Backup'] = $backup
+        throw $failure
     }
     # Only now (everything checked) are the oldest backups removed.
     $stamped = @(Get-ChildItem -LiteralPath (Join-Path $dst 'backup') -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '-\d{8}-\d{6}$' })
     $byAge = @($stamped | Sort-Object -Property @{ Expression = { $_.Name.Substring($_.Name.Length - 15) }; Descending = $true })
-    foreach ($d in ($byAge | Select-Object -Skip $script:BackupsKept)) { Remove-Item -LiteralPath $d.FullName -Recurse -Force }
+    foreach ($d in ($byAge | Select-Object -Skip $script:BackupsKept)) {
+        # A backup that can't be removed must not turn a good install into a failed one.
+        try { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction Stop } catch { $null = $_ }
+    }
     @{ Version = $new; Copied = $copied; Backup = $backup }
 }
 
-Export-ModuleMember -Function Get-SrrInstalledVersion, Compare-SrrVersion, Get-SrrLatestRelease, Save-SrrRelease, Expand-SrrRelease, Install-SrrRelease
+# Copies every file of the backup folder Install-SrrRelease made back over Folder (a file that already matches is
+# left as it is) and checks each one's SHA-256 against the backup's. It tries every file, then throws naming the ones
+# that could not be put back. Returns the number of files. Files the release added are not removed.
+function Restore-SrrRelease {
+    param([Parameter(Mandatory)][string]$Backup, [Parameter(Mandatory)][string]$Folder, [scriptblock]$HashFile)
+    if (-not $HashFile) { $HashFile = { param($path) (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } }
+    $src = [IO.Path]::GetFullPath($Backup).TrimEnd('\')
+    $dst = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
+    $failed = New-Object System.Collections.Generic.List[string]
+    $count = 0
+    foreach ($file in @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction Stop)) {
+        $rel = $file.FullName.Substring($src.Length + 1)
+        $to = Join-Path $dst $rel
+        try {
+            $want = & $HashFile $file.FullName
+            if (-not (Test-Path -LiteralPath $to -PathType Leaf) -or (& $HashFile $to) -ne $want) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+                Copy-Item -LiteralPath $file.FullName -Destination $to -Force -ErrorAction Stop
+                if ((& $HashFile $to) -ne $want) { throw 'SHA-256 differs' }
+            }
+            $count++
+        } catch { $failed.Add("$rel ($($_.Exception.Message))") }
+    }
+    if ($failed.Count) { throw "Couldn't put back $($failed -join ', ')." }
+    $count
+}
+
+Export-ModuleMember -Function Get-SrrInstalledVersion, Compare-SrrVersion, Get-SrrLatestRelease, Save-SrrRelease, Expand-SrrRelease, Install-SrrRelease, Restore-SrrRelease
