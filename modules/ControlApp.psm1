@@ -1,5 +1,6 @@
 # What SRRVRR Control does, without any window (docs\specs\2026-12-17-srrvrr-v1.6.0-design.md, decision D4): the status
-# of the copy in one folder, Start (with the release check on a Workstation), Stop and Restart. Everything that touches
+# of the copy in one folder, Start and Restart (with the release check on a Workstation), Stop, the version line and the
+# decision to install a release by itself. Everything that touches
 # the machine (the HTTP answer, the process list, the launch, the stop command, GitHub) is a replaceable scriptblock,
 # so tests use fakes. Progress and plain step lines go to -Progress (0 to 100) and -Log (text).
 # Time comes from a -Clock scriptblock; waiting is measured with a stopwatch.
@@ -39,14 +40,16 @@ function Get-SrrFolderProcesses([string]$Folder) {
 function Write-Line([scriptblock]$Log, [string]$Text) { if ($Log) { & $Log $Text } }
 function Write-Percent([scriptblock]$Progress, [int]$Percent) { if ($Progress) { & $Progress $Percent } }
 
-# The state of the copy in Folder: @{ State ('running', 'stopped', 'other'); Version; Role; Port; Answering; Text }.
+# The state of the copy in Folder: @{ State ('running', 'stopped', 'other'); Version; Installed; Role; Port; Answering;
+# Games; Text }. Version is the running copy's (else the folder's), Installed the folder's VERSION. Games is how many
+# games the running copy's /stats lists, or $null when that can't be known (no answer, or no first reading yet).
 # running: a process runs this folder's SRRVRR.ps1; other: nothing of this folder's runs, yet something answers /stats
 # on this folder's port; stopped: neither. Http (port -> the /stats object or $null) and Processes (-> this folder's
 # SRRVRR processes) are replaceable.
 function Get-SrrControlStatus {
     param([Parameter(Mandatory)][string]$Folder, [scriptblock]$Http, [scriptblock]$Processes)
     try { $settings = (Import-SrrSettings -Folder $Folder).Settings }
-    catch { return @{ State = 'stopped'; Version = $null; Role = $null; Port = $null; Answering = $false; Text = "The settings file can't be used: $($_.Exception.Message)"; Problem = $true } }
+    catch { return @{ State = 'stopped'; Version = $null; Installed = $null; Role = $null; Port = $null; Answering = $false; Games = $null; Text = "The settings file can't be used: $($_.Exception.Message)"; Problem = $true } }
     $port = [int]$settings.Port
     $role = [string]$settings.Role
     $mine = @(if ($Processes) { & $Processes } else { Get-SrrFolderProcesses $Folder })
@@ -54,16 +57,20 @@ function Get-SrrControlStatus {
     $installed = Get-SrrInstalledVersion -Folder $Folder
     $answerVersion = if ($stats -and $stats.version) { [string]$stats.version } else { $null }
     $answering = $null -ne $stats
+    # A copy that has no first reading yet (ready = false) has not looked for games either.
+    $games = $null
+    if ($answering -and -not ($null -ne $stats.ready -and -not $stats.ready)) { $games = @($stats.games | Where-Object { $_ }).Count }
     if ($mine.Count -gt 0) {
         $version = if ($answerVersion) { $answerVersion } else { $installed }
         $label = if ($version) { "Running $version" } else { 'Running' }
         $text = if ($answering) { "$label ($role) on port $port" } else { "Starting: $label ($role) is not answering on port $port yet" }
-        return @{ State = 'running'; Version = $version; Role = $role; Port = $port; Answering = $answering; Text = $text }
+        return @{ State = 'running'; Version = $version; Installed = $installed; Role = $role; Port = $port; Answering = $answering; Games = $games; Text = $text }
     }
     if ($answering) {
-        return @{ State = 'other'; Version = $answerVersion; Role = $role; Port = $port; Answering = $true; Text = "Another SRRVRR copy answers on port $port" }
+        return @{ State = 'other'; Version = $answerVersion; Installed = $installed; Role = $role; Port = $port; Answering = $true; Games = $games; Text = "Another SRRVRR copy answers on port $port" }
     }
-    @{ State = 'stopped'; Version = $installed; Role = $role; Port = $port; Answering = $false; Text = 'Stopped' }
+    $text = if ($installed) { "Stopped ($installed installed)" } else { 'Stopped' }
+    @{ State = 'stopped'; Version = $installed; Installed = $installed; Role = $role; Port = $port; Answering = $false; Games = $null; Text = $text }
 }
 
 # Looks for a newer release and installs it; returns $true when one was installed. A failed check, download or unpack
@@ -181,7 +188,8 @@ function Invoke-SrrControlStop {
     }
 }
 
-# Stop, then Start without the release check. Returns Start's result, or Stop's when Stop failed or timed out.
+# Stop, then Start, so a Workstation installs a newer release on the way (the Server role is never updated). Returns
+# Start's result, or Stop's when Stop failed or timed out.
 function Invoke-SrrControlRestart {
     param(
         [Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][scriptblock]$Clock, [scriptblock]$Log, [scriptblock]$Progress,
@@ -189,7 +197,7 @@ function Invoke-SrrControlRestart {
         [int]$StopTimeoutSec = 30, [int]$StartTimeoutSec = 120
     )
     $stopArgs = @{ Folder = $Folder; TimeoutSec = $StopTimeoutSec }
-    $startArgs = @{ Folder = $Folder; Clock = $Clock; NoUpdate = $true; TimeoutSec = $StartTimeoutSec }
+    $startArgs = @{ Folder = $Folder; Clock = $Clock; TimeoutSec = $StartTimeoutSec }
     foreach ($pair in @(@('Log', $Log), @('Progress', $Progress), @('Processes', $Processes))) { if ($pair[1]) { $stopArgs[$pair[0]] = $pair[1]; $startArgs[$pair[0]] = $pair[1] } }
     if ($Run) { $stopArgs.Run = $Run }
     foreach ($pair in @(@('Launch', $Launch), @('Http', $Http), @('Release', $Release))) { if ($pair[1]) { $startArgs[$pair[0]] = $pair[1] } }
@@ -198,8 +206,9 @@ function Invoke-SrrControlRestart {
     Invoke-SrrControlStart @startArgs
 }
 
-# The tag of a newer release than this folder's, or $null: nothing newer, not a Workstation, no release version, or
-# the check failed (the window shows "Update available" only for a real answer). Latest (-> @{ Tag }) is replaceable.
+# The tag of a newer release than this folder's, or $null (nothing newer, not a Workstation, no release version, or
+# the check failed). Only a v1.6.0 window still open after it installed this release asks this (its background jobs
+# load this file from disk), so what it returns must not change. Latest (-> @{ Tag }) is replaceable.
 function Get-SrrControlUpdate {
     param([Parameter(Mandatory)][string]$Folder, [scriptblock]$Latest)
     try {
@@ -211,4 +220,37 @@ function Get-SrrControlUpdate {
     } catch { $null }
 }
 
-Export-ModuleMember -Function Get-SrrControlStatus, Invoke-SrrControlStart, Invoke-SrrControlStop, Invoke-SrrControlRestart, Get-SrrControlUpdate
+# The release check for the version line, on either role: @{ Tag = the newest release, or $null when the check failed },
+# or $null (and no check) when the folder has no release version. Latest (-> @{ Tag }) is replaceable.
+function Get-SrrControlRelease {
+    param([Parameter(Mandatory)][string]$Folder, [scriptblock]$Latest)
+    if (-not (Get-SrrInstalledVersion -Folder $Folder)) { return $null }
+    try {
+        $newest = if ($Latest) { & $Latest } else { Get-SrrLatestRelease }
+        @{ Tag = [string]$newest.Tag }
+    } catch { @{ Tag = $null } }
+}
+
+# Whether the window should install a release by itself: 'install', 'wait for game' or 'none'. Only a running
+# Workstation copy with a newer release, and only when it is known whether a game runs (Games, $null: not known).
+# Tried is a tag not to try again for now (it did not install).
+function Get-SrrControlUpdateAction {
+    param([string]$Role, [string]$State, [string]$Installed, [string]$Newest, $Games, [string]$Tried)
+    if ($Role -ne 'Workstation' -or $State -ne 'running' -or $null -eq $Games) { return 'none' }
+    if ((Compare-SrrVersion $Newest $Installed) -ne 1 -or $Newest -eq $Tried) { return 'none' }
+    if ($Games -gt 0) { return 'wait for game' }
+    'install'
+}
+
+# The line under the status: whether the installed version is the newest. Empty when the folder has no release version
+# or nothing has been checked yet. Action is Get-SrrControlUpdateAction's answer.
+function Get-SrrControlVersionLine {
+    param([string]$Installed, [string]$Newest, [bool]$Checked, [string]$Action)
+    if (-not $Installed -or -not $Checked) { return '' }
+    if (-not $Newest) { return "Couldn't check GitHub for a newer release" }
+    if ((Compare-SrrVersion $Newest $Installed) -ne 1) { return "$Installed is the newest release" }
+    if ($Action -eq 'wait for game') { return "$Newest is out: it installs when your game has closed" }
+    "$Newest is out (installed $Installed)"
+}
+
+Export-ModuleMember -Function Get-SrrControlStatus, Invoke-SrrControlStart, Invoke-SrrControlStop, Invoke-SrrControlRestart, Get-SrrControlUpdate, Get-SrrControlRelease, Get-SrrControlUpdateAction, Get-SrrControlVersionLine

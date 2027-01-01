@@ -194,7 +194,7 @@ Describe 'T160-05 status' {
     It 'T160-05 no answer and no process is stopped' {
         $s = Get-SrrControlStatus -Folder $F -Http $NoAnswer -Processes $NoProcesses
         $s.State | Should -Be 'stopped'
-        $s.Text | Should -Be 'Stopped'
+        $s.Text | Should -Be 'Stopped (v1.5.1 installed)'
     }
     It 'T160-05 an answer and a process of this folder is running, with version, role and port in the text' {
         $s = Get-SrrControlStatus -Folder $F -Http $Answer -Processes $Mine
@@ -385,15 +385,15 @@ Describe 'T160-07 Stop and Restart' {
     It 'T160-07 a stop command that throws is a failure' {
         Invoke-SrrControlStop -Folder $F -Run { throw 'denied' } -Processes $Mine | Should -Be 'failed: denied'
     }
-    It 'T160-07 Restart stops, then starts without the release check' {
+    It 'T160-07 Restart stops, then starts through the release check' {
         $up = @{ Value = $false }
         $proc = { if ($up.Value) { @([pscustomobject]@{ ProcessId = 2; CommandLine = 'x' }) } elseif ($Left.Value -gt 0) { $Left.Value--; @([pscustomobject]@{ ProcessId = 1; CommandLine = 'x' }) } else { @() } }.GetNewClosure()
         $launch = { $Calls.Add('launch'); $up.Value = $true }.GetNewClosure()
         $http = { param($p) if ($up.Value) { [pscustomobject]@{ version = 'v1.5.1' } } }.GetNewClosure()
-        $rel = @{ Latest = { $Calls.Add('latest') }.GetNewClosure(); Download = { $Calls.Add('download') }.GetNewClosure() }
+        $rel = @{ Latest = { $Calls.Add('latest'); @{ Tag = 'v1.5.1'; ZipUrl = 'x' } }.GetNewClosure(); Download = { $Calls.Add('download') }.GetNewClosure() }
         $r = Invoke-SrrControlRestart -Folder $F -Clock $Clock -Run $RunB -Launch $launch -Http $http -Processes $proc -Release $rel -Log $LogB -StartTimeoutSec 3
         $r | Should -Be 'started'
-        ($Calls -join ',') | Should -Be 'stop,launch'
+        ($Calls -join ',') | Should -Be 'stop,latest,launch'
     }
     It 'T160-07 Restart returns Stop''s result when Stop times out, and does not start' {
         $stays = { @([pscustomobject]@{ ProcessId = 1; CommandLine = 'x' }) }
@@ -406,7 +406,8 @@ Describe 'T160-07 Stop and Restart' {
         $launch = { $Calls.Add('launch'); $up.Value = $true }.GetNewClosure()
         $proc = { if ($up.Value) { @([pscustomobject]@{ ProcessId = 2; CommandLine = 'x' }) } else { @() } }.GetNewClosure()
         $http = { param($p) if ($up.Value) { [pscustomobject]@{ version = 'v1.5.1' } } }.GetNewClosure()
-        Invoke-SrrControlRestart -Folder $F -Clock $Clock -Run $RunB -Launch $launch -Http $http -Processes $proc -StartTimeoutSec 3 | Should -Be 'started'
+        $rel = @{ Latest = { @{ Tag = 'v1.5.1'; ZipUrl = 'x' } } }
+        Invoke-SrrControlRestart -Folder $F -Clock $Clock -Run $RunB -Launch $launch -Http $http -Processes $proc -Release $rel -StartTimeoutSec 3 | Should -Be 'started'
         ($Calls -join ',') | Should -Be 'launch'
     }
 }
@@ -427,10 +428,9 @@ Describe 'T160-09 the window script, the README and the shortcuts' {
         $text | Should -Match 'RunspaceFactory'
         $text | Should -Match '\[switch\]\$NoElevate'
         $text | Should -Match 'Forms\.Timer'
-        # After Start or Restart the 'Update available' note is cleared and the release is checked again (it may just be installed).
+        # After Start or Restart the release is checked again (it may just be installed).
         $done = [regex]::Match($text, "(?s)'done'\s*\{.*?\r?\n\s{16}\}").Value
         $done | Should -Match "Action -in 'start', 'restart'"
-        $done | Should -Match ([regex]::Escape("$note.Text = ''"))
         $done | Should -Match ([regex]::Escape('$ui.UpdateWatch = $null'))
     }
     It 'T160-09 the README has SRRVRR Control and Recovery sections that name Create-Shortcuts.ps1 and the settings-file backup' {
@@ -449,5 +449,245 @@ Describe 'T160-09 the window script, the README and the shortcuts' {
         $out | Should -Match 'SRRVRR Control\.lnk'
         @([regex]::Matches($out, '\.lnk\s+->')).Count | Should -Be 3
         $out | Should -Match 'nothing was written'
+    }
+}
+
+Describe 'T183-01 the status' {
+    AfterEach { Remove-TestDataPath $script:F }
+    It 'T183-01 a stopped copy names the installed version, and plain Stopped when there is none' {
+        $script:F = New-Install -Version 'v1.6.0'
+        $s = Get-SrrControlStatus -Folder $F -Http $NoAnswer -Processes $NoProcesses
+        $s.Text | Should -Be 'Stopped (v1.6.0 installed)'
+        $s.Installed | Should -Be 'v1.6.0'
+        Remove-Item -LiteralPath (Join-Path $F 'VERSION')
+        $s = Get-SrrControlStatus -Folder $F -Http $NoAnswer -Processes $NoProcesses
+        $s.Text | Should -Be 'Stopped'
+        $s.Installed | Should -BeNullOrEmpty
+    }
+    It 'T183-01 the status counts the running games from /stats, and gives $null when it cannot tell' {
+        $script:F = New-Install
+        $two = { param($p) [pscustomobject]@{ version = 'v1.5.1'; ready = $true; games = @([pscustomobject]@{ appId = 1 }, [pscustomobject]@{ appId = 2 }) } }
+        $none = { param($p) [pscustomobject]@{ version = 'v1.5.1'; ready = $true; games = @() } }
+        $noKey = { param($p) [pscustomobject]@{ version = 'v1.5.1'; ready = $true } }
+        $early = { param($p) [pscustomobject]@{ version = 'v1.5.1'; ready = $false } }
+        (Get-SrrControlStatus -Folder $F -Http $two -Processes $Mine).Games | Should -Be 2
+        (Get-SrrControlStatus -Folder $F -Http $none -Processes $Mine).Games | Should -Be 0
+        (Get-SrrControlStatus -Folder $F -Http $noKey -Processes $Mine).Games | Should -Be 0
+        (Get-SrrControlStatus -Folder $F -Http $early -Processes $Mine).Games | Should -BeNullOrEmpty
+        (Get-SrrControlStatus -Folder $F -Http $NoAnswer -Processes $Mine).Games | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'T183-02 the version line' {
+    It 'T183-02 says newest, out, waiting for a game, could not check, or nothing' {
+        Get-SrrControlVersionLine -Installed 'v1.6.0' -Newest 'v1.6.0' -Checked $true -Action 'none' | Should -Be 'v1.6.0 is the newest release'
+        Get-SrrControlVersionLine -Installed 'v1.6.1' -Newest 'v1.6.0' -Checked $true -Action 'none' | Should -Be 'v1.6.1 is the newest release'
+        Get-SrrControlVersionLine -Installed 'v1.6.0' -Newest 'v1.6.1' -Checked $true -Action 'none' | Should -Be 'v1.6.1 is out (installed v1.6.0)'
+        Get-SrrControlVersionLine -Installed 'v1.6.0' -Newest 'v1.6.1' -Checked $true -Action 'install' | Should -Be 'v1.6.1 is out (installed v1.6.0)'
+        Get-SrrControlVersionLine -Installed 'v1.6.0' -Newest 'v1.6.1' -Checked $true -Action 'wait for game' | Should -Be 'v1.6.1 is out: it installs when your game has closed'
+        Get-SrrControlVersionLine -Installed 'v1.6.0' -Newest $null -Checked $true -Action 'none' | Should -Be "Couldn't check GitHub for a newer release"
+        Get-SrrControlVersionLine -Installed 'v1.6.0' -Newest $null -Checked $false -Action 'none' | Should -Be ''
+        Get-SrrControlVersionLine -Installed $null -Newest 'v1.6.1' -Checked $true -Action 'none' | Should -Be ''
+    }
+}
+
+Describe 'T183-03 the release check' {
+    AfterEach { Remove-TestDataPath $script:F }
+    It 'T183-03 answers for both roles, with no tag when the check fails, and not at all without a release version' {
+        $newer = { @{ Tag = 'v1.9.0' } }
+        $script:F = New-Install
+        (Get-SrrControlRelease -Folder $F -Latest $newer).Tag | Should -Be 'v1.9.0'
+        $failed = Get-SrrControlRelease -Folder $F -Latest { throw 'offline' }
+        $failed | Should -Not -BeNullOrEmpty
+        $failed.Tag | Should -BeNullOrEmpty
+        $s = New-Install -Role 'Server'
+        try { (Get-SrrControlRelease -Folder $s -Latest $newer).Tag | Should -Be 'v1.9.0' } finally { Remove-TestDataPath $s }
+        Remove-Item -LiteralPath (Join-Path $F 'VERSION')
+        Get-SrrControlRelease -Folder $F -Latest { throw 'must not be asked' } | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'T183-04 Restart installs a newer release' {
+    BeforeEach {
+        $Calls = New-Object System.Collections.Generic.List[string]
+        $Up = @{ Value = $true }
+        $Zip = Join-Path (New-TestDataPath) 'r.zip'
+        New-FixtureZip $Zip -Tag 'v1.9.0'
+        $Rel = @{
+            Latest = { $Calls.Add('latest'); @{ Tag = 'v1.9.0'; ZipUrl = 'https://github.com/nscarritt/SRRVRR/archive/refs/tags/v1.9.0.zip' } }.GetNewClosure()
+            Download = { param($url, $path) $Calls.Add('download'); Copy-Item -LiteralPath $Zip -Destination $path }.GetNewClosure()
+        }
+        $Fakes = @{
+            Clock = $Clock; Release = $Rel; StartTimeoutSec = 3
+            Run = { $Calls.Add('stop'); $Up.Value = $false }.GetNewClosure()
+            Launch = { $Calls.Add('launch'); $Up.Value = $true }.GetNewClosure()
+            Http = { param($p) if ($Up.Value) { [pscustomobject]@{ version = 'v1.9.0' } } }.GetNewClosure()
+            Processes = { if ($Up.Value) { @([pscustomobject]@{ ProcessId = 1; CommandLine = 'x' }) } else { @() } }.GetNewClosure()
+        }
+    }
+    AfterEach { Remove-TestDataPath $script:F; Remove-TestDataPath (Split-Path -Parent $Zip) }
+    It 'T183-04 a Workstation stops, installs the newer release, then starts' {
+        $script:F = New-Install
+        Invoke-SrrControlRestart -Folder $F @Fakes | Should -Be 'started'
+        ($Calls -join ',') | Should -Be 'stop,latest,download,launch'
+        Get-SrrInstalledVersion -Folder $F | Should -Be 'v1.9.0'
+    }
+    It 'T183-04 a Server restarts without looking for a release' {
+        $script:F = New-Install -Role 'Server'
+        Invoke-SrrControlRestart -Folder $F @Fakes | Should -Be 'started'
+        ($Calls -join ',') | Should -Be 'stop,launch'
+        Get-SrrInstalledVersion -Folder $F | Should -Be 'v1.5.1'
+    }
+}
+
+Describe 'T183-05 install by itself: the decision' {
+    BeforeAll {
+        $script:Ask = {
+            param($Change)
+            $a = @{ Role = 'Workstation'; State = 'running'; Installed = 'v1.6.0'; Newest = 'v1.6.1'; Games = 0 }
+            foreach ($k in $Change.Keys) { $a[$k] = $Change[$k] }
+            Get-SrrControlUpdateAction @a
+        }
+    }
+    It 'T183-05 installs on a running Workstation with a newer release and no game' {
+        & $Ask @{} | Should -Be 'install'
+        & $Ask @{ Tried = 'v1.6.0' } | Should -Be 'install'
+    }
+    It 'T183-05 waits while a game is running' {
+        & $Ask @{ Games = 1 } | Should -Be 'wait for game'
+        & $Ask @{ Games = 3 } | Should -Be 'wait for game'
+    }
+    It 'T183-05 does nothing for a Server, a stopped or other copy, unknown games, no newer release or a tag already tried' {
+        foreach ($c in @{ Role = 'Server' }, @{ Role = $null }, @{ State = 'stopped' }, @{ State = 'other' }, @{ Games = $null },
+            @{ Installed = $null }, @{ Newest = $null }, @{ Newest = 'v1.6.0' }, @{ Newest = 'v1.5.0' }, @{ Newest = 'x' },
+            @{ Tried = 'v1.6.1' }, @{ Tried = 'v1.6.1'; Games = 1 }) {
+            & $Ask $c | Should -Be 'none' -Because (($c.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+        }
+    }
+}
+
+# The window itself, never shown: its background jobs are replaced by fakes that answer at once, OnShown is raised by
+# hand and the message queue is pumped so the window's timer ticks.
+Describe 'T183 the window' {
+    BeforeAll {
+        . (Join-Path (Get-RepoRoot) 'SRRVRR Control.ps1')
+        Add-Type -AssemblyName System.Windows.Forms
+
+        function Start-ControlJob([string]$Action, [string]$Folder, $Queue) {
+            $w = $global:SrrFakeWindow
+            $w.Actions.Add($Action)
+            $status = @{ State = $w.State; Role = $w.Role; Installed = $w.Installed; Games = $w.Games; Text = 'fake' }
+            if ($Action -eq 'update') { $Queue.Enqueue(@{ Kind = 'update'; Checked = $true; Tag = $w.Newest }) }
+            else { $Queue.Enqueue(@{ Kind = 'status'; Status = $status }) }
+            if ($Action -in 'start', 'restart', 'stop') { $Queue.Enqueue(@{ Kind = 'done'; Action = $Action; Result = $w.Result }) }
+            $ps = [pscustomobject]@{}
+            $ps | Add-Member -MemberType ScriptMethod -Name EndInvoke -Value { param($h) }
+            [pscustomobject]@{ PS = $ps; Runspace = $null; Handle = [pscustomobject]@{ IsCompleted = $true } }
+        }
+        function Open-FakeWindow([switch]$RunStart) {
+            $form = New-ControlWindow -Folder $script:F -RunStart:$RunStart
+            [void]$form.Handle
+            $flags = [Reflection.BindingFlags]'Instance, NonPublic'
+            [void][Windows.Forms.Form].GetMethod('OnShown', $flags).Invoke($form, @([EventArgs]::Empty))
+            $form
+        }
+        # Pumps the timer for this long.
+        function Step-Window([double]$Seconds) {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            while ($sw.Elapsed.TotalSeconds -lt $Seconds) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }
+        }
+        function Get-WindowText($Form, [type]$Type) { @($Form.Controls | Where-Object { $_ -is $Type } | ForEach-Object { $_.Text }) -join "`n" }
+        function Measure-Restarts { @($global:SrrFakeWindow.Actions | Where-Object { $_ -eq 'restart' }).Count }
+    }
+    BeforeEach {
+        $script:F = New-Install -Version 'v1.6.0'
+        $global:SrrFakeWindow = @{ Actions = (New-Object System.Collections.Generic.List[string]); State = 'running'; Role = 'Workstation'
+            Installed = 'v1.6.0'; Games = 0; Newest = 'v1.6.1'; Result = 'started' }
+        $script:Form = $null
+    }
+    AfterEach {
+        if ($script:Form) { $script:Form.Close(); $script:Form.Dispose() }
+        Remove-TestDataPath $script:F
+        Remove-Variable -Name SrrFakeWindow -Scope Global -ErrorAction SilentlyContinue
+    }
+    It 'T183-06 opened with -Start the window runs Start once, at once' {
+        $global:SrrFakeWindow.State = 'stopped'
+        $script:Form = Open-FakeWindow -RunStart
+        $global:SrrFakeWindow.Actions[0] | Should -Be 'start'
+        Step-Window 0.8
+        @($global:SrrFakeWindow.Actions | Where-Object { $_ -eq 'start' }).Count | Should -Be 1
+    }
+    It 'T183-06 opened without -Start it presses nothing' {
+        $global:SrrFakeWindow.State = 'stopped'
+        $script:Form = Open-FakeWindow
+        Step-Window 0.8
+        @($global:SrrFakeWindow.Actions | Where-Object { $_ -in 'start', 'restart', 'stop' }).Count | Should -Be 0
+    }
+    It 'T183-06 the administrator relaunch passes -Start on' {
+        $text = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'SRRVRR Control.ps1'))
+        $text | Should -Match '\[switch\]\$Start\b'
+        $relaunch = [regex]::Match($text, '(?s)# --- Administrator.*?Start-Process.*?\r?\n\s+\} catch').Value
+        $relaunch | Should -Match "if \(\`$Start\) \{[^}]*' -Start'"
+    }
+    It 'T183-07 a newer release with no game is installed by a restart, and not tried again when it did not install' {
+        $script:Form = Open-FakeWindow
+        Step-Window 8
+        Measure-Restarts | Should -Be 1
+        Get-WindowText $script:Form ([Windows.Forms.TextBox]) | Should -Match ([regex]::Escape('v1.6.1 is out: installing it and restarting SRRVRR (no game is running).'))
+        Get-WindowText $script:Form ([Windows.Forms.Label]) | Should -Match ([regex]::Escape('v1.6.1 is out (installed v1.6.0)'))
+    }
+    It 'T183-07 while a game runs it says so and waits, then installs when the game has closed' {
+        $global:SrrFakeWindow.Games = 1
+        $script:Form = Open-FakeWindow
+        Step-Window 4.5
+        Measure-Restarts | Should -Be 0
+        Get-WindowText $script:Form ([Windows.Forms.Label]) | Should -Match ([regex]::Escape('v1.6.1 is out: it installs when your game has closed'))
+        $global:SrrFakeWindow.Games = 0
+        Step-Window 4
+        Measure-Restarts | Should -Be 1
+    }
+    It 'T183-07 a stopped copy, another copy and a Server are left alone, and show the version' {
+        foreach ($c in @{ State = 'stopped'; Role = 'Workstation' }, @{ State = 'other'; Role = 'Workstation' }, @{ State = 'running'; Role = 'Server' }) {
+            $global:SrrFakeWindow.State = $c.State; $global:SrrFakeWindow.Role = $c.Role; $global:SrrFakeWindow.Actions.Clear()
+            $script:Form = Open-FakeWindow
+            Step-Window 4.5
+            Measure-Restarts | Should -Be 0 -Because "$($c.State) $($c.Role)"
+            Get-WindowText $script:Form ([Windows.Forms.Label]) | Should -Match ([regex]::Escape('v1.6.1 is out (installed v1.6.0)'))
+            $script:Form.Close(); $script:Form.Dispose(); $script:Form = $null
+        }
+    }
+    It 'T183-07 a Start that did not install the release is not followed by an automatic restart' {
+        $global:SrrFakeWindow.Result = 'started'
+        $script:Form = Open-FakeWindow -RunStart
+        Step-Window 8
+        Measure-Restarts | Should -Be 0
+    }
+    It 'T183-07 -Start on a copy that was already running still installs the newer release' {
+        $global:SrrFakeWindow.Result = 'already running'
+        $script:Form = Open-FakeWindow -RunStart
+        Step-Window 5
+        Measure-Restarts | Should -Be 1
+    }
+}
+
+Describe 'T183-08 the shortcuts and the README' {
+    It 'T183-08 the SRRVRR shortcut runs SRRVRR Control with -Start in a hidden console; the other two are unchanged' {
+        $root = Get-RepoRoot
+        $lines = @(& (Join-Path $root 'Create-Shortcuts.ps1') -Desktop -WhatIf 6>&1 | Out-String -Width 4096 -Stream | Where-Object { $_ -match '\.lnk\s+->' })
+        $lines.Count | Should -Be 3
+        $main = @($lines | Where-Object { $_ -match '\\SRRVRR\.lnk' })
+        $main.Count | Should -Be 1
+        $main[0] | Should -Match 'powershell\.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "[^"]*SRRVRR Control\.ps1" -Start\s*$'
+        @($lines | Where-Object { $_ -match 'SRRVRR Control\.lnk' })[0] | Should -Not -Match '-Start'
+        @($lines | Where-Object { $_ -match 'Stop SRRVRR\.lnk' })[0] | Should -Match 'Stop SRRVRR\.bat\s*$'
+        [IO.File]::ReadAllText((Join-Path $root 'Create-Shortcuts.ps1')) | Should -Match ([regex]::Escape('$lnk.IconLocation = "$icon,0"'))
+    }
+    It 'T183-08 the README says Restart installs releases too and the window updates by itself' {
+        $readme = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'README.md'))
+        $section = (($readme -split '(?m)^## SRRVRR Control\s*$')[1] -split '(?m)^## ')[0]
+        $section | Should -Match 'installs it by itself'
+        $section | Should -Match 'no game is running'
+        $section | Should -Match 'Stopped \(v\d+\.\d+\.\d+ installed\)'
+        $section | Should -Not -Match 'without the release check'
     }
 }
