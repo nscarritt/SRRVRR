@@ -954,7 +954,7 @@ Files: `tests\js\ranges.test.js`, `tests\Page.Tests.ps1`.
 |---|---|---|---|---|---|
 | T110-01 | VP1 | U | `ConvertFrom-ValheimLogLine` for a connection, a character name and a leave line, then an unrelated and an empty line | Kind connect, name and leave with the Steam ID and name; the others give nothing | - |
 | T110-02 | VP1 | U | A connection, then a character name, then the socket closing | One join with the name and Steam ID when the name arrives, one leave with the same name | - |
-| T110-03 | VP1 | U | The character name line again after a join (a respawn) | Nothing announced | - |
+| T110-03 | VP1 | U | A death line, then the character name line again after a join (a respawn) | A `death` event; no join and no leave | - |
 | T110-04 | VP1 | U | A connection that closes without a character name | Nothing announced | - |
 | T110-05 | VP1 | U | Two connections, each followed by a name; then `Forget` | Each name goes to the newest unnamed connection; after `Forget` a leave announces nothing | - |
 | T110-06 | VP2 | U | `New-LogTail` on a file with old lines, then lines appended with a half line | The first poll gives nothing; later polls give whole new lines only, the half line when it is finished | - |
@@ -1327,6 +1327,61 @@ Files: `tests\Workstation.Tests.ps1`, `tests\fixtures\workstation\smi-lines.txt`
 | T177-01 | VB1 | U | `ConvertFrom-SmiDetail` on 14-field lines ending 37, 0, `[N/A]`, 140; a 13-field line; a 9-field line; the same reading with and without the figure | `gpuMemBusy` 37 and 0 as int, else null; every other key unchanged | - |
 | T177-02 | VB1 | J | `vramTile` with busy 10, 0, 100, none; no shared figure; no size known; null, NaN, -1, 101, text, markup, an object, Infinity; 37.6 | `shared 0.1 GB`, dot, `bandwidth 10%` (and 0%, 100%); as before with none; `bandwidth 10%` alone; left out when not a 0 to 100 number; 38% | - |
 | T177-03 | VB1 | M | The test build on the dev PC, idle and in a game | The Video memory tile reads `shared ... GB · bandwidth N%`, the percent rising in a game | NTB |
+
+### 6.45 #181 Session reports
+
+Files: `tests\PlayerTrafficTool.Tests.ps1`, `tests\ValheimPlayers.Tests.ps1`,
+`tests\Sessions.Tests.ps1`, `tests\Static.Tests.ps1`.
+
+| Id | Req | Lvl | Inputs | Expected | Asset |
+|---|---|---|---|---|---|
+| T181-01 | SR1 | U | The recorder's `New-LineMasker` with connection, character, leave, timeout and disconnect lines, some repeating an ID, a name, a number or an address | Each becomes "player N", "name N", "number N", "address N", the same value always the same N; a death line keeps its `0:0` | - |
+| T181-02 | SR1 | UX | A line about a world and a password; an empty line | Nothing is written | - |
+| T181-03 | SR1 | U | `Get-GapBucket` at 249, 250, 999.9, 1000, 2000, 5000, 5001 ms; packets from two ports of one address with a 3 s silence; Valheim packets over IPv6 and on other ports | The five buckets at their edges; counts, one silence with its start, sent packets never ending it; one line saying where the other packets went | - |
+| T181-04 | SR2 | U | A player online dies and respawns while another loads in; a death line with only a newcomer there | The death is the first player's; the newcomer joins and leaves under their own name; a death line never names anybody | - |
+| T181-05 | SR3 | U | `Down` with one player online, then again | One leave with `Down` and `JoinedMs`; then nothing | - |
+| T181-06 | SR2 | U | Two players with the same character name; a death; one leaves | Each keeps their own Steam ID; the death counts for neither | - |
+| T181-07 | SR2 | U | A timeout line, a save line (also with a decimal comma), a line's own time, a bad date, the log's path | Read as such; no time for a line without a real one | - |
+| T181-08 | SR3 | U | `New-DownPayload` for two players and for one, a name with `@everyone` and asterisks, `-Rated` | The title counts them; each name cleaned, with the session's length; red; no mentions parsed; `: BAD` only with `-Rated` | - |
+| T181-09 | SR3 | U | `Test-HostStopped` with Maintenance on; a stop 10 minutes old, a millisecond older, none, one from the future | Only the first two | - |
+| T181-10 | SR2 | U | `New-LogTail -FromStart` on a 1 MB file; on a file that appears later; a letter split over two reads | 262144 bytes a poll, then `CaughtUp`, then new lines; the later file read whole; the letter whole | - |
+| T181-11 | SR3 | U | `Format-SessionLength` at 45 s, 59 s, 40 min, 1 h, 1 h 2 min, 25 h, 30 days, a negative | Plain units, rounded down, never negative | - |
+| T181-12 | SR4 | U | `Get-SessionRating` for a one-hour session: clean, lost, down, stopped by the host (also with a return), 20 s and 30 s without a reply, a return 5 minutes after a quit, 3 deaths, no traffic measured, no replies; and sessions with many reasons at once | Good, Bad, Bad, Good, Good, Good, Bad, Rough, Good, NoProblems, NoProblems; the reasons of the winning rating only, in the order of the spec's D3 table | - |
+| T181-13 | SR4 | U | 18 and 19 of 360 replies at 251 ms; all at 250 ms; 2 of 10 at 251 ms | Good, Rough, Good, Good | - |
+| T181-14 | SR4 | U | Freezes of 2 s twice, 2 s three times, 10 s once, 30 s twice | Good, Rough, Rough, Bad | - |
+| T181-15 | SR4 | U | 29.999 s and 30 s of freezes in 10 minutes; 10 s in 2 minutes | Rough, Bad, Bad | - |
+| T181-16 | SR4 | U | Sessions of 299.999 s and 300 s; 299.999 s with a lost connection | TooShort, Good, Bad | - |
+| T181-17 | SR4 | U | A timeout line after, before and long before a leave; one line and two lines for two leavers | Lost, lost, a quit; neither lost, both lost; nothing is reported before 2 s | - |
+| T181-18 | SR4 | U | A return 40 s, 5 min 0.001 s and 1 s after leaving | One update, none, and part of the first report | - |
+| T181-19 | SR4 | U | A leave an hour before its join; a clock that steps back while a leave settles | Length 0 and too short; reported at once; no run without a reply | - |
+| T181-20 | SR4 | U | The server going down 60 s and 60.001 s after a leave; with three online or just leaving; stopped by the host with one connection lost before | One update, none; one item for all three; a report each, the lost one still lost; a second `Down` or a return adds nothing | - |
+| T181-21 | SR4 | S | `modules\Sessions.psm1` | No game's name in it | - |
+| T181-22 | SR5 | U | `Get-ReportText` for a good session of 1 h 2 min; the same with a 3.24 s save | The design's text word for word; the save pause added | - |
+| T181-23 | SR5 | U | A lost connection with a return, 6 freezes, a 180 ms reply and 3 deaths; freezes on each side, mixed, unknown, one, none | The design's text word for word; whose side is said in each case | - |
+| T181-24 | SR5 | U | A session with no replies and no traffic measured | "not measured" for both, and never GOOD | - |
+| T181-25 | SR5 | U | A stop by the host; a session measured from partway; one of 90 s; a quick return | Their own line each; only the deaths for the short one; ROUGH | - |
+| T181-26 | SR6 | U | `New-ReportOutbox`: an update before Discord has answered; three updates in a row; 7 players leaving at once | The right message edited once its id is known; one edit at a time and the last text wins; finished tasks handed on once; at most 2 posts under way, none lost | - |
+| T181-27 | SR6 | U | A post that failed, then an update; an update for a session never posted; a message 6 min and 6 min 0.001 s old | No edit and no throw; still held, then forgotten | - |
+| T181-28 | SR5 | U | `PlayerReports` default, `$false` and `'yes'` | `$true`; accepted; refused naming the setting | - |
+| T181-29 | SR6 | U | Discord's answers with an id, a path as the id, no id, an error code, no JSON, a failed task; each rating's payload; a post, a post with `-Wait` and an edit against a real local listener | The id only for a good one; the colours, lines, profile link and no pings; `POST`, `POST ...?wait=true`, `PATCH .../messages/<id>` | - |
+| T181-30 | SR6 | S | `SRRVRR.ps1` and `modules\Sessions.psm1` | Only the notice sender and the player block talk to Discord; names are cleaned before the sessions see them; no address, network or file call in the module | - |
+| T181-38 | SR8 | MS | A test copy on the server with two players online (`docs\uat\181-session-reports.md`, step 9) | Within `budgets.psd1`; the table in the PR | NTB |
+| T181-39 | SR8 | A | After the UAT, the test copy's `logs` and `state` searched for each player's name (step 10) | Nothing found | NTB |
+| T181-40 | SR1 | E | The recorder for 14 s beside a plain PowerShell script that echoes on a UDP port, followed with the test-only `-ProcessId`; 40 packets with a 1.5 s silence, and a growing log | Exit code 0; one address with 40 packets in and 40 out and the silence; only the new log line, masked; no Steam ID and no address in the file | - |
+| T181-41 | SR2 | U | `New-PlayerWatch` on a log from before SRRVRR started, with one player still on; a line written since the start; that player leaving | Old lines are not live; the line since the start is; the leave has the right name | - |
+| T181-42 | SR3 | U | Valheim offline with two players on, one of whom just joined; then its restart; offline with nobody on, stopped by the host | One `down` after the last lines, with join times; nothing for the restart; a `down` with no players and `HostStopped` | - |
+| T181-43 | SR3 | U | The log starting over without Valheim ever being seen offline | One `down` before the new run's join, and only one | - |
+| T181-44 | SR3 | U | SRRVRR starting with Valheim not running and an old log; starting before it knows whether Valheim runs | The old players are forgotten without a message; nobody is forgotten while it isn't known | - |
+| T181-45 | SR4 | U | Replies and missed answers with a second player joining partway | Each session has the replies of its own time and the longest run between missed answers | - |
+| T181-46 | SR4 | U | Events from before SRRVRR started (`Live` false): two joins, a death, a leave, a timeout; then live joins and leaves | The player still on is measured from the start with their join time and death; the old leave is never reported and no quick return | - |
+| T181-47 | SR4 | U | Two saves and three deaths, one of nobody online, a player joining between the saves | Deaths to their own player; each session its own longest save | - |
+| T181-48 | SR5 | U | The player block of `SRRVRR.ps1` itself against a real log file and a fake Discord: a leave and a return; the same reading twice, a missed one, a query that is off; Valheim down, and stopped by the host; `PlayerReports` off | One report with the cleaned name, then an edit of that message; each reading counted once; one rated message, or a report each; the plain messages | - |
+| T181-49 | SR2 | U | Two connections waiting for a name, never seen before; the same two after a crash; the messages for an unsure match | Both marked unsure, no Steam ID or profile, and the report says so; the right pairs from before, not unsure | - |
+| T181-50 | SR2 | U | A player reconnecting before the old socket closes, with the new character after and before that close | One leave and one join; the old socket's close is not a second leave | - |
+| T181-51 | SR3 | U | The player block with a log of a Valheim that isn't running, then a start and a crash; a crash 20 s after a player came back | Nobody from the old run in any message; the first visit's report unchanged | - |
+| T181-52 | SR1 | U | The recorder's `Get-RecordedProcess` with no process ID and with one, `Get-Process` faked | Without one, the first process named `valheim_server`; with one, that process, not looked for by name | - |
+| T181-53 | SR3 | U | The page's Valheim Stop and then Start through `SRRVRR.ps1`'s own request handler, then Valheim going offline with two players on | One "went down" message, not a report for each as stopped by the host | - |
+
 ## 7. Traceability
 
 Every requirement in the spec (as revised 2026-10-29), by section, with its tests. `Traceability.Tests.ps1`
@@ -1615,8 +1670,15 @@ at least once. "UAT only" marks requirements with no automated test, with the re
 | GC1 | GPU clock colours (v1.6.0), D9 | The stock top clock is learned once per card and kept; the clock is yellow from 98% of it, red above it, with a fire emoji from 105%, the stock top on hover; nothing without it | T176-01, T176-02, T176-04 to T176-08 |
 | GC2 | GPU clock colours (v1.6.0), D9 | Startup learns it in the Workstation nvidia-smi probe, logs it and publishes `gpuClockStock` | T176-03 |
 | VB1 | Memory busy (v1.6.0), D10 | The Workstation's nvidia-smi call reads the memory busy percent and the Video memory tile shows it after the shared memory | T91-05, T177-01 to T177-03 |
+| SR1 | Session reports, D6 | A read-only recorder for one evening on the server, with players, names and addresses as numbers | T181-01 to T181-03, T181-40, T181-52 |
+| SR2 | Session reports, D5 | Every player is announced under their own name: after a death, with a shared name, and after SRRVRR restarts | T181-04, T181-06, T181-07, T181-10, T181-41, T181-49, T181-50 |
+| SR3 | Session reports, D5 | Valheim going down with players online is one message, and a stop the host asked for is not a fault | T181-05, T181-08, T181-09, T181-11, T181-42 to T181-44, T181-51, T181-53 |
+| SR4 | Session reports, D3 | Each session is rated by one table of limits, says why, and changes only when something new is known | T181-12 to T181-21, T181-45 to T181-47 |
+| SR5 | Session reports, D4 | The report says the rating, why, and what was not measured, in the design's words, and can be turned off | T181-22 to T181-25, T181-28, T181-48 |
+| SR6 | Session reports, D4 | One message for each session, edited when something changes; a failed send edits nothing; nobody can be pinged | T181-26, T181-27, T181-29, T181-30 |
+| SR8 | Session reports, D2, D5 | The budgets hold with players online, and no player's name reaches a file | T181-38, T181-39 |
 
-**Coverage of this table:** 259 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0); every one has at least one test id. Automated tests exist for
+**Coverage of this table:** 266 requirement rows (135 for v0.7.0, 16 for v0.8.0, 24 for v0.10.0, 18 for v0.11.0, 4 for the Discord notices, 4 for the Valheim buttons, 3 for remote access, 5 for movable tiles, 4 for the icons, 2 for Graph ID, 4 for alerting, 15 for the Game card, 4 for the game graphs, 21 for v1.6.0, 7 for session reports); every one has at least one test id. Automated tests exist for
 all but B8, M8 (the accepted risk), S13 (the loss on a closed window), the three-in-a-row switch in Q2, the habit
 in Q3, the release ordering in Q5, and the launcher's own log in DEP3: those are UAT or owner decisions, as noted.
 

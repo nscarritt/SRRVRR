@@ -448,3 +448,22 @@ Describe 'T110-12 the Discord module talks only to Discord' {
         foreach ($m in [regex]::Matches($code, '(?i)\b[a-z][a-z0-9+.-]*://[^\s''"`]*')) { $m.Value | Should -Match '^https://(steamcommunity\.com/|raw\.githubusercontent\.com/nscarritt/SRRVRR/main/web/img/srrvrr-512\.png$)' }   # the Steam link, and the logo Discord shows as the avatar (#133); SRRVRR never fetches either
     }
 }
+
+Describe 'T181-30 where SRRVRR talks to Discord' {
+    It 'T181-30 only the notice sender and the player block send or edit, and the sessions module has no address and no network call' {
+        $ast = Get-ScriptAst $EntryPath
+        $calls = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in 'Send-DiscordWebhook', 'Edit-DiscordWebhook' }, $true))
+        $calls.Count | Should -BeGreaterThan 0
+        foreach ($c in $calls) {
+            $p = $c.Parent; while ($p -and $p -isnot [Management.Automation.Language.FunctionDefinitionAst]) { $p = $p.Parent }
+            $p.Name | Should -BeIn 'Send-EventNotice', 'Send-PlayerNotice', 'Start-PlayerWatch'
+        }
+        $code = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'modules\Sessions.psm1'))
+        $code | Should -Not -Match '(?i)https?:|WebRequest|HttpClient|RestMethod|Sockets|IO\.File|Set-Content|Add-Content|Out-File'
+    }
+    It 'T181-30 every name is cleaned before the sessions see it' {
+        $f = (Get-ScriptAst $EntryPath).Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-PlayerWatch' }, $true).Extent.Text
+        $f.IndexOf('Get-SafePlayerName') | Should -BeGreaterThan 0
+        $f.IndexOf('Get-SafePlayerName') | Should -BeLessThan $f.IndexOf('playerBook.Apply')
+    }
+}

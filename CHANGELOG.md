@@ -9,6 +9,21 @@ called out under **Changed** or **Removed** with upgrade notes.
 
 ## [Unreleased]
 
+### Added
+- **Player reports in Discord.** When a player leaves Valheim, the message says how their session went: BAD, ROUGH or NO PROBLEMS SEEN, and why (a lost connection, Valheim going down, slow or missing replies, coming straight back), with the server's typical and slowest reply, the longest save pause and the deaths. It is read from Valheim's log and SRRVRR's own readings, with no mod. The same message is edited if the player comes back within 5 minutes, or if Valheim goes down within a minute of them leaving. Each player's own connection is not measured yet, and the report says so. Turn it off with `PlayerReports = $false`. New file: `modules\Sessions.psm1`. (#181)
+
+### Changed
+- **The "left" message in Discord is now the report above** by default, about 2 seconds after the player leaves. Joins are unchanged. (#181)
+
+### Fixed
+- **A crash after Stop and then Start counts as a crash.** For 10 minutes after the page's Valheim Stop, Valheim going down was taken as asked for, even when Start had been pressed since. Start now ends that. (#181)
+- **Discord names the right player after a death.** When a player died while somebody else was loading in, the newcomer was announced under the dead player's name, and later left under it too. (#181)
+- **A message when Valheim goes down with players online.** After a crash or a restart, the players who had been online were dropped without a word. One message now lists them and how long each had played. When you stop Valheim with the page's button or during Maintenance, each gets the usual "left" message instead. (#181)
+- **SRRVRR restarting no longer loses track of who is online.** It reads Valheim's log again, without announcing anything old, so a player who joined before the restart still gets a "left" message. (#181)
+- **A player's name can't be a link.** A name such as `[text](address)` showed as a clickable link in the Discord messages. Brackets and `://` are now removed, as back-ticks and asterisks were. (#181)
+- **Two players joining at the same moment** could be announced with each other's Steam ID. SRRVRR now uses the pairs it has already seen, and says when it isn't sure. (#181)
+- **A player who reconnects before Valheim has dropped their old connection** was lost from the notices. They now leave once and join again. (#181)
+
 ## [1.6.0] - 2026-12-29
 
 ### Added

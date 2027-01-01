@@ -209,7 +209,8 @@ replace `SRRVRR.ps1`, `Start SRRVRR.bat`, `Stop SRRVRR.bat`, `SRRVRR Control.ps1
 | `Role` | `'Server'` | What this copy is for: `'Server'` (a home server, as before) or `'Workstation'` (a PC; see [Running on a workstation](#running-on-a-workstation)). Not case-sensitive. |
 | `DisplayName` | `''` | The name in the page header and the browser tab. `''` = SRRVRR on a Server, or the computer's name on a Workstation; otherwise 1 to 32 characters: letters, digits, spaces, `-`, `_` and `.`. |
 | `ComfyUi` | `@()` | The ComfyUI servers the AI server card watches (Workstation only; a Server ignores it, with a line at startup). Up to 4 entries like `@{ Name = 'Main'; Port = 8188 }`: a name of 1 to 20 characters (letters, digits, spaces, `-`, `_` and `.`) and a port from 1024 to 65535, each different, and not SRRVRR's own `Port`. The host is always this PC (127.0.0.1). See [The AI server card](#the-ai-server-card). |
-| `DiscordWebhookUrl` | `''` | Server only. `''` = off. A Discord webhook address (channel settings, Integrations, Webhooks): SRRVRR then watches Valheim's console log (`<ServerAppsFolder>\Logs\Valheim-console.log`) and posts the character name, Steam ID (linked to the Steam profile) and the time when a player joins or leaves. Valheim's log has no Steam names, so the name is the one the player chose in game. Names can't ping anyone. Keep the address secret: anyone who has it can post to that channel. A failed post is logged (at most once a minute) and never stops SRRVRR. |
+| `DiscordWebhookUrl` | `''` | Server only. `''` = off. A Discord webhook address (channel settings, Integrations, Webhooks): SRRVRR then watches Valheim's console log (`<ServerAppsFolder>\Logs\Valheim-console.log`) and posts the character name, Steam ID (linked to the Steam profile) and the time when a player joins, and a report when one leaves (`PlayerReports`). If Valheim goes down with players online and you didn't stop it (the page's Stop button, or Maintenance), one message lists who was on and for how long. Valheim's log has no Steam names, so the name is the one the player chose in game. Names can't ping anyone. Keep the address secret: anyone who has it can post to that channel. A failed post is logged (at most once a minute) and never stops SRRVRR. |
+| `PlayerReports` | `$true` | Server only, and only with `DiscordWebhookUrl` set. `$true`: when a player leaves Valheim, the message says how their session went (see [Player reports](#player-reports)). `$false`: the plain "left" message with the Steam ID and time. |
 | `DiscordNoticeWebhookUrl` | `''` | `''` = off. A second Discord webhook address for this machine's general notices, on a server or a workstation: warnings and flags (a service offline, a drive filling, SRRVRR started or stopped). Anything about Valheim goes to `DiscordWebhookUrl` instead. Nothing is sent while Maintenance is on. Keep the address in your own `SRRVRR.config.psd1` (never committed). |
 | `ServerAppsFolder` | `'C:\ServerApps'` | Server only. The server apps folder: its `Logs` folder holds Valheim's console log. |
 | `ValheimControlToken` | `''` | Server only. `''` = no buttons. Otherwise a secret of 24 to 128 characters (letters, digits, `-`, `_`): the page then shows **Valheim Start** and **Stop** buttons in the header. The first press asks for the token once, and the browser remembers it. A button runs the server apps' `Start-ServerApps.ps1` or `Stop-ServerApps.ps1` with `-App Valheim`, so SRRVRR and Plex are never touched and the page stays up. SRRVRR must run as administrator or SYSTEM; otherwise the buttons stay off, with a line at startup. One run at a time, one request per address every 20 seconds. The token crosses your network in plain HTTP, like the rest of the page, so use a token you use nowhere else. Each request, and each wrong token, is logged with the address that sent it. |
@@ -528,6 +529,40 @@ every 10 seconds and 60 times a day.
 
 **Flagged:** the Flagged card lists the logged events of the last 31 days (or `LogRetentionDays`, if
 fewer), newest first.
+
+### Player reports
+
+On a server with `DiscordWebhookUrl` set, a player leaving Valheim posts one message that rates their session and
+says why:
+
+```
+Ragnar left Valheim: BAD (2 h 14 min)
+Why: lost connection, came back 40 s later
+Connection: not measured
+Server: reply 4 ms typical, 180 ms slowest
+Deaths: 3
+```
+
+| Rating | When |
+|---|---|
+| **BAD** | The connection was lost, Valheim went down without you stopping it, or Valheim gave no reply for 30 seconds in a row |
+| **ROUGH** | More than 5% of Valheim's replies took over 250 ms (at least 3 of them), or the player came back within 5 minutes of leaving |
+| **NO PROBLEMS SEEN** | None of these |
+| **TOO SHORT TO RATE** | Under 5 minutes, with no problem |
+
+- **Where it comes from:** Valheim's console log (joins, leaves, deaths, timeouts, save pauses) and how long Valheim takes
+  to answer its status query, every 10 seconds. No mod is needed, on the server or on anyone's PC. The query needs
+  `-public 1`; without it the report says "Server: not measured".
+- **What it can't see:** each player's own connection isn't measured yet, so the report says so and nobody is rated GOOD.
+  Low FPS or a crash on a player's PC looks like a normal leave or a lost connection.
+- **Two players joining at the same moment:** Valheim's log doesn't say which character belongs to which connection. SRRVRR goes
+  by the pairs it has seen since it started. If it has to guess, the message says so and has no Steam profile link.
+- **It can change after it's posted.** It's edited if the player comes back within 5 minutes, or if Valheim goes down
+  within a minute of them leaving. SRRVRR edits the message it posted and doesn't post another.
+- **Valheim going down** with players online is one message that lists them all. A stop you asked for (the page's Stop
+  button in the last 10 minutes with no Start since, or Maintenance) is not held against the session; the report says the host stopped it.
+- **After SRRVRR restarts** the report of a player who was already on says from when it was measured.
+- **Nothing is saved.** Names and sessions stay in memory and in the Discord message.
 
 ## Administrator vs. not
 

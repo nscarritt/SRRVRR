@@ -134,6 +134,11 @@
     # Steam names, so the character name stands in; the Steam ID links to the profile.
     DiscordWebhookUrl = ''
 
+    # $true = when a player leaves Valheim, the message says how their session went: BAD,
+    # ROUGH or no problems seen, and why (lost connection, the server slow or down).
+    # $false = the plain "left" message. Only used with DiscordWebhookUrl.
+    PlayerReports = $true
+
     # '' = off. Otherwise a second webhook address for this machine's general notices:
     # warnings and flags (a service offline, a drive filling, SRRVRR started or stopped).
     # Anything about Valheim goes to DiscordWebhookUrl instead. Works on a server or a

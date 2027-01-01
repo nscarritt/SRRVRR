@@ -75,7 +75,7 @@ function Write-SrrLog([string]$Level, [string]$Source, [string]$Message, [switch
 # The data folder (modules\DataFolder.psm1) is set up after the settings; until then logs wait in memory.
 $dataFolder = $null
 $script:runMarkerPath = $null   # the running marker (#133), set once the data folder is known
-$script:valheimStopAtMs = 0   # when the page's Stop button last ran (#133)
+$script:valheimStopAtMs = 0   # when the page's Stop button last ran (#133); 0 again after its Start
 function Switch-DataToFallback([string]$Why) {
     $script:dataFolder.Path = $PSScriptRoot; $script:dataFolder.IsFallback = $true
     if ($script:dataDrives) { $script:dataDrives.Paths = @($settings.DataPath, $PSScriptRoot) | Where-Object { $_ } }
@@ -351,22 +351,37 @@ function Invoke-ValheimRequest($Headers, [string]$Body, [string]$Address) {
         $type = if ($r.Run.action -eq 'refused') { 'valheim-control-refused' } else { "valheim-$($r.Run.action)" }
         Add-SrrEvent $type @{ address = $r.Run.address } "$type|$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())"
         if ($r.Run.action -eq 'stop') { $script:valheimStopAtMs = [DateTimeOffset]::Now.ToUnixTimeMilliseconds() }   # so Valheim going offline now is a warning, not an error
+        if ($r.Run.action -eq 'start') { $script:valheimStopAtMs = 0 }   # a crash from here on was not asked for (#181)
     }
     $r
 }
 
-# Discord notices for Valheim players joining and leaving (modules\ValheimPlayers.psm1): Server only, and only with
-# DiscordWebhookUrl set. Follows Valheim's console log once a second (the page's own join and leave banners come from the status query; this adds the Steam ID).
+# Discord notices for Valheim players joining and leaving, and for Valheim going down with players online
+# (modules\ValheimPlayers.psm1): Server only, and only with DiscordWebhookUrl set. Follows Valheim's console log once a
+# second (the page's own join and leave banners come from the status query; this adds the Steam ID). At the start the log
+# is read from its beginning, silently, so SRRVRR knows who is already online.
 Import-Module -Name (Join-Path $PSScriptRoot 'modules\ValheimPlayers.psm1') -Force
-$script:playerTail = $null; $script:playerTracker = $null; $script:discordTasks = New-Object System.Collections.Generic.List[object]
+Import-Module -Name (Join-Path $PSScriptRoot 'modules\Sessions.psm1') -Force
+$script:playerWatch = $null; $script:playerBook = $null; $script:playerOutbox = $null; $script:playerReading = $null
+$script:discordTasks = New-Object System.Collections.Generic.List[object]
 $script:discordProblemAt = [DateTime]::MinValue
+# With PlayerReports (the default) a leave is a report: how the session went, from the log and Valheim's replies to the
+# status query (modules\Sessions.psm1). It can still change for a few minutes, so its message is edited, never posted twice.
+function Start-PlayerWatch {
+    $startMs = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
+    $script:playerWatch = New-PlayerWatch -Path (Get-ValheimLogPath $settings) -StartMs $startMs
+    $script:playerBook = $null; $script:playerOutbox = $null; $script:playerReading = $null
+    if ($settings.PlayerReports) {
+        $script:playerBook = New-SessionBook -StartMs $startMs
+        $script:playerOutbox = New-ReportOutbox -Send { param($json) Send-DiscordWebhook $settings.DiscordWebhookUrl $json -Wait } `
+            -Edit { param($id, $json) Edit-DiscordWebhook $settings.DiscordWebhookUrl $id $json } -ReadId { param($task) Get-DiscordMessageId $task }
+    }
+}
 if ($settings.DiscordWebhookUrl) {
     if ($rolePlan.Workstation) { Write-Status 'DiscordWebhookUrl is used only on a server; ignored.' }
     else {
-        $valheimLog = Join-Path (Join-Path $settings.ServerAppsFolder 'Logs') 'Valheim-console.log'
-        $script:playerTail = New-LogTail -Path $valheimLog
-        $script:playerTracker = New-PlayerTracker
-        Write-Status "Discord notices for Valheim players are on (watching $valheimLog)."
+        Start-PlayerWatch
+        Write-Status "Discord notices for Valheim players are on (watching $(Get-ValheimLogPath $settings))."
     }
 }
 # A logged event's notice (Get-NoticeRoute): Valheim ones to DiscordWebhookUrl (server only), other warnings and flags to DiscordNoticeWebhookUrl.
@@ -377,16 +392,53 @@ function Send-EventNotice($Event) {
     }
     catch { Write-SrrError 'discord' "couldn't send the Discord notice: $($_.Exception.Message)" }
 }
+function Send-PlayerNotice([string]$Json) {
+    try { $script:discordTasks.Add((Send-DiscordWebhook $settings.DiscordWebhookUrl $Json)) }
+    catch { Write-SrrError 'discord' "couldn't send the Discord message: $($_.Exception.Message)" }
+}
+# One thing the book has to say: a report, a report that changed, or everyone who was on when Valheim went down.
+function Send-PlayerReport($Item, [DateTimeOffset]$Now) {
+    try {
+        if ($Item.Action -eq 'down') {
+            $players = @($Item.Sessions | ForEach-Object { @{ Name = $_.Name; Length = (Format-SessionLength ($_.LeaveMs - $_.JoinMs)) } })
+            Send-PlayerNotice (New-DownPayload -Players $players -Time $Now -Rated)
+            return
+        }
+        $s = $Item.Sessions[0]; $rating = Get-SessionRating -Session $s
+        $text = Get-ReportText -Session $s -Rating $rating -Place 'Valheim'
+        $json = New-ReportPayload -Title $text.Title -Lines $text.Lines -Rating $rating.Rating -Id $s.Id -Time ([DateTimeOffset]::FromUnixTimeMilliseconds($s.LeaveMs)) -Unsure:$s.Unsure
+        if ($Item.Action -eq 'update') { $script:playerOutbox.Update($s, $json) } else { $script:playerOutbox.Post($s, $json) }
+    } catch { Write-SrrError 'discord' "couldn't send the player report: $($_.Exception.Message)" }
+}
 function Invoke-PlayerWatch {
-    if ($script:playerTail) {
-        $lines = @($script:playerTail.Poll())
-        if ($script:playerTail.WasReset) { $script:playerTail.WasReset = $false; $script:playerTracker.Forget() }   # Valheim restarted
-        foreach ($line in $lines) {
-            foreach ($n in @($script:playerTracker.Apply((ConvertFrom-ValheimLogLine $line)))) {
-                $now = [DateTimeOffset]::Now
-                try { $script:discordTasks.Add((Send-DiscordWebhook $settings.DiscordWebhookUrl (New-DiscordPayload -Type $n.Type -Name $n.Name -Id $n.Id -Time $now))) }
-                catch { Write-SrrError 'discord' "couldn't send the Discord message: $($_.Exception.Message)" }
+    if ($script:playerWatch) {
+        $now = [DateTimeOffset]::Now; $nowMs = $now.ToUnixTimeMilliseconds()
+        $up = $null   # not known until the first reading, or with Valheim's row switched off
+        foreach ($s in $state.services) { if ($s -is [Collections.IDictionary] -and $s['name'] -eq 'Valheim') { $up = [bool]$s['online'] } }
+        $hostStopped = Test-HostStopped -StopRequestedMs ([long]$script:valheimStopAtMs) -NowMs $nowMs -MaintenanceOn ($maintenance.IsOn())
+        foreach ($e in @($script:playerWatch.Step($nowMs, $up, $hostStopped))) {
+            if ($e.Type -eq 'join' -and $e.Live) { Send-PlayerNotice (New-DiscordPayload -Type join -Name $e.Name -Id $e.Id -Time $now -Unsure:$e.Unsure) }
+            if ($script:playerBook) {
+                if ($e.Type -eq 'down') { $script:playerBook.Down($nowMs, $e.HostStopped); continue }
+                $e.Name = Get-SafePlayerName $e.Name   # the report's text is built from it
+                $script:playerBook.Apply($e)
             }
+            elseif ($e.Type -eq 'leave' -and $e.Live) { Send-PlayerNotice (New-DiscordPayload -Type leave -Name $e.Name -Id $e.Id -Time $now -Unsure:$e.Unsure) }
+            elseif ($e.Type -eq 'down' -and @($e.Players).Count) {
+                if ($e.HostStopped) { foreach ($p in $e.Players) { Send-PlayerNotice (New-DiscordPayload -Type leave -Name $p.Name -Id $p.Id -Time $now -Unsure:$p.Unsure) } }
+                else { Send-PlayerNotice (New-DownPayload -Players @($e.Players | ForEach-Object { @{ Name = $_.Name; Length = (Format-SessionLength ($_.AtMs - $_.JoinedMs)) } }) -Time $now) }
+            }
+        }
+        if ($script:playerBook) {
+            # Valheim's own reply time, asked every 10 seconds by the slow sampler, which publishes a new table each time.
+            $reading = if ($state.activity) { $state.activity['Valheim'] } else { $null }
+            if ($reading -and -not [object]::ReferenceEquals($reading, $script:playerReading)) {
+                $script:playerReading = $reading
+                if ($null -ne $reading['replyMs']) { $script:playerBook.Reply($nowMs, $reading['replyMs']) }
+                elseif ($reading['alert']) { $script:playerBook.Reply($nowMs, $null) }   # it used to answer; a query that is off says nothing
+            }
+            foreach ($item in @($script:playerBook.Tick($nowMs))) { Send-PlayerReport $item $now }
+            foreach ($task in @($script:playerOutbox.Poll($nowMs))) { $script:discordTasks.Add($task) }
         }
     }
     # Finished sends: a problem is logged (at most once a minute, never with the address in it).
